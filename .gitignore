@@ -1,0 +1,28 @@
+# Build
+/target
+Cargo.lock
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Config (local overrides)
+config.local.toml
+
+# Logs
+*.log
+logs/
+
+# Database files (for testing)
+*.mdb
+*.lck
+
+# AI
+.claude/
