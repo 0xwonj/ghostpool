@@ -1,0 +1,28 @@
+[package]
+name = "ghostpool-mempool"
+description = "Transaction pool engine for GhostPool"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+ghostpool-primitives.workspace = true
+ghostpool-proof.workspace = true
+ghostpool-chain.workspace = true
+alloy-primitives.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+async-trait.workspace = true
+parking_lot.workspace = true
+dashmap.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+bytes.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+ghostpool-primitives = { workspace = true, features = ["test-utils"] }
+ghostpool-chain = { workspace = true, features = ["test-utils"] }
+tokio = { workspace = true, features = ["test-util", "macros"] }
+proptest.workspace = true

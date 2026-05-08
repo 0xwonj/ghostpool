@@ -1,0 +1,27 @@
+[package]
+name = "ghostpool-client"
+description = "Minimal RPC and envelope helpers for GhostPool"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+ghostpool-primitives.workspace = true
+ghostpool-proof.workspace = true
+alloy-primitives.workspace = true
+bytes.workspace = true
+thiserror.workspace = true
+
+# RPC client dependencies
+reqwest = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util", "macros"] }
+ghostpool-primitives = { workspace = true, features = ["test-utils"] }
+
+[features]
+default = []
+rpc = ["dep:reqwest", "dep:serde", "dep:serde_json"]

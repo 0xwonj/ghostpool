@@ -1,0 +1,31 @@
+//! Error types for chain operations.
+
+use alloy_primitives::B256;
+
+/// Result type for chain operations.
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// Errors that can occur during chain operations.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    /// Block not found by hash.
+    #[error("block not found: {0}")]
+    BlockNotFound(B256),
+
+    /// Block not found by number.
+    #[error("block number not found: {0}")]
+    BlockNumberNotFound(u64),
+
+    /// State not available for the requested block.
+    #[error("state not available for block: {0}")]
+    StateNotAvailable(B256),
+
+    /// Database error.
+    #[error("database error: {0}")]
+    Database(String),
+
+    /// Provider not initialized or unavailable.
+    #[error("provider unavailable: {0}")]
+    ProviderUnavailable(String),
+}

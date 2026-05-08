@@ -1,0 +1,170 @@
+//! Chain and state provider traits.
+//!
+//! These traits define the interface for reading chain data and account state.
+//! GhostPool uses these to:
+//! - Track current block height for freshness checks
+//! - Validate anchor blocks referenced by proofs
+//! - Query account state for proof verification
+//! - Handle chain reorganizations
+//!
+//! # Implementations
+//!
+//! - `MockChainProvider` (test-utils feature): In-memory mock for testing
+//! - `RethDbProvider` (reth-db feature): Reads from reth's MDBX database
+
+use alloy_primitives::{Address, B256};
+
+use crate::error::Result;
+use crate::types::{AccountState, BlockId, BlockInfo, NewBlockEvent, ReorgEvent};
+
+/// Read-only provider for chain/block data.
+///
+/// Provides access to block headers and canonical chain information.
+/// Used by the pool for:
+/// - Freshness checks (is anchor block within window W?)
+/// - Block height tracking (for cascade eviction)
+pub trait ChainProvider: Send + Sync + 'static {
+    /// Get the current canonical chain height.
+    fn current_height(&self) -> u64;
+
+    /// Get block info by identifier (hash or number).
+    fn block_info(&self, id: BlockId) -> Result<Option<BlockInfo>>;
+
+    /// Get block hash by number.
+    ///
+    /// Returns `None` if block number is not in the canonical chain.
+    fn block_hash(&self, number: u64) -> Result<Option<B256>> {
+        self.block_info(BlockId::Number(number))
+            .map(|opt| opt.map(|info| info.hash))
+    }
+
+    /// Get block number by hash.
+    ///
+    /// Returns `None` if block hash is not in the canonical chain.
+    fn block_number(&self, hash: B256) -> Result<Option<u64>> {
+        self.block_info(BlockId::Hash(hash))
+            .map(|opt| opt.map(|info| info.number))
+    }
+
+    /// Check if a block is in the canonical chain and within the freshness window.
+    ///
+    /// Returns `true` if:
+    /// - The block hash exists in the canonical chain
+    /// - The block number is within `[current_height - window, current_height]`
+    fn is_canonical_within_window(&self, hash: B256, window: u64) -> Result<bool> {
+        let Some(info) = self.block_info(BlockId::Hash(hash))? else {
+            return Ok(false);
+        };
+
+        let current = self.current_height();
+        let min_height = current.saturating_sub(window);
+
+        Ok(info.number >= min_height && info.number <= current)
+    }
+
+    /// Get the finalized block number.
+    ///
+    /// Returns the highest block number that is considered finalized
+    /// (i.e., will not be reorged). Implementation-dependent.
+    fn finalized_height(&self) -> Result<Option<u64>>;
+}
+
+/// Read-only provider for account state.
+///
+/// Provides access to account balances and nonces at specific blocks.
+/// Used for validating solvency proofs (though actual validation happens in ZK).
+pub trait StateProvider: Send + Sync + 'static {
+    /// Get account state at a specific block.
+    ///
+    /// Returns `None` if:
+    /// - The account doesn't exist at that block
+    /// - The block is not found
+    ///
+    /// Returns `Err` if:
+    /// - State is not available for that block (pruned)
+    /// - Database error
+    fn account_state(&self, address: Address, at_block: BlockId) -> Result<Option<AccountState>>;
+
+    /// Check if state is available for a given block.
+    ///
+    /// State may be unavailable if:
+    /// - Block is too old and has been pruned
+    /// - Block is not in the canonical chain
+    fn has_state(&self, at_block: BlockId) -> Result<bool>;
+}
+
+/// Notifier for chain events.
+///
+/// Provides subscriptions to chain events (new blocks, reorgs).
+/// The pool uses these to:
+/// - Update block height and trigger cascade eviction
+/// - Process confirmed nullifiers
+/// - Handle reorgs (rollback confirmations)
+pub trait ChainNotifier: Send + Sync + 'static {
+    /// The receiver type for new block events.
+    type BlockReceiver: BlockEventReceiver;
+
+    /// The receiver type for reorg events.
+    type ReorgReceiver: ReorgEventReceiver;
+
+    /// Subscribe to new canonical blocks.
+    ///
+    /// The receiver will get events for each new block added to the canonical chain.
+    fn subscribe_new_blocks(&self) -> Self::BlockReceiver;
+
+    /// Subscribe to chain reorganizations.
+    ///
+    /// The receiver will get events when the canonical chain changes due to a reorg.
+    fn subscribe_reorgs(&self) -> Self::ReorgReceiver;
+}
+
+/// Receiver for new block events.
+pub trait BlockEventReceiver: Send + 'static {
+    /// Receive the next block event.
+    ///
+    /// Returns `None` if the channel is closed.
+    fn recv(&mut self) -> impl std::future::Future<Output = Option<NewBlockEvent>> + Send;
+}
+
+/// Receiver for reorg events.
+pub trait ReorgEventReceiver: Send + 'static {
+    /// Receive the next reorg event.
+    ///
+    /// Returns `None` if the channel is closed.
+    fn recv(&mut self) -> impl std::future::Future<Output = Option<ReorgEvent>> + Send;
+}
+
+/// Combined trait for chain access (provider + state + notifier).
+///
+/// Most components that need chain access will use this combined trait.
+pub trait ChainAccess: ChainProvider + StateProvider + ChainNotifier {}
+
+// Blanket implementation
+impl<T> ChainAccess for T where T: ChainProvider + StateProvider + ChainNotifier {}
+
+/// Extension trait for synchronous chain operations.
+///
+/// Some operations don't need async and can be more ergonomic as sync methods.
+pub trait ChainProviderExt: ChainProvider {
+    /// Get the state root for a block.
+    fn state_root(&self, id: BlockId) -> Result<Option<B256>> {
+        self.block_info(id)
+            .map(|opt| opt.map(|info| info.state_root))
+    }
+
+    /// Check if a block exists in the canonical chain.
+    fn is_canonical(&self, hash: B256) -> Result<bool> {
+        self.block_info(BlockId::Hash(hash))
+            .map(|opt| opt.is_some())
+    }
+
+    /// Get the block window range `[current - window, current]`.
+    fn block_window(&self, window: u64) -> std::ops::RangeInclusive<u64> {
+        let current = self.current_height();
+        let min = current.saturating_sub(window);
+        min..=current
+    }
+}
+
+// Blanket implementation
+impl<T: ChainProvider> ChainProviderExt for T {}

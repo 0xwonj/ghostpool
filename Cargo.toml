@@ -1,128 +1,87 @@
-[package]
-name = "ghostpool"
+[workspace]
+resolver = "2"
+members = [
+    "crates/primitives",
+    "crates/proof",
+    "crates/chain",
+    "crates/mempool",
+    "crates/validator",
+]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
 authors = ["Wonjae Choi <wonjae@snu.ac.kr>"]
-description = "A standalone, DoS-resistant, private mempool using Reth crates"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/0xwonj/ghostpool"
 keywords = ["ethereum", "mempool", "zkp", "privacy", "stark"]
 categories = ["cryptography", "network-programming"]
 
-[dependencies]
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# Reth - Ethereum Node Infrastructure (v1.10.0)
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# Storage & State
-reth-db = { git = "https://github.com/paradigmxyz/reth", tag = "v1.10.0", default-features = false }
-reth-db-api = { git = "https://github.com/paradigmxyz/reth", tag = "v1.10.0" }
-reth-provider = { git = "https://github.com/paradigmxyz/reth", tag = "v1.10.0" }
-reth-storage-api = { git = "https://github.com/paradigmxyz/reth", tag = "v1.10.0", default-features = false }
-reth-storage-errors = { git = "https://github.com/paradigmxyz/reth", tag = "v1.10.0", default-features = false }
+[workspace.dependencies]
+# Internal crates
+ghostpool-primitives = { path = "crates/primitives" }
+ghostpool-proof = { path = "crates/proof" }
+ghostpool-chain = { path = "crates/chain" }
+ghostpool-mempool = { path = "crates/mempool" }
+ghostpool-validator = { path = "crates/validator" }
 
-# Networking
-reth-network = { git = "https://github.com/paradigmxyz/reth", tag = "v1.10.0" }
-reth-network-api = { git = "https://github.com/paradigmxyz/reth", tag = "v1.10.0" }
-reth-network-peers = { git = "https://github.com/paradigmxyz/reth", tag = "v1.10.0", default-features = false }
-reth-eth-wire = { git = "https://github.com/paradigmxyz/reth", tag = "v1.10.0" }
-reth-eth-wire-types = { git = "https://github.com/paradigmxyz/reth", tag = "v1.10.0" }
-reth-discv4 = { git = "https://github.com/paradigmxyz/reth", tag = "v1.10.0" }
-
-# Primitives & Types
-reth-primitives = { git = "https://github.com/paradigmxyz/reth", tag = "v1.10.0", default-features = false }
-reth-primitives-traits = { git = "https://github.com/paradigmxyz/reth", tag = "v1.10.0", default-features = false }
-reth-chainspec = { git = "https://github.com/paradigmxyz/reth", tag = "v1.10.0", default-features = false }
-reth-ethereum-primitives = { git = "https://github.com/paradigmxyz/reth", tag = "v1.10.0", default-features = false }
-reth-node-types = { git = "https://github.com/paradigmxyz/reth", tag = "v1.10.0" }
-reth-ethereum-engine-primitives = { git = "https://github.com/paradigmxyz/reth", tag = "v1.10.0" }
-
-# reth-ethereum for convenience types
-reth-ethereum = { git = "https://github.com/paradigmxyz/reth", tag = "v1.10.0", default-features = false, features = [
-    "provider",
-] }
-
-# Utilities
-reth-tasks = { git = "https://github.com/paradigmxyz/reth", tag = "v1.10.0" }
-reth-tokio-util = { git = "https://github.com/paradigmxyz/reth", tag = "v1.10.0" }
-reth-tracing = { git = "https://github.com/paradigmxyz/reth", tag = "v1.10.0", default-features = false }
-
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# Alloy - Ethereum Primitives (Reth-compatible versions)
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# Alloy - Ethereum Primitives
 alloy-primitives = { version = "1.5", default-features = false, features = [
     "serde",
     "rand",
-    "map-foldhash",
 ] }
-alloy-rlp = { version = "0.3", default-features = false, features = [
-    "core-net",
-] }
-alloy-consensus = { version = "1.4", default-features = false }
-alloy-eips = { version = "1.4", default-features = false }
+# Poseidon2 support used by ghostpool-primitives.
+p3-field = "=0.4.1"
+p3-baby-bear = "=0.4.1"
+p3-symmetric = "=0.4.1"
 
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# Async Runtime & Concurrency
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-tokio = { version = "1", features = ["full", "tracing"] }
-tokio-stream = "0.1"
-futures = "0.3"
+# Reth - Ethereum Node Infrastructure (v1.11.1)
+reth-db = { git = "https://github.com/paradigmxyz/reth", tag = "v1.11.1" }
+reth-db-api = { git = "https://github.com/paradigmxyz/reth", tag = "v1.11.1" }
+
+# Async & Concurrency
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["rt"] }
 async-trait = "0.1"
 parking_lot = "0.12"
 dashmap = "6"
 
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# Cryptography & ZKP
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# Cryptography
 sha3 = "0.10"
-rand = "0.9"
-secp256k1 = { version = "0.30", features = ["global-context", "rand"] }
+rand = "0.10"
 
-# Plonky3 backend (uncomment when ready to integrate)
-# plonky3 = { git = "https://github.com/Plonky3/Plonky3", features = ["parallel"] }
-num_cpus = "1.17"
-
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# Serialization & Data Handling
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# Serialization
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 bytes = "1"
 
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# Observability & Diagnostics
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
-metrics = "0.24"
-metrics-exporter-prometheus = "0.18"
-
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# Error Handling & Utilities
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# Error Handling
 thiserror = "2"
 eyre = "0.6"
 color-eyre = "0.6"
-derive_more = { version = "2", features = ["full"] }
-humantime = "2"
 
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# CLI & Configuration
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# Observability
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# CLI & Config
 clap = { version = "4", features = ["derive", "env"] }
 toml = "0.9"
-dirs = "6"
 
-[dev-dependencies]
-criterion = { version = "0.8", features = ["async_tokio"] }
-proptest = "1"
-tempfile = "3"
-tokio-test = "0.4"
-reth-db = { git = "https://github.com/paradigmxyz/reth", tag = "v1.10.0", features = [
-    "test-utils",
+# HTTP / RPC
+axum = "0.8"
+tower = "0.5"
+tower-http = { version = "0.6", features = ["cors", "trace"] }
+reqwest = { version = "0.12", default-features = false, features = [
+    "json",
+    "rustls-tls",
 ] }
+http-body-util = "0.1"
 
-[[bench]]
-name = "pool_benchmarks"
-harness = false
+# Dev dependencies
+proptest = "1"
+tokio-test = "0.4"
+tempfile = "3"
 
 [profile.release]
 lto = "fat"
@@ -135,6 +94,3 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 3
-
-[features]
-default = []

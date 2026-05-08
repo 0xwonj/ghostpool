@@ -1,0 +1,27 @@
+[package]
+name = "ghostpool-primitives"
+description = "Core types and cryptographic operations for GhostPool"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[features]
+default = []
+test-utils = []
+
+[dependencies]
+alloy-primitives.workspace = true
+bytes.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+# Poseidon2 (BabyBear-native hashing for ZK-friendly commitments)
+p3-baby-bear.workspace = true
+p3-field.workspace = true
+p3-symmetric.workspace = true
+# Use rand 0.9 to match Plonky3's dependency version
+rand = { version = "0.9", features = ["small_rng"] }
+
+[dev-dependencies]
+proptest.workspace = true

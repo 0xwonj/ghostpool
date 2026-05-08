@@ -1,0 +1,106 @@
+//! Types for chain and state data.
+
+use alloy_primitives::{B256, U256};
+
+/// Account state at a specific block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AccountState {
+    /// Account balance in wei.
+    pub balance: U256,
+    /// Account nonce (transaction count).
+    pub nonce: u64,
+}
+
+impl AccountState {
+    /// Create a new account state.
+    pub fn new(balance: U256, nonce: u64) -> Self {
+        Self { balance, nonce }
+    }
+
+    /// Create an empty account state (zero balance, zero nonce).
+    pub fn empty() -> Self {
+        Self {
+            balance: U256::ZERO,
+            nonce: 0,
+        }
+    }
+}
+
+/// Minimal block header information needed by the pool.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockInfo {
+    /// Block number (height).
+    pub number: u64,
+    /// Block hash.
+    pub hash: B256,
+    /// State root after this block.
+    pub state_root: B256,
+    /// Parent block hash.
+    pub parent_hash: B256,
+    /// Block timestamp (seconds since epoch).
+    pub timestamp: u64,
+}
+
+impl BlockInfo {
+    /// Create a new block info.
+    pub fn new(
+        number: u64,
+        hash: B256,
+        state_root: B256,
+        parent_hash: B256,
+        timestamp: u64,
+    ) -> Self {
+        Self {
+            number,
+            hash,
+            state_root,
+            parent_hash,
+            timestamp,
+        }
+    }
+}
+
+/// Event emitted when a new block is added to the canonical chain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewBlockEvent {
+    /// The new block info.
+    pub block: BlockInfo,
+    /// Nullifiers confirmed in this block (extracted from GhostPool transactions).
+    pub confirmed_nullifiers: Vec<B256>,
+}
+
+/// Event emitted when a chain reorganization occurs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReorgEvent {
+    /// The common ancestor block number.
+    pub split_block: u64,
+    /// Blocks that were removed (old chain).
+    pub removed: Vec<BlockInfo>,
+    /// Blocks that were added (new chain).
+    pub added: Vec<BlockInfo>,
+    /// Nullifiers that are no longer confirmed (from removed blocks).
+    pub unconfirmed_nullifiers: Vec<B256>,
+    /// Nullifiers that are now confirmed (from added blocks).
+    pub confirmed_nullifiers: Vec<B256>,
+}
+
+/// Block identifier - by hash or number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockId {
+    /// Block hash.
+    Hash(B256),
+    /// Block number.
+    Number(u64),
+}
+
+impl From<B256> for BlockId {
+    fn from(hash: B256) -> Self {
+        Self::Hash(hash)
+    }
+}
+
+impl From<u64> for BlockId {
+    fn from(number: u64) -> Self {
+        Self::Number(number)
+    }
+}

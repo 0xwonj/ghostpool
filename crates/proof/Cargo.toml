@@ -1,0 +1,24 @@
+[package]
+name = "ghostpool-proof"
+description = "Leaf proof verification boundary for GhostPool"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+ghostpool-primitives.workspace = true
+alloy-primitives.workspace = true
+async-trait.workspace = true
+thiserror.workspace = true
+sha3.workspace = true
+serde.workspace = true
+bytes.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util", "macros"] }
+tokio-test.workspace = true
+
+[features]
+default = []
