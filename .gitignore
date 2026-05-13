@@ -27,6 +27,4 @@ logs/
 # AI
 .claude/
 
-# Local docs drafts
-/docs/
 /archive/
