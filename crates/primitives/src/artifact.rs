@@ -52,7 +52,7 @@ pub enum ConfirmedNullifierSourceKind {
     EncryptedEnvelope,
     /// Included plaintext transaction with a DLEQ certificate.
     PlaintextDleq,
-    /// Reserved future external-domain artifact.
+    /// External-domain artifact source.
     ExternalDomainArtifact,
 }
 

@@ -1,88 +1,91 @@
 # GhostPool
 
-GhostPool is a research prototype for an encrypted Ethereum mempool sidecar. The
-active code path focuses on one narrow base protocol:
+GhostPool is an admission-layer protocol for encrypted mempools. Encrypted
+mempools can hide transaction contents, but admission still needs dynamic checks
+such as authorization, nonce validity, and solvency. If sender and nonce remain
+public, the mempool leaks account-level activity; if they are hidden without a
+replacement, admission becomes blind and vulnerable to DoS.
 
-```text
-encrypted envelope
--> cheap admission checks
--> canonical fresh-anchor check
--> manifest-bound leaf verifier
--> nullifier-keyed lifecycle pool
--> authenticated opening result
--> builder-safe opened-payload handoff
+GhostPool replaces public `(sender, nonce)` checks with a root-bound
+zero-knowledge admission proof plus a nullifier for the hidden nonce slot.
+Because the proof is tied to a specific state root, a pending encrypted
+transaction would otherwise go stale as the chain advances. The nullifier turns
+that stale-proof problem into slot tracking: the proof remains usable while its
+anchor is fresh and the slot has not been consumed, and plaintext Ethereum
+transactions can join the same slot namespace through a lightweight DLEQ
+certificate.
+
+## Protocol Path
+
+```mermaid
+flowchart LR
+    Enc[Encrypted transaction]
+    Proof[Root-bound ZK proof]
+    Nullifier[Hidden-slot nullifier]
+    PrivateAdmission[Private admission]
+
+    Plain[Plaintext transaction]
+    DLEQ[DLEQ certificate]
+
+    Shared[Shared nullifier namespace]
+    Pool[Mempool]
+    Builder[Builder]
+
+    Enc --> Proof
+    Enc --> Nullifier
+    Proof --> PrivateAdmission
+    Nullifier --> PrivateAdmission
+    PrivateAdmission --> Shared
+
+    Plain --> DLEQ
+    DLEQ --> Shared
+
+    Shared --> Pool
+    Pool --> Builder
 ```
 
-Future transactions, dependency proofs, tick artifacts, recursive aggregation,
-and the old Plonky3 prototype are archived or documented as future work. They
-are not active implementation claims.
+## Workspace Layout
 
-SP1 Groth16/PLONK verification is wired behind the `sp1` feature. RISC Zero
-receipt verification is wired behind the `risc0` feature, with composite
-receipts kept non-admission-eligible and dev/fake receipts rejected. SP1
-core/compressed modes remain fail-closed. The fixture and native-reference
-verifiers are not production proof systems. Checked-in valid SP1/RISC Zero proof
-fixtures are still blocked by prover/tooling availability and must not be used
-as Phase 7 or paper evidence yet.
-
-## Active Protocol Surface
-
-Users submit a `TxEnvelope` containing:
-
-- encrypted payload bytes
-- ciphertext commitment
-- public nullifier
-- one leaf proof
-- public EIP-1559 fee metadata
-- transaction commitment
-- canonical anchor block hash
-- chain ID and protocol version
-
-The mempool admits an envelope only if:
-
-- the envelope is structurally valid and within size limits
-- domain, chain ID, protocol version, ciphertext commitment, and transaction commitment match
-- the nullifier is not already confirmed in the GhostPool admission domain
-- the anchor block hash is canonical and within the configured freshness window
-- the leaf proof verifies against the envelope public inputs
-
-Pending transactions are keyed by nullifier. A transaction with the same
-nullifier may replace the existing entry only if its fee cap satisfies the
-configured bump policy.
-
-After admission, the pool tracks each entry's opening lifecycle separately from
-proof verification. Decryption transcripts are applied through a scheme-neutral
-opening adapter, the decrypted payload commitment is rechecked centrally, and
-builder/txpool consumers can only receive `BuilderReadyPayload` values after
-current head, base fee, replacement state, and confirmed-nullifier state are
-revalidated. Confirmed nullifiers are retained by canonical block identity for a
-horizon covering both reorg rollback and anchor freshness.
-
-## Workspace
-
-- `crates/primitives`: base protocol types, suite IDs, and canonical encoding
+- `crates/primitives`: protocol data types, suite IDs, digest newtypes, and canonical encoding
 - `crates/commitments`: GhostPool-owned public commitment suite implementations
-- `crates/crypto`: secp256k1 nullifier H2C, Gamma, and DLEQ primitives
+- `crates/crypto`: secp256k1 hash-to-curve, Gamma derivation, signing scalar
+  handling, and DLEQ primitives
 - `crates/statement`: deterministic native leaf statement checker
-- `crates/proof-types`: proof backend manifests and protocol-binding metadata
-- `crates/verifier`: backend-neutral `LeafVerifier` boundary and verification reports
+- `crates/proof-types`: proof backend manifests, journal schemas, proof
+  envelopes, and protocol-binding metadata
+- `crates/verifier`: backend-neutral leaf verifier trait, errors, and reports
 - `crates/verifier-backends`: fixture, native reference, SP1, and RISC Zero verifier adapters
-- `crates/prover`: backend-neutral prover boundary with generic witness input
-- `crates/prover-backends`: user-side concrete prover host scaffolding
-- `crates/client`: user-side witness, proving, and envelope preparation scaffolding
-- `crates/chain`: public chain anchor/event provider traits, mock/Reth support, and optional Ethereum plaintext DLEQ adapters
-- `crates/opening`: scheme-neutral opening context, adapter trait, and opening state
-- `crates/mempool`: admission pipeline, lifecycle storage, and builder-safe handoff
-- `crates/validator`: sidecar node and HTTP RPC server
-- `guests/sp1-leaf`: SP1 leaf-statement guest scaffold
+- `crates/prover`: backend-neutral prover trait and witness input boundary
+- `crates/prover-backends`: concrete prover host adapters and zkVM guest programs
+- `crates/client`: user-side witness, proving, encryption, and submission boundaries
+- `crates/chain`: public chain provider traits, mock/Reth adapters, and
+  Ethereum plaintext DLEQ adapters
+- `crates/opening`: scheme-neutral payload opening and transcript verification
+- `crates/mempool`: admission checks, nullifier lifecycle, opening
+  application, and builder-safe handoff
+- `crates/validator`: sidecar node assembly, config, verifier backend
+  selection, and HTTP RPC server
 
-## Research Notes
+## Features
 
-Local research notes and planning drafts live under `docs/`, which is ignored
-until the documents are cleaned up for versioned publication.
+- `ghostpool-chain/reth`: read public anchor data from a Reth MDBX database
+- `ghostpool-chain/ethereum-plaintext`: verify visible Ethereum transactions
+  with plaintext DLEQ certificates
+- `ghostpool-verifier-backends/native-reference`: execute the native statement
+  checker as a non-ZK reference backend
+- `ghostpool-verifier-backends/sp1`: enable SP1 Groth16/PLONK verifier adapters
+- `ghostpool-verifier-backends/risc0`: enable RISC Zero verifier adapters
+- `ghostpool-validator/mock`: run the validator with mock chain and fixture verifier support
+- `ghostpool-validator/verifier-sp1`: wire the SP1 verifier backend into validator startup
+- `ghostpool-validator/verifier-risc0`: wire the RISC Zero verifier backend into validator startup
+- `ghostpool-validator/reth`: enable the validator's Reth chain provider path
+- `ghostpool-client/json-rpc`: enable HTTPS JSON-RPC witness access through reqwest/rustls
 
-## Quick Check
+## Development
 
 ```bash
+cargo fmt --check
+cargo check --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-targets
 ```

@@ -1,23 +1,32 @@
 use alloy_consensus::{SignableTransaction, TxEip1559, crypto::secp256k1::sign_message};
 use alloy_eips::{Encodable2718, eip2930::AccessList};
-use alloy_primitives::{Address, B256, Bytes, TxKind, U256, address};
+use alloy_primitives::{Address, B256, Bytes, TxKind, U256, address, keccak256};
 use alloy_trie::{EMPTY_ROOT_HASH, HashBuilder, Nibbles, TrieAccount, proof::ProofRetainer};
-use ghostpool_commitments::{CommitmentSuite, Keccak256WireV1, TxCommitInput};
+use ghostpool_commitments::{
+    CiphertextCommitmentInput, CommitmentSuite, Keccak256WireV1, TxCommitInput,
+};
 use ghostpool_crypto::{
     NullifierH2cSuite, Rfc9380Secp256k1Sha256V1, SigningScalar, SlotId, derive_gamma,
 };
 use ghostpool_primitives::{
-    AdmissionDomainId, ChainAnchor, CiphertextCommitment, LeafProof, LeafPublicInputs,
-    ProtocolBinding, PublicMeta, encode_bytes,
+    AdmissionDomainId, CanonicalEncode, ChainAnchor, EncryptionBindingSuiteId, EncryptionHeader,
+    LeafProof, LeafPublicInputs, ProtocolBinding, PublicMeta, encode_bytes, encode_u8, encode_u64,
+    encode_u256,
 };
 use ghostpool_proof_types::{ProofBackendKind, ProofMode};
 use ghostpool_statement::{
-    AccountProofWitness, LeafWitness, NullifierWitness, PayloadOpening, StatementConfig,
+    AccountProofWitness, EncryptionBindingWitness, LeafWitness, NullifierWitness, StatementConfig,
 };
 use ghostpool_verifier::{LeafVerifier, VerifyError};
 
-use super::witness_codec::encode_native_witness;
+use super::witness_codec::{decode_native_witness, encode_native_witness};
 use super::*;
+
+const FIXTURE_ENCRYPTION_SCHEME_ID: u16 = u16::MAX;
+const FIXTURE_ENCRYPTION_SCHEME_WITNESS: &[u8] =
+    b"ghostpool/insecure-fixture-encryption-witness/v1";
+const DOMAIN_FIXTURE_ENCRYPTION_BINDING: &[u8] =
+    b"ghostpool/insecure-fixture-encryption-binding/v1";
 
 fn secret() -> SigningScalar {
     SigningScalar::from_bytes([7u8; 32]).unwrap()
@@ -41,6 +50,19 @@ fn sign_tx(tx: TxEip1559, secret: &SigningScalar) -> Bytes {
     let signature =
         sign_message(B256::from(secret.to_bytes()), tx.signature_hash()).expect("sign tx");
     tx.into_signed(signature).encoded_2718().into()
+}
+
+fn fixture_encryption_ciphertext(
+    header: &EncryptionHeader,
+    payload: &[u8],
+    scheme_witness: &[u8],
+) -> Bytes {
+    let mut input = Vec::new();
+    input.extend_from_slice(DOMAIN_FIXTURE_ENCRYPTION_BINDING);
+    header.encode(&mut input);
+    encode_bytes(&mut input, payload);
+    encode_bytes(&mut input, scheme_witness);
+    Bytes::from(keccak256(input).to_vec())
 }
 
 fn account_proof(
@@ -93,6 +115,7 @@ fn valid_case() -> (NativeReferenceVerifier, LeafWitness, LeafPublicInputs) {
     let protocol_version = 1;
     let base_binding = ProtocolBinding {
         admission_domain_id,
+        encryption_binding_suite_id: EncryptionBindingSuiteId::insecure_fixture_test_only_v1(),
         ..ProtocolBinding::default()
     };
     let verifier = NativeReferenceVerifier::new(StatementConfig {
@@ -100,6 +123,7 @@ fn valid_case() -> (NativeReferenceVerifier, LeafWitness, LeafPublicInputs) {
         chain_id,
         protocol_version,
         protocol_binding: base_binding,
+        allow_insecure_fixture_encryption_binding: true,
         limits: ghostpool_statement::StatementLimits::default(),
     })
     .unwrap();
@@ -125,7 +149,24 @@ fn valid_case() -> (NativeReferenceVerifier, LeafWitness, LeafPublicInputs) {
     let gamma = derive_gamma(&secret, &base);
     let gamma_sec1 = gamma.to_compressed_sec1();
     let nullifier = commitment_suite.nullifier_index_from_sec1_gamma(gamma_sec1.as_bytes());
-    let ciphertext_commitment = CiphertextCommitment::from_raw(B256::repeat_byte(0xCC));
+    let encryption_header = EncryptionHeader::new(
+        FIXTURE_ENCRYPTION_SCHEME_ID,
+        B256::repeat_byte(0xE1),
+        vec![0x01, 0x02],
+        vec![0x03, 0x04, 0x05],
+    );
+    let scheme_witness = Bytes::from_static(FIXTURE_ENCRYPTION_SCHEME_WITNESS);
+    let ciphertext = fixture_encryption_ciphertext(&encryption_header, &signed_tx, &scheme_witness);
+    let ciphertext_commitment = commitment_suite.ciphertext_commitment(CiphertextCommitmentInput {
+        chain_id,
+        protocol_version,
+        encryption_header: &encryption_header,
+        anchor: &anchor,
+        public_meta_commitment,
+        nullifier,
+        payload_commitment,
+        ciphertext: &ciphertext,
+    });
     let protocol_hash = verifier.protocol_hash().unwrap();
     let tx_commit = commitment_suite.tx_commit(TxCommitInput {
         chain_id,
@@ -155,10 +196,37 @@ fn valid_case() -> (NativeReferenceVerifier, LeafWitness, LeafPublicInputs) {
         nullifier_witness: NullifierWitness {
             signing_scalar: secret,
         },
-        payload_opening: PayloadOpening { payload: signed_tx },
+        encryption_binding: EncryptionBindingWitness {
+            encryption_header,
+            ciphertext,
+            scheme_witness,
+        },
     };
 
     (verifier, witness, inputs)
+}
+
+fn encode_old_payload_opening_witness(witness: &LeafWitness) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(NATIVE_WITNESS_DOMAIN);
+    encode_bytes(&mut out, &witness.signed_eip1559_tx);
+    encode_u64(&mut out, witness.public_meta.gas_limit);
+    encode_u256(&mut out, witness.public_meta.max_fee_per_gas);
+    encode_u256(&mut out, witness.public_meta.max_priority_fee_per_gas);
+    match &witness.account_proof.account_rlp {
+        Some(account_rlp) => {
+            encode_u8(&mut out, 1);
+            encode_bytes(&mut out, account_rlp);
+        }
+        None => encode_u8(&mut out, 0),
+    }
+    encode_u64(&mut out, witness.account_proof.proof_nodes.len() as u64);
+    for node in &witness.account_proof.proof_nodes {
+        encode_bytes(&mut out, node);
+    }
+    out.extend_from_slice(&witness.nullifier_witness.signing_scalar.to_bytes());
+    encode_bytes(&mut out, &witness.signed_eip1559_tx);
+    out
 }
 
 #[test]
@@ -204,6 +272,34 @@ async fn native_verifier_rejects_protocol_hash_mismatch() {
     let err = verifier.verify(&proof, &inputs).await.unwrap_err();
 
     assert!(matches!(err, VerifyError::ProtocolHashMismatch { .. }));
+}
+
+#[test]
+fn native_witness_codec_round_trips_encryption_binding() {
+    let (verifier, witness, _) = valid_case();
+    let encoded = encode_native_witness(&witness);
+    let decoded = decode_native_witness(&encoded, verifier.limits).unwrap();
+
+    assert_eq!(decoded.signed_eip1559_tx, witness.signed_eip1559_tx);
+    assert_eq!(decoded.public_meta, witness.public_meta);
+    assert_eq!(decoded.account_proof, witness.account_proof);
+    assert_eq!(decoded.encryption_binding, witness.encryption_binding);
+    assert_eq!(
+        decoded.nullifier_witness.signing_scalar.to_bytes(),
+        witness.nullifier_witness.signing_scalar.to_bytes()
+    );
+}
+
+#[test]
+fn old_payload_opening_witness_encoding_is_not_supported() {
+    let (verifier, witness, _) = valid_case();
+    let old = encode_old_payload_opening_witness(&witness);
+
+    let Err(err) = decode_native_witness(&old, verifier.limits) else {
+        panic!("old native payload-opening witness encoding unexpectedly decoded");
+    };
+
+    assert!(matches!(err, VerifyError::MalformedProof(_)));
 }
 
 #[tokio::test]

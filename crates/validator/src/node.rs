@@ -34,7 +34,7 @@ pub struct Node<C: ChainProvider> {
 }
 
 impl<C: ChainProvider> Node<C> {
-    /// Create a new node (not yet running).
+    /// Create a stopped node.
     pub fn new(
         config: NodeConfig,
         chain: Arc<C>,
@@ -296,7 +296,7 @@ mod tests {
         let result = node.run(shutdown2.clone()).await;
         assert!(matches!(result, Err(Error::AlreadyRunning)));
 
-        // Cleanup
+        // Stop the node.
         cancel2.cancel();
         if let Some(handle) = node.maintain.take() {
             handle.shutdown(Duration::from_secs(2)).await;

@@ -1,9 +1,11 @@
-use alloy_primitives::{Bytes, U256};
+use alloy_primitives::{B256, Bytes, U256};
 use ghostpool_crypto::SigningScalar;
 #[cfg(test)]
-use ghostpool_primitives::{encode_bytes, encode_u8, encode_u64, encode_u256};
+use ghostpool_primitives::{
+    encode_b256, encode_bytes, encode_u8, encode_u16, encode_u64, encode_u256,
+};
 use ghostpool_statement::{
-    AccountProofWitness, LeafWitness, NullifierWitness, PayloadOpening, StatementLimits,
+    AccountProofWitness, EncryptionBindingWitness, LeafWitness, NullifierWitness, StatementLimits,
 };
 use ghostpool_verifier::{VerifyError, VerifyResult};
 
@@ -31,7 +33,27 @@ pub(super) fn encode_native_witness(witness: &LeafWitness) -> Vec<u8> {
         encode_bytes(&mut out, node);
     }
     out.extend_from_slice(&witness.nullifier_witness.signing_scalar.to_bytes());
-    encode_bytes(&mut out, &witness.payload_opening.payload);
+    encode_u16(
+        &mut out,
+        witness.encryption_binding.encryption_header.scheme_id,
+    );
+    encode_b256(
+        &mut out,
+        witness.encryption_binding.encryption_header.key_provider_id,
+    );
+    encode_bytes(
+        &mut out,
+        &witness.encryption_binding.encryption_header.key_id_or_epoch,
+    );
+    encode_bytes(
+        &mut out,
+        &witness
+            .encryption_binding
+            .encryption_header
+            .public_encryption_transcript,
+    );
+    encode_bytes(&mut out, &witness.encryption_binding.ciphertext);
+    encode_bytes(&mut out, &witness.encryption_binding.scheme_witness);
     out
 }
 
@@ -99,9 +121,33 @@ pub(super) fn decode_native_witness(
     }
     let signing_scalar = SigningScalar::from_bytes(cursor.read_array()?)
         .map_err(|err| VerifyError::MalformedProof(err.to_string()))?;
-    let payload = Bytes::from(
+    let encryption_header = ghostpool_primitives::EncryptionHeader::new(
+        cursor.read_u16()?,
+        cursor.read_b256()?,
         cursor
-            .read_bounded_bytes(limits.max_signed_tx_bytes, "payload_opening")?
+            .read_bounded_bytes(
+                limits.max_encryption_header_component_bytes,
+                "encryption_header_key_id_or_epoch",
+            )?
+            .to_vec(),
+        cursor
+            .read_bounded_bytes(
+                limits.max_encryption_header_component_bytes,
+                "encryption_header_public_transcript",
+            )?
+            .to_vec(),
+    );
+    let ciphertext = Bytes::from(
+        cursor
+            .read_bounded_bytes(limits.max_ciphertext_bytes, "ciphertext")?
+            .to_vec(),
+    );
+    let scheme_witness = Bytes::from(
+        cursor
+            .read_bounded_bytes(
+                limits.max_encryption_scheme_witness_bytes,
+                "encryption_scheme_witness",
+            )?
             .to_vec(),
     );
     cursor.expect_end()?;
@@ -114,7 +160,11 @@ pub(super) fn decode_native_witness(
             proof_nodes,
         },
         nullifier_witness: NullifierWitness { signing_scalar },
-        payload_opening: PayloadOpening { payload },
+        encryption_binding: EncryptionBindingWitness {
+            encryption_header,
+            ciphertext,
+            scheme_witness,
+        },
     })
 }
 
@@ -134,8 +184,16 @@ fn max_native_proof_size(limits: StatementLimits) -> Option<usize> {
         .checked_add(node_prefix_bytes)?
         .checked_add(limits.max_account_proof_total_bytes)?
         .checked_add(32)?
+        .checked_add(core::mem::size_of::<u16>())?
+        .checked_add(32)?
         .checked_add(core::mem::size_of::<u32>())?
-        .checked_add(limits.max_signed_tx_bytes)?;
+        .checked_add(limits.max_encryption_header_component_bytes)?
+        .checked_add(core::mem::size_of::<u32>())?
+        .checked_add(limits.max_encryption_header_component_bytes)?
+        .checked_add(core::mem::size_of::<u32>())?
+        .checked_add(limits.max_ciphertext_bytes)?
+        .checked_add(core::mem::size_of::<u32>())?
+        .checked_add(limits.max_encryption_scheme_witness_bytes)?;
     Some(fixed)
 }
 
@@ -171,6 +229,10 @@ impl<'a> ProofCursor<'a> {
         Ok(self.read_array::<1>()?[0])
     }
 
+    fn read_u16(&mut self) -> VerifyResult<u16> {
+        Ok(u16::from_be_bytes(self.read_array()?))
+    }
+
     fn read_u32(&mut self) -> VerifyResult<u32> {
         Ok(u32::from_be_bytes(self.read_array()?))
     }
@@ -181,6 +243,10 @@ impl<'a> ProofCursor<'a> {
 
     fn read_u256(&mut self) -> VerifyResult<U256> {
         Ok(U256::from_be_bytes(self.read_array::<32>()?))
+    }
+
+    fn read_b256(&mut self) -> VerifyResult<B256> {
+        Ok(B256::from(self.read_array::<32>()?))
     }
 
     fn read_bytes(&mut self) -> VerifyResult<&'a [u8]> {

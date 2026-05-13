@@ -11,8 +11,8 @@ use bytes::Bytes;
 use ghostpool_commitments::{CommitmentSuite, Keccak256WireV1};
 use ghostpool_primitives::{
     AdmissionDomainId, CommitmentSuiteId, DEFAULT_ADMISSION_DOMAIN_ID, DEFAULT_ENCODING_ID,
-    DEFAULT_FORK_RULESET_ID, DEFAULT_STATEMENT_ID, LeafProof, LeafPublicInputs,
-    NullifierH2cSuiteId,
+    DEFAULT_FORK_RULESET_ID, DEFAULT_STATEMENT_ID, EncryptionBindingSuiteId, LeafProof,
+    LeafPublicInputs, NullifierH2cSuiteId,
 };
 use ghostpool_proof_types::{
     ProgramIdentity, ProofBackendKind, ProofBackendManifest, ProofMode, RemoteProverProfile,
@@ -325,16 +325,13 @@ pub fn risc0_manifest_for_domain(
         _ => TrustedSetupKind::None,
     };
     let dev_or_fake = matches!(proof_mode, ProofMode::Risc0DevFake);
-    let admission_eligible = matches!(
-        proof_mode,
-        ProofMode::Risc0Succinct | ProofMode::Risc0Groth16
-    );
+    let admission_eligible = false;
     let assumptions = match proof_mode {
         ProofMode::Risc0Succinct => {
-            "RISC Zero succinct receipt verified with Receipt::verify(image_id); guest image ID and GhostPool journal schema are manifest-pinned".into()
+            "RISC Zero succinct receipt verified with Receipt::verify(image_id); guest image ID and GhostPool journal schema are manifest-pinned; encryption binding is fail-closed until the guest implements the full native relation".into()
         }
         ProofMode::Risc0Groth16 => {
-            "RISC Zero Groth16 receipt verified with Receipt::verify(image_id); verifier parameter digest, guest image ID, and GhostPool journal schema are manifest-pinned".into()
+            "RISC Zero Groth16 receipt verified with Receipt::verify(image_id); verifier parameter digest, guest image ID, and GhostPool journal schema are manifest-pinned; encryption binding is fail-closed until the guest implements the full native relation".into()
         }
         ProofMode::Risc0Composite => {
             "RISC Zero composite receipt verification is wired but kept non-admission-eligible pending proof-size and privacy review".into()
@@ -355,6 +352,7 @@ pub fn risc0_manifest_for_domain(
         public_input_encoding_hash: Keccak256WireV1.leaf_public_input_encoding_hash(),
         commitment_suite_id: CommitmentSuiteId::default(),
         nullifier_h2c_suite_id: NullifierH2cSuiteId::default(),
+        encryption_binding_suite_id: EncryptionBindingSuiteId::default(),
         fork_ruleset_id,
         admission_domain_id,
         program_identity: ProgramIdentity::Risc0 {
@@ -598,7 +596,7 @@ mod tests {
     }
 
     #[test]
-    fn risc0_succinct_manifest_is_admission_eligible() {
+    fn risc0_succinct_manifest_is_non_admission_until_full_relation_is_implemented() {
         let manifest = risc0_manifest(
             ProofMode::Risc0Succinct,
             B256::repeat_byte(0x11),
@@ -606,9 +604,15 @@ mod tests {
             None,
         );
 
-        assert!(manifest.security.admission_eligible);
+        assert!(!manifest.security.admission_eligible);
         assert!(manifest.security.zero_knowledge);
         assert_ne!(manifest.statement_limits_hash, B256::ZERO);
+        assert!(
+            manifest
+                .security
+                .assumptions
+                .contains("encryption binding is fail-closed")
+        );
         Risc0Verifier::from_manifest(manifest).unwrap();
     }
 

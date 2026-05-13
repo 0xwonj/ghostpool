@@ -16,7 +16,7 @@ use crate::OpeningFailureKind;
 pub struct LifecycleStamp {
     /// Chain height observed by the sidecar when the transition happened.
     pub block_number: u64,
-    /// Optional wall-clock observation time for future replay artifacts.
+    /// Optional wall-clock observation time for replay records.
     pub observed_at_unix_ms: Option<u64>,
     /// Optional monotonic event sequence for deterministic replay.
     pub sequence: Option<u64>,

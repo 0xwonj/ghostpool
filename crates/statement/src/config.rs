@@ -16,6 +16,11 @@ pub struct StatementConfig {
     /// Protocol binding used to derive the expected protocol hash.
     pub protocol_binding: ProtocolBinding,
 
+    /// Explicitly allow the insecure fixture encryption binding suite.
+    ///
+    /// This must remain `false` outside tests and local relation fixtures.
+    pub allow_insecure_fixture_encryption_binding: bool,
+
     /// Witness and parser limits.
     pub limits: StatementLimits,
 }
@@ -43,6 +48,15 @@ pub struct StatementLimits {
 
     /// Maximum aggregate account proof bytes.
     pub max_account_proof_total_bytes: usize,
+
+    /// Maximum encrypted ciphertext byte length.
+    pub max_ciphertext_bytes: usize,
+
+    /// Maximum byte length for each variable encryption-header component.
+    pub max_encryption_header_component_bytes: usize,
+
+    /// Maximum encryption binding scheme-witness byte length.
+    pub max_encryption_scheme_witness_bytes: usize,
 }
 
 impl Default for StatementLimits {
@@ -55,6 +69,9 @@ impl Default for StatementLimits {
             max_account_proof_nodes: 128,
             max_account_proof_node_bytes: 32 * 1024,
             max_account_proof_total_bytes: 512 * 1024,
+            max_ciphertext_bytes: 512 * 1024,
+            max_encryption_header_component_bytes: 64 * 1024,
+            max_encryption_scheme_witness_bytes: 64 * 1024,
         }
     }
 }

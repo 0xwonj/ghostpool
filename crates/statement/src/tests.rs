@@ -2,14 +2,17 @@ use alloy_consensus::{SignableTransaction, TxEip1559, crypto::secp256k1::sign_me
 use alloy_eips::{Encodable2718, eip2930::AccessList};
 use alloy_primitives::{Address, B256, Bytes, Signature, TxKind, U256, address, b256, uint};
 use alloy_trie::{EMPTY_ROOT_HASH, HashBuilder, KECCAK_EMPTY, TrieAccount, proof::ProofRetainer};
-use ghostpool_commitments::{CommitmentSuite, Keccak256WireV1, TxCommitInput};
+use ghostpool_commitments::{
+    CiphertextCommitmentInput, CommitmentSuite, Keccak256WireV1, TxCommitInput,
+};
 use ghostpool_crypto::{
     NullifierH2cSuite, Rfc9380Secp256k1Sha256V1, SigningScalar, SlotId, derive_gamma,
 };
 use ghostpool_primitives::{
-    AdmissionDomainId, ChainAnchor, CiphertextCommitment, CommitmentSuiteId, LeafPublicInputs,
-    NullifierH2cSuiteId, NullifierIndex, PayloadCommitment, ProtocolBinding, ProtocolHash,
-    PublicMeta, PublicMetaCommitment, TxCommit,
+    AdmissionDomainId, ChainAnchor, CiphertextCommitment, CommitmentSuiteId,
+    EncryptionBindingSuiteId, EncryptionHeader, LeafPublicInputs, NullifierH2cSuiteId,
+    NullifierIndex, PayloadCommitment, ProtocolBinding, ProtocolHash, PublicMeta,
+    PublicMetaCommitment, TxCommit,
 };
 
 use crate::account::ethereum_account_trie_key;
@@ -116,6 +119,10 @@ struct StatementCase {
 impl StatementCase {
     fn new() -> Self {
         let tx = test_tx();
+        let protocol_binding = ProtocolBinding {
+            encryption_binding_suite_id: EncryptionBindingSuiteId::insecure_fixture_test_only_v1(),
+            ..ProtocolBinding::default()
+        };
         Self {
             secret: secret(),
             account_nonce: tx.nonce,
@@ -126,7 +133,7 @@ impl StatementCase {
             admission_domain_id: AdmissionDomainId::default(),
             chain_id: 31337,
             protocol_version: 1,
-            protocol_binding: ProtocolBinding::default(),
+            protocol_binding,
         }
     }
 
@@ -166,7 +173,29 @@ impl StatementCase {
         let gamma = derive_gamma(&self.secret, &base);
         let gamma_sec1 = gamma.to_compressed_sec1();
         let nullifier = commitment_suite.nullifier_index_from_sec1_gamma(gamma_sec1.as_bytes());
-        let ciphertext_commitment = CiphertextCommitment::from_raw(B256::repeat_byte(0xCC));
+        let encryption_header = EncryptionHeader::new(
+            crate::native::FIXTURE_ENCRYPTION_SCHEME_ID,
+            B256::repeat_byte(0xE1),
+            vec![0x01, 0x02],
+            vec![0x03, 0x04, 0x05],
+        );
+        let scheme_witness = Bytes::from_static(crate::native::FIXTURE_ENCRYPTION_SCHEME_WITNESS);
+        let ciphertext = crate::native::fixture_encryption_ciphertext(
+            &encryption_header,
+            &signed_tx,
+            &scheme_witness,
+        );
+        let ciphertext_commitment =
+            commitment_suite.ciphertext_commitment(CiphertextCommitmentInput {
+                chain_id: self.chain_id,
+                protocol_version: self.protocol_version,
+                encryption_header: &encryption_header,
+                anchor: &anchor,
+                public_meta_commitment,
+                nullifier,
+                payload_commitment,
+                ciphertext: &ciphertext,
+            });
         let protocol_hash = commitment_suite.protocol_hash(&self.protocol_binding);
         let tx_commit = commitment_suite.tx_commit(TxCommitInput {
             chain_id: self.chain_id,
@@ -194,6 +223,7 @@ impl StatementCase {
             chain_id: self.chain_id,
             protocol_version: self.protocol_version,
             protocol_binding: self.protocol_binding.clone(),
+            allow_insecure_fixture_encryption_binding: true,
             limits: StatementLimits::default(),
         });
         let witness = LeafWitness {
@@ -203,7 +233,11 @@ impl StatementCase {
             nullifier_witness: NullifierWitness {
                 signing_scalar: self.secret.clone(),
             },
-            payload_opening: PayloadOpening { payload: signed_tx },
+            encryption_binding: EncryptionBindingWitness {
+                encryption_header,
+                ciphertext,
+                scheme_witness,
+            },
         };
 
         (checker, witness, inputs)
@@ -527,16 +561,6 @@ fn below_intrinsic_gas_rejected() {
 }
 
 #[test]
-fn payload_mismatch_rejected() {
-    let (checker, mut witness, inputs) = valid_case();
-    witness.payload_opening.payload = Bytes::from(vec![0x02, 0x01]);
-    assert_eq!(
-        checker.check(&witness, &inputs).unwrap_err(),
-        StatementError::PayloadOpeningMismatch
-    );
-}
-
-#[test]
 fn payload_commitment_mismatch_rejected() {
     let (checker, witness, mut inputs) = valid_case();
     inputs.payload_commitment = PayloadCommitment::from_raw(B256::repeat_byte(0xDE));
@@ -551,6 +575,17 @@ fn payload_commitment_mismatch_rejected() {
 fn public_meta_commitment_mismatch_rejected() {
     let (checker, witness, mut inputs) = valid_case();
     inputs.public_meta_commitment = PublicMetaCommitment::from_raw(B256::repeat_byte(0xAB));
+    let suite = Keccak256WireV1;
+    inputs.ciphertext_commitment = suite.ciphertext_commitment(CiphertextCommitmentInput {
+        chain_id: inputs.chain_id,
+        protocol_version: inputs.protocol_version,
+        encryption_header: &witness.encryption_binding.encryption_header,
+        anchor: &inputs.anchor,
+        public_meta_commitment: inputs.public_meta_commitment,
+        nullifier: inputs.nullifier,
+        payload_commitment: inputs.payload_commitment,
+        ciphertext: &witness.encryption_binding.ciphertext,
+    });
 
     assert_eq!(
         checker.check(&witness, &inputs).unwrap_err(),
@@ -562,10 +597,140 @@ fn public_meta_commitment_mismatch_rejected() {
 fn nullifier_mismatch_rejected() {
     let (checker, witness, mut inputs) = valid_case();
     inputs.nullifier = NullifierIndex::from_raw(B256::repeat_byte(0xBC));
+    let suite = Keccak256WireV1;
+    inputs.ciphertext_commitment = suite.ciphertext_commitment(CiphertextCommitmentInput {
+        chain_id: inputs.chain_id,
+        protocol_version: inputs.protocol_version,
+        encryption_header: &witness.encryption_binding.encryption_header,
+        anchor: &inputs.anchor,
+        public_meta_commitment: inputs.public_meta_commitment,
+        nullifier: inputs.nullifier,
+        payload_commitment: inputs.payload_commitment,
+        ciphertext: &witness.encryption_binding.ciphertext,
+    });
 
     assert_eq!(
         checker.check(&witness, &inputs).unwrap_err(),
         StatementError::NullifierMismatch
+    );
+}
+
+#[test]
+fn unrelated_ciphertext_rejected() {
+    let (checker, mut witness, inputs) = valid_case();
+    witness.encryption_binding.ciphertext = Bytes::from_static(b"unrelated ciphertext");
+
+    assert_eq!(
+        checker.check(&witness, &inputs).unwrap_err(),
+        StatementError::EncryptionBindingMismatch
+    );
+}
+
+#[test]
+fn changed_encryption_header_rejected() {
+    let (checker, mut witness, inputs) = valid_case();
+    let mut key_id = witness
+        .encryption_binding
+        .encryption_header
+        .key_id_or_epoch
+        .to_vec();
+    key_id.extend_from_slice(b"-changed");
+    witness.encryption_binding.encryption_header.key_id_or_epoch = key_id.into();
+
+    assert_eq!(
+        checker.check(&witness, &inputs).unwrap_err(),
+        StatementError::EncryptionBindingMismatch
+    );
+}
+
+#[test]
+fn invalid_encryption_witness_rejected() {
+    let (checker, mut witness, inputs) = valid_case();
+    witness.encryption_binding.scheme_witness = Bytes::from_static(b"wrong witness");
+
+    assert_eq!(
+        checker.check(&witness, &inputs).unwrap_err(),
+        StatementError::InvalidEncryptionWitness
+    );
+}
+
+#[test]
+fn ciphertext_commitment_mismatch_rejected() {
+    let (checker, witness, mut inputs) = valid_case();
+    inputs.ciphertext_commitment = CiphertextCommitment::from_raw(B256::repeat_byte(0xCA));
+
+    assert_eq!(
+        checker.check(&witness, &inputs).unwrap_err(),
+        StatementError::CiphertextCommitmentMismatch
+    );
+}
+
+#[test]
+fn changed_anchor_causes_ciphertext_binding_rejection() {
+    let (checker, witness, mut inputs) = valid_case();
+    inputs.anchor.block_hash = B256::repeat_byte(0xFE);
+
+    assert_eq!(
+        checker.check(&witness, &inputs).unwrap_err(),
+        StatementError::CiphertextCommitmentMismatch
+    );
+}
+
+#[test]
+fn changed_nullifier_causes_ciphertext_binding_rejection() {
+    let (checker, witness, mut inputs) = valid_case();
+    inputs.nullifier = NullifierIndex::from_raw(B256::repeat_byte(0xAC));
+
+    assert_eq!(
+        checker.check(&witness, &inputs).unwrap_err(),
+        StatementError::CiphertextCommitmentMismatch
+    );
+}
+
+#[test]
+fn changed_public_meta_commitment_causes_ciphertext_binding_rejection() {
+    let (checker, witness, mut inputs) = valid_case();
+    inputs.public_meta_commitment = PublicMetaCommitment::from_raw(B256::repeat_byte(0xAD));
+
+    assert_eq!(
+        checker.check(&witness, &inputs).unwrap_err(),
+        StatementError::CiphertextCommitmentMismatch
+    );
+}
+
+#[test]
+fn unsupported_production_encryption_binding_suite_rejected() {
+    let mut case = StatementCase::new();
+    case.protocol_binding.encryption_binding_suite_id = EncryptionBindingSuiteId::default();
+    let (checker, witness, inputs) = case.build();
+
+    assert_eq!(
+        checker.check(&witness, &inputs).unwrap_err(),
+        StatementError::UnsupportedEncryptionBindingSuite
+    );
+}
+
+#[test]
+fn fixture_encryption_binding_requires_explicit_test_gate() {
+    let (mut checker, witness, inputs) = valid_case();
+    checker.config.allow_insecure_fixture_encryption_binding = false;
+
+    assert_eq!(
+        checker.check(&witness, &inputs).unwrap_err(),
+        StatementError::UnsupportedEncryptionBindingSuite
+    );
+}
+
+#[test]
+fn unsupported_encryption_binding_suite_rejects_before_malformed_witness() {
+    let mut case = StatementCase::new();
+    case.protocol_binding.encryption_binding_suite_id = EncryptionBindingSuiteId::default();
+    let (checker, mut witness, inputs) = case.build();
+    witness.signed_eip1559_tx = Bytes::from_static(&[0x02, 0x80]);
+
+    assert_eq!(
+        checker.check(&witness, &inputs).unwrap_err(),
+        StatementError::UnsupportedEncryptionBindingSuite
     );
 }
 

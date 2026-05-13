@@ -1,6 +1,6 @@
 use alloy_primitives::Bytes;
 use ghostpool_crypto::SigningScalar;
-use ghostpool_primitives::PublicMeta;
+use ghostpool_primitives::{EncryptionHeader, PublicMeta};
 use serde::{Deserialize, Serialize};
 
 /// Private witness for native reference checking.
@@ -17,8 +17,8 @@ pub struct LeafWitness {
     /// Nullifier witness.
     pub nullifier_witness: NullifierWitness,
 
-    /// Payload opening.
-    pub payload_opening: PayloadOpening,
+    /// Encrypted-envelope binding witness.
+    pub encryption_binding: EncryptionBindingWitness,
 }
 
 /// Account trie proof witness.
@@ -38,9 +38,15 @@ pub struct NullifierWitness {
     pub signing_scalar: SigningScalar,
 }
 
-/// Payload opening witness.
+/// Encrypted-envelope binding witness.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PayloadOpening {
-    /// Exact payload bytes committed by `payload_commitment`.
-    pub payload: Bytes,
+pub struct EncryptionBindingWitness {
+    /// Public encryption header from the envelope.
+    pub encryption_header: EncryptionHeader,
+
+    /// Ciphertext bytes from the envelope.
+    pub ciphertext: Bytes,
+
+    /// Scheme-specific private witness bytes for the binding relation.
+    pub scheme_witness: Bytes,
 }

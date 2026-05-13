@@ -13,11 +13,14 @@ pub(crate) struct ProofStatementLimits {
     pub(crate) max_account_proof_nodes: u64,
     pub(crate) max_account_proof_node_bytes: u64,
     pub(crate) max_account_proof_total_bytes: u64,
+    pub(crate) max_ciphertext_bytes: u64,
+    pub(crate) max_encryption_header_component_bytes: u64,
+    pub(crate) max_encryption_scheme_witness_bytes: u64,
 }
 
 impl ProofStatementLimits {
     #[cfg(any(feature = "sp1", feature = "risc0"))]
-    pub(crate) const fn phase3_default() -> Self {
+    pub(crate) const fn production_default() -> Self {
         Self {
             max_signed_tx_bytes: 256 * 1024,
             max_calldata_bytes: 128 * 1024,
@@ -26,6 +29,9 @@ impl ProofStatementLimits {
             max_account_proof_nodes: 128,
             max_account_proof_node_bytes: 32 * 1024,
             max_account_proof_total_bytes: 512 * 1024,
+            max_ciphertext_bytes: 512 * 1024,
+            max_encryption_header_component_bytes: 64 * 1024,
+            max_encryption_scheme_witness_bytes: 64 * 1024,
         }
     }
 
@@ -38,6 +44,9 @@ impl ProofStatementLimits {
         max_account_proof_nodes: usize,
         max_account_proof_node_bytes: usize,
         max_account_proof_total_bytes: usize,
+        max_ciphertext_bytes: usize,
+        max_encryption_header_component_bytes: usize,
+        max_encryption_scheme_witness_bytes: usize,
     ) -> Self {
         Self {
             max_signed_tx_bytes: usize_to_u64(max_signed_tx_bytes),
@@ -47,13 +56,18 @@ impl ProofStatementLimits {
             max_account_proof_nodes: usize_to_u64(max_account_proof_nodes),
             max_account_proof_node_bytes: usize_to_u64(max_account_proof_node_bytes),
             max_account_proof_total_bytes: usize_to_u64(max_account_proof_total_bytes),
+            max_ciphertext_bytes: usize_to_u64(max_ciphertext_bytes),
+            max_encryption_header_component_bytes: usize_to_u64(
+                max_encryption_header_component_bytes,
+            ),
+            max_encryption_scheme_witness_bytes: usize_to_u64(max_encryption_scheme_witness_bytes),
         }
     }
 }
 
 #[cfg(any(feature = "sp1", feature = "risc0"))]
 pub(crate) fn default_statement_limits_hash() -> B256 {
-    statement_limits_hash(ProofStatementLimits::phase3_default())
+    statement_limits_hash(ProofStatementLimits::production_default())
 }
 
 pub(crate) fn statement_limits_hash(limits: ProofStatementLimits) -> B256 {
@@ -71,6 +85,9 @@ pub(crate) fn encode_statement_limits(out: &mut Vec<u8>, limits: ProofStatementL
     encode_u64(out, limits.max_account_proof_nodes);
     encode_u64(out, limits.max_account_proof_node_bytes);
     encode_u64(out, limits.max_account_proof_total_bytes);
+    encode_u64(out, limits.max_ciphertext_bytes);
+    encode_u64(out, limits.max_encryption_header_component_bytes);
+    encode_u64(out, limits.max_encryption_scheme_witness_bytes);
 }
 
 #[cfg(feature = "native-reference")]

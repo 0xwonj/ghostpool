@@ -214,13 +214,13 @@ mod unit {
         assert_eq!(
             protocol_hash.as_bytes(),
             &B256::from_slice(&hex!(
-                "a7479dbfd57a3490b77a28158209696f016cbda2b2b1ff628971968d01178603"
+                "3ac7616036ae24301be9a9eac2072b0236ee8d770bd528e60a062524195f847f"
             ))
         );
         assert_eq!(
             tx_commit.as_bytes(),
             &B256::from_slice(&hex!(
-                "ef170a3962784110ffdecec0792a6036316804c231da129143781732296f4576"
+                "0a5990b1fabb1acaba3685c73921dadaadedf730c7c722b4f8b3df1bd72645c3"
             ))
         );
         assert_eq!(
@@ -238,7 +238,7 @@ mod unit {
         assert_eq!(
             leaf_public_inputs_hash,
             B256::from_slice(&hex!(
-                "c3a8da626fa2e9be11b07bd2fbebe1c08357c30e9d9a543c66b6fb772c7494f8"
+                "a7584969998688a482ac412d50c25608cf753eef856a4482133c696e8a333dbf"
             ))
         );
     }

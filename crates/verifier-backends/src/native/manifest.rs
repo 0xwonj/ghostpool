@@ -33,6 +33,7 @@ pub(super) fn native_manifest_from_config(
         public_input_encoding_hash: commitment_suite.leaf_public_input_encoding_hash(),
         commitment_suite_id: config.protocol_binding.commitment_suite_id.clone(),
         nullifier_h2c_suite_id: config.protocol_binding.nullifier_h2c_suite_id.clone(),
+        encryption_binding_suite_id: config.protocol_binding.encryption_binding_suite_id.clone(),
         fork_ruleset_id: config.protocol_binding.fork_ruleset_id.clone(),
         admission_domain_id: config.admission_domain_id,
         program_identity: ProgramIdentity::Native {
@@ -59,6 +60,10 @@ fn statement_config_hash(config: &StatementConfig) -> B256 {
     encode_u64(&mut out, config.chain_id);
     encode_u8(&mut out, config.protocol_version);
     encode_protocol_binding_without_backend_hash(&mut out, &config.protocol_binding);
+    encode_u8(
+        &mut out,
+        u8::from(config.allow_insecure_fixture_encryption_binding),
+    );
     encode_statement_limits(&mut out, proof_statement_limits(config));
     keccak256(out)
 }
@@ -84,6 +89,7 @@ fn encode_protocol_binding_without_backend_hash(out: &mut Vec<u8>, binding: &Pro
     encode_bytes(out, encoding_id);
     encode_bytes(out, binding.commitment_suite_id.as_bytes());
     encode_bytes(out, binding.nullifier_h2c_suite_id.as_bytes());
+    encode_bytes(out, binding.encryption_binding_suite_id.as_bytes());
     encode_bytes(out, fork_ruleset_id);
     encode_b256(out, binding.admission_domain_id.into_inner());
 }
@@ -98,5 +104,8 @@ fn proof_statement_limits(config: &StatementConfig) -> ProofStatementLimits {
         limits.max_account_proof_nodes,
         limits.max_account_proof_node_bytes,
         limits.max_account_proof_total_bytes,
+        limits.max_ciphertext_bytes,
+        limits.max_encryption_header_component_bytes,
+        limits.max_encryption_scheme_witness_bytes,
     )
 }

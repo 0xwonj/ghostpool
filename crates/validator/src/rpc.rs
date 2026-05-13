@@ -48,7 +48,7 @@ struct ErrorResponse {
     code: String,
     /// Human-readable error message.
     error: String,
-    /// Whether retrying the same operation may succeed later.
+    /// Whether the same operation may succeed on retry.
     retriable: bool,
     /// Whether the submitted envelope should be dropped permanently.
     should_drop: bool,

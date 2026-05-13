@@ -3,7 +3,7 @@ use bytes::Bytes;
 use ghostpool_commitments::{CommitmentSuite, Keccak256WireV1};
 use ghostpool_primitives::{
     CommitmentSuiteId, DEFAULT_ADMISSION_DOMAIN_ID, DEFAULT_ENCODING_ID, DEFAULT_FORK_RULESET_ID,
-    DEFAULT_STATEMENT_ID, NullifierH2cSuiteId,
+    DEFAULT_STATEMENT_ID, EncryptionBindingSuiteId, NullifierH2cSuiteId,
 };
 
 use super::*;
@@ -25,6 +25,7 @@ fn test_sp1_manifest(mode: ProofMode, circuit_vk_hash: Option<B256>) -> ProofBac
         public_input_encoding_hash: default_encoding_hash(),
         commitment_suite_id: CommitmentSuiteId::default(),
         nullifier_h2c_suite_id: NullifierH2cSuiteId::default(),
+        encryption_binding_suite_id: EncryptionBindingSuiteId::default(),
         fork_ruleset_id: Bytes::from_static(DEFAULT_FORK_RULESET_ID),
         admission_domain_id: DEFAULT_ADMISSION_DOMAIN_ID,
         program_identity: ProgramIdentity::Sp1 {
@@ -68,6 +69,7 @@ fn test_risc0_manifest(
         public_input_encoding_hash: default_encoding_hash(),
         commitment_suite_id: CommitmentSuiteId::default(),
         nullifier_h2c_suite_id: NullifierH2cSuiteId::default(),
+        encryption_binding_suite_id: EncryptionBindingSuiteId::default(),
         fork_ruleset_id: Bytes::from_static(DEFAULT_FORK_RULESET_ID),
         admission_domain_id: DEFAULT_ADMISSION_DOMAIN_ID,
         program_identity: ProgramIdentity::Risc0 {
@@ -144,6 +146,34 @@ fn public_input_schema_hash_changes_manifest_hash() {
 }
 
 #[test]
+fn encryption_binding_suite_changes_manifest_and_protocol_hashes() {
+    let a = ProofBackendManifest::insecure_fixture();
+    let mut b = a.clone();
+    b.encryption_binding_suite_id = EncryptionBindingSuiteId::insecure_fixture_test_only_v1();
+
+    assert_ne!(a.manifest_hash(), b.manifest_hash());
+    assert_ne!(a.protocol_manifest_hash(), b.protocol_manifest_hash());
+    assert_ne!(a.protocol_hash().unwrap(), b.protocol_hash().unwrap());
+    assert_eq!(
+        b.protocol_binding().encryption_binding_suite_id,
+        b.encryption_binding_suite_id
+    );
+}
+
+#[test]
+fn manifest_deserialization_rejects_missing_encryption_binding_suite() {
+    let manifest = ProofBackendManifest::insecure_fixture();
+    let mut value = serde_json::to_value(&manifest).unwrap();
+    value
+        .as_object_mut()
+        .unwrap()
+        .remove("encryption_binding_suite_id");
+
+    let err = serde_json::from_value::<ProofBackendManifest>(value).unwrap_err();
+    assert!(err.to_string().contains("encryption_binding_suite_id"));
+}
+
+#[test]
 fn protocol_binding_uses_protocol_manifest_hash_as_proof_binding_hash() {
     let manifest = ProofBackendManifest::insecure_fixture();
     let binding = manifest.protocol_binding();
@@ -196,6 +226,17 @@ fn admission_eligible_manifests_reject_zero_statement_limits_hash() {
     manifest.statement_limits_hash = B256::ZERO;
 
     assert!(manifest.validate_common_invariants().is_err());
+}
+
+#[test]
+fn admission_eligible_manifests_reject_unsupported_encryption_binding_suite() {
+    let mut manifest = test_sp1_manifest(ProofMode::Sp1Plonk, Some(B256::repeat_byte(0x44)));
+    manifest.security.admission_eligible = true;
+    manifest.encryption_binding_suite_id =
+        EncryptionBindingSuiteId::from_bytes(Bytes::from_static(b"unsupported-binding/v1"));
+
+    let err = manifest.validate_common_invariants().unwrap_err();
+    assert!(err.contains("production encryption binding suite"));
 }
 
 #[test]

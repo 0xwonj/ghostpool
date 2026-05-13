@@ -117,6 +117,7 @@ impl CommitmentSuite for Keccak256WireV1 {
             encode_bytes(out, &binding.encoding_id);
             encode_bytes(out, binding.commitment_suite_id.as_bytes());
             encode_bytes(out, binding.nullifier_h2c_suite_id.as_bytes());
+            encode_bytes(out, binding.encryption_binding_suite_id.as_bytes());
             encode_b256(out, binding.proof_binding_hash);
             encode_bytes(out, &binding.fork_ruleset_id);
             encode_b256(out, binding.admission_domain_id.into_inner());

@@ -11,8 +11,8 @@ use bytes::Bytes;
 use ghostpool_commitments::{CommitmentSuite, Keccak256WireV1};
 use ghostpool_primitives::{
     AdmissionDomainId, CommitmentSuiteId, DEFAULT_ADMISSION_DOMAIN_ID, DEFAULT_ENCODING_ID,
-    DEFAULT_FORK_RULESET_ID, DEFAULT_STATEMENT_ID, LeafProof, LeafPublicInputs,
-    NullifierH2cSuiteId,
+    DEFAULT_FORK_RULESET_ID, DEFAULT_STATEMENT_ID, EncryptionBindingSuiteId, LeafProof,
+    LeafPublicInputs, NullifierH2cSuiteId,
 };
 use ghostpool_proof_types::{
     ProgramIdentity, ProofBackendKind, ProofBackendManifest, ProofMode, RemoteProverProfile,
@@ -28,7 +28,7 @@ pub const SP1_JOURNAL_DOMAIN: &[u8] = journal::SP1_JOURNAL_DOMAIN;
 /// Verifier identity for this SP1 adapter.
 pub const SP1_VERIFIER_ID: &[u8] = b"ghostpool-verifier-backends/sp1";
 /// SP1 verifier crate/artifact version supported by this adapter.
-pub const SP1_VERIFIER_SDK_VERSION: &str = "6.1.0";
+pub const SP1_VERIFIER_SDK_VERSION: &str = "6.2.0";
 /// Maximum accepted SP1 proof-envelope payload size.
 pub const MAX_SP1_PROOF_ENVELOPE_BYTES: usize = 32 * 1024 * 1024;
 const DOMAIN_SP1_CIRCUIT_VK_HASH: &[u8] = b"ghostpool/sp1-circuit-vk-hash/v1";
@@ -321,7 +321,8 @@ pub fn sp1_manifest_for_domain(
         _ => TrustedSetupKind::None,
     };
     let zero_knowledge = matches!(proof_mode, ProofMode::Sp1Groth16 | ProofMode::Sp1Plonk);
-    let admission_eligible = matches!(proof_mode, ProofMode::Sp1Groth16 | ProofMode::Sp1Plonk);
+    let snark_mode = matches!(proof_mode, ProofMode::Sp1Groth16 | ProofMode::Sp1Plonk);
+    let admission_eligible = false;
     let circuit_vk_hash = sp1_circuit_vk_hash(&proof_mode);
     ProofBackendManifest {
         schema_version: ghostpool_proof_types::PROOF_BACKEND_MANIFEST_SCHEMA_VERSION,
@@ -333,6 +334,7 @@ pub fn sp1_manifest_for_domain(
         public_input_encoding_hash: Keccak256WireV1.leaf_public_input_encoding_hash(),
         commitment_suite_id: CommitmentSuiteId::default(),
         nullifier_h2c_suite_id: NullifierH2cSuiteId::default(),
+        encryption_binding_suite_id: EncryptionBindingSuiteId::default(),
         fork_ruleset_id,
         admission_domain_id,
         program_identity: ProgramIdentity::Sp1 {
@@ -351,8 +353,8 @@ pub fn sp1_manifest_for_domain(
             trusted_setup,
             remote_prover: RemoteProverProfile::Unknown,
             dev_or_fake_modes_disabled: true,
-            assumptions: if admission_eligible {
-                "SP1 Groth16/PLONK verification through sp1-verifier; program verifying-key hash and circuit verifier-key hash are manifest-pinned".into()
+            assumptions: if snark_mode {
+                "SP1 Groth16/PLONK verification through sp1-verifier; program verifying-key hash and circuit verifier-key hash are manifest-pinned; encryption binding is fail-closed until the guest implements the full native relation".into()
             } else {
                 "SP1 core/compressed modes are fail-closed for GhostPool admission".into()
             },
@@ -550,16 +552,22 @@ mod tests {
     }
 
     #[test]
-    fn sp1_snark_manifest_is_admission_eligible() {
+    fn sp1_snark_manifest_is_non_admission_until_full_relation_is_implemented() {
         let manifest = sp1_manifest(
             ProofMode::Sp1Groth16,
             B256::repeat_byte(0x11),
             B256::repeat_byte(0x22),
         );
 
-        assert!(manifest.security.admission_eligible);
+        assert!(!manifest.security.admission_eligible);
         assert!(manifest.security.zero_knowledge);
         assert_ne!(manifest.statement_limits_hash, B256::ZERO);
+        assert!(
+            manifest
+                .security
+                .assumptions
+                .contains("encryption binding is fail-closed")
+        );
         Sp1Verifier::from_manifest(manifest).unwrap();
     }
 }

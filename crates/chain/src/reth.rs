@@ -163,7 +163,6 @@ impl RethChainProvider {
 
                 let event = NewBlockEvent {
                     block: block_info,
-                    // TODO: Extract confirmed GhostPool nullifiers from block body.
                     confirmed_nullifier_artifacts: vec![],
                 };
 
@@ -386,6 +385,5 @@ impl ReorgEventReceiver for RethReorgReceiver {
     }
 }
 
-// Reth DB polling remains anchor-only for Phase 5. Do not implement
-// `ChainNotifier` here until a GhostPool nullifier artifact extractor and a
-// total-order event stream are available.
+// Reth DB polling is anchor-only. A `ChainNotifier` implementation needs a
+// chain-specific confirmed-nullifier extractor and a total-order event stream.

@@ -1,24 +1,19 @@
 //! SP1 prover host boundary.
-//!
-//! The real SP1 prover implementation is intentionally deferred to the SP1
-//! Milestone 4 slice. This module gives the crate graph and public namespace a
-//! stable place to grow without pulling prover SDK dependencies into validator
-//! or mempool crates.
 
 use ghostpool_proof_types::{ProofBackendManifest, ProofMode};
 
 use crate::{ProverBackendError, ProverBackendResult};
 
-/// SP1 proof mode selected for Milestone 4 evidence.
+/// Concrete SP1 SNARK proof kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Sp1EvidenceMode {
+pub enum Sp1ProofKind {
     /// SP1 PLONK proof.
     Plonk,
     /// SP1 Groth16 proof.
     Groth16,
 }
 
-impl Sp1EvidenceMode {
+impl Sp1ProofKind {
     /// Convert to the backend-neutral proof mode.
     pub const fn proof_mode(self) -> ProofMode {
         match self {
@@ -31,8 +26,8 @@ impl Sp1EvidenceMode {
 /// SP1 prover host configuration.
 #[derive(Debug, Clone)]
 pub struct Sp1ProverConfig {
-    /// Target evidence proof mode.
-    pub evidence_mode: Sp1EvidenceMode,
+    /// Target SP1 proof kind.
+    pub proof_kind: Sp1ProofKind,
     /// Manifest expected to match the generated proof.
     pub manifest: ProofBackendManifest,
 }
@@ -40,17 +35,17 @@ pub struct Sp1ProverConfig {
 impl Sp1ProverConfig {
     /// Create a configuration after checking the manifest proof mode.
     pub fn new(
-        evidence_mode: Sp1EvidenceMode,
+        proof_kind: Sp1ProofKind,
         manifest: ProofBackendManifest,
     ) -> ProverBackendResult<Self> {
-        if manifest.proof_mode != evidence_mode.proof_mode() {
+        if manifest.proof_mode != proof_kind.proof_mode() {
             return Err(ProverBackendError::ManifestMismatch(format!(
-                "manifest proof mode {:?} does not match selected SP1 evidence mode {:?}",
-                manifest.proof_mode, evidence_mode
+                "manifest proof mode {:?} does not match selected SP1 proof kind {:?}",
+                manifest.proof_mode, proof_kind
             )));
         }
         Ok(Self {
-            evidence_mode,
+            proof_kind,
             manifest,
         })
     }

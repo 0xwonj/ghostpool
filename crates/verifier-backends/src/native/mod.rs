@@ -1,7 +1,7 @@
 //! Native reference verifier backend.
 //!
-//! This backend executes the Phase 3 statement checker directly. It is useful
-//! for relation conformance and fixtures, but it is not a zero-knowledge proof
+//! This backend executes the native statement checker directly. It is useful for
+//! relation conformance and fixtures, but it is not a zero-knowledge proof
 //! system because the proof payload carries private witness material.
 
 mod manifest;

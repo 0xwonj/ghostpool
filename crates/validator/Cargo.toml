@@ -43,7 +43,7 @@ ghostpool-verifier-backends = { workspace = true, features = ["test-utils"] }
 tempfile.workspace = true
 tower.workspace = true
 http-body-util.workspace = true
-reqwest.workspace = true
+reqwest = { workspace = true, features = ["json"] }
 
 [features]
 default = []

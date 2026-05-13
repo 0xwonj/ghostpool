@@ -3,7 +3,7 @@ use bytes::Bytes;
 use ghostpool_commitments::{CommitmentSuite, Keccak256WireV1};
 use ghostpool_primitives::{
     AdmissionDomainId, CommitmentSuiteId, DEFAULT_ADMISSION_DOMAIN_ID, DEFAULT_ENCODING_ID,
-    DEFAULT_FORK_RULESET_ID, DEFAULT_STATEMENT_ID, NullifierH2cSuiteId,
+    DEFAULT_FORK_RULESET_ID, DEFAULT_STATEMENT_ID, EncryptionBindingSuiteId, NullifierH2cSuiteId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -25,7 +25,7 @@ pub enum ProofBackendKind {
     Sp1,
     /// RISC Zero backend.
     Risc0,
-    /// Later externally defined backend.
+    /// Externally defined backend.
     Custom(Bytes),
 }
 
@@ -53,7 +53,7 @@ pub enum ProofMode {
     Risc0Groth16,
     /// RISC Zero fake/dev receipt.
     Risc0DevFake,
-    /// Later externally defined proof mode.
+    /// Externally defined proof mode.
     Custom(Bytes),
 }
 
@@ -221,7 +221,7 @@ impl SecurityProfile {
     /// Profile for native reference checking.
     pub fn native_reference(private_witness_to_validator: bool) -> Self {
         Self {
-            admission_eligible: !private_witness_to_validator,
+            admission_eligible: false,
             zero_knowledge: false,
             private_witness_to_validator,
             trusted_setup: TrustedSetupKind::None,
@@ -253,6 +253,8 @@ pub struct ProofBackendManifest {
     pub commitment_suite_id: CommitmentSuiteId,
     /// Slot hash-to-curve suite identifier.
     pub nullifier_h2c_suite_id: NullifierH2cSuiteId,
+    /// Encrypted-envelope binding suite identifier.
+    pub encryption_binding_suite_id: EncryptionBindingSuiteId,
     /// Execution fork ruleset identifier.
     pub fork_ruleset_id: Bytes,
     /// Configured admission-domain identifier.
@@ -284,6 +286,7 @@ impl ProofBackendManifest {
             public_input_encoding_hash: Keccak256WireV1.leaf_public_input_encoding_hash(),
             commitment_suite_id: CommitmentSuiteId::default(),
             nullifier_h2c_suite_id: NullifierH2cSuiteId::default(),
+            encryption_binding_suite_id: EncryptionBindingSuiteId::default(),
             fork_ruleset_id: Bytes::from_static(DEFAULT_FORK_RULESET_ID),
             admission_domain_id: DEFAULT_ADMISSION_DOMAIN_ID,
             program_identity: ProgramIdentity::Fixture {

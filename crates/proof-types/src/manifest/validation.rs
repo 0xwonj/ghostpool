@@ -1,7 +1,8 @@
 use alloy_primitives::B256;
 use bytes::Bytes;
 use ghostpool_primitives::{
-    CommitmentSuiteId, DEFAULT_ENCODING_ID, DEFAULT_STATEMENT_ID, NullifierH2cSuiteId,
+    CommitmentSuiteId, DEFAULT_ENCODING_ID, DEFAULT_STATEMENT_ID, EncryptionBindingSuiteId,
+    NullifierH2cSuiteId,
 };
 
 use super::{
@@ -45,6 +46,20 @@ impl ProofBackendManifest {
         }
         if self.nullifier_h2c_suite_id != NullifierH2cSuiteId::default() {
             return Err("unsupported nullifier_h2c_suite_id".into());
+        }
+        if self.security.admission_eligible
+            && !self.encryption_binding_suite_id.is_admission_supported()
+        {
+            return Err(
+                "admission-eligible manifests require a supported production encryption binding suite"
+                    .into(),
+            );
+        }
+        if self.encryption_binding_suite_id.as_bytes().is_empty()
+            || (self.security.admission_eligible
+                && self.encryption_binding_suite_id == EncryptionBindingSuiteId::default())
+        {
+            return Err("unsupported encryption_binding_suite_id".into());
         }
         if self.fork_ruleset_id.is_empty() {
             return Err("fork_ruleset_id must not be empty".into());

@@ -17,4 +17,4 @@ pub use config::{StatementConfig, StatementLimits};
 pub use error::StatementError;
 pub use native::{NativeChecker, NativeStatementChecker};
 pub use report::StatementReport;
-pub use witness::{AccountProofWitness, LeafWitness, NullifierWitness, PayloadOpening};
+pub use witness::{AccountProofWitness, EncryptionBindingWitness, LeafWitness, NullifierWitness};

@@ -111,7 +111,7 @@ impl LeafProof {
         Self { data, size_hint }
     }
 
-    /// Check if this is an empty placeholder proof.
+    /// Check whether the proof payload is empty.
     pub fn is_empty(&self) -> bool {
         self.data.is_empty()
     }

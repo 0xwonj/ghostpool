@@ -22,6 +22,7 @@ pub(super) fn encode_protocol_fields(manifest: &ProofBackendManifest, out: &mut 
     encode_b256(out, manifest.public_input_encoding_hash);
     encode_bytes(out, manifest.commitment_suite_id.as_bytes());
     encode_bytes(out, manifest.nullifier_h2c_suite_id.as_bytes());
+    encode_bytes(out, manifest.encryption_binding_suite_id.as_bytes());
     encode_bytes(out, &manifest.fork_ruleset_id);
     encode_b256(out, manifest.admission_domain_id.into_inner());
     manifest.program_identity.encode(out);

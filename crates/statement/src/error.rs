@@ -98,10 +98,6 @@ pub enum StatementError {
     #[error("public metadata mismatch")]
     PublicMetadataMismatch,
 
-    /// Payload opening does not match the transaction bytes.
-    #[error("payload opening mismatch")]
-    PayloadOpeningMismatch,
-
     /// Payload commitment mismatch.
     #[error("payload commitment mismatch")]
     PayloadCommitmentMismatch,
@@ -109,6 +105,22 @@ pub enum StatementError {
     /// Public metadata commitment mismatch.
     #[error("public metadata commitment mismatch")]
     PublicMetaCommitmentMismatch,
+
+    /// Encryption binding suite is unsupported by the native checker.
+    #[error("unsupported encryption binding suite")]
+    UnsupportedEncryptionBindingSuite,
+
+    /// Encryption binding witness is malformed for the configured suite.
+    #[error("invalid encryption witness")]
+    InvalidEncryptionWitness,
+
+    /// Encryption binding relation does not bind the signed payload to ciphertext.
+    #[error("encryption binding mismatch")]
+    EncryptionBindingMismatch,
+
+    /// Ciphertext commitment mismatch.
+    #[error("ciphertext commitment mismatch")]
+    CiphertextCommitmentMismatch,
 
     /// Transaction commitment mismatch.
     #[error("transaction commitment mismatch")]

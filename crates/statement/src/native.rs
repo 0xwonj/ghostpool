@@ -1,15 +1,25 @@
-use alloy_primitives::{TxKind, U256};
+use alloy_primitives::{Bytes, TxKind, U256, keccak256};
 use alloy_trie::KECCAK_EMPTY;
-use ghostpool_commitments::{CommitmentSuite, TxCommitInput, resolve_commitment_suite};
+use ghostpool_commitments::{
+    CiphertextCommitmentInput, CommitmentSuite, TxCommitInput, resolve_commitment_suite,
+};
 use ghostpool_crypto::{NullifierH2cSuite, SlotId, derive_gamma, resolve_nullifier_h2c_suite};
-use ghostpool_primitives::{LeafPublicInputs, PublicMeta};
+use ghostpool_primitives::{CanonicalEncode, LeafPublicInputs, PublicMeta, encode_bytes};
 
 use crate::account::verify_account_proof;
 use crate::config::StatementConfig;
 use crate::error::StatementError;
 use crate::report::StatementReport;
 use crate::tx::{check_signature_scalars, decode_signed_eip1559, intrinsic_gas};
-use crate::witness::LeafWitness;
+use crate::witness::{EncryptionBindingWitness, LeafWitness};
+
+/// Fixture-only encryption scheme marker used by native relation tests.
+pub(crate) const FIXTURE_ENCRYPTION_SCHEME_ID: u16 = u16::MAX;
+/// Fixture-only scheme witness bytes.
+pub(crate) const FIXTURE_ENCRYPTION_SCHEME_WITNESS: &[u8] =
+    b"ghostpool/insecure-fixture-encryption-witness/v1";
+const DOMAIN_FIXTURE_ENCRYPTION_BINDING: &[u8] =
+    b"ghostpool/insecure-fixture-encryption-binding/v1";
 
 /// Native statement checker trait.
 pub trait NativeStatementChecker: Send + Sync {
@@ -31,6 +41,17 @@ impl NativeChecker {
     /// Create a new checker.
     pub const fn new(config: StatementConfig) -> Self {
         Self { config }
+    }
+
+    fn check_encryption_suite(&self) -> Result<(), StatementError> {
+        let suite_id = &self.config.protocol_binding.encryption_binding_suite_id;
+        if suite_id.is_insecure_fixture_test_only_v1()
+            && self.config.allow_insecure_fixture_encryption_binding
+        {
+            Ok(())
+        } else {
+            Err(StatementError::UnsupportedEncryptionBindingSuite)
+        }
     }
 
     fn check_protocol_binding(&self, inputs: &LeafPublicInputs) -> Result<(), StatementError> {
@@ -58,6 +79,31 @@ impl NativeChecker {
             return Err(StatementError::LimitExceeded("signed_eip1559_tx"));
         }
 
+        let encryption = &witness.encryption_binding;
+        if encryption.ciphertext.len() > limits.max_ciphertext_bytes {
+            return Err(StatementError::LimitExceeded("ciphertext"));
+        }
+        if encryption.encryption_header.key_id_or_epoch.len()
+            > limits.max_encryption_header_component_bytes
+        {
+            return Err(StatementError::LimitExceeded(
+                "encryption_header_key_id_or_epoch",
+            ));
+        }
+        if encryption
+            .encryption_header
+            .public_encryption_transcript
+            .len()
+            > limits.max_encryption_header_component_bytes
+        {
+            return Err(StatementError::LimitExceeded(
+                "encryption_header_public_transcript",
+            ));
+        }
+        if encryption.scheme_witness.len() > limits.max_encryption_scheme_witness_bytes {
+            return Err(StatementError::LimitExceeded("encryption_scheme_witness"));
+        }
+
         let proof_nodes = &witness.account_proof.proof_nodes;
         if proof_nodes.len() > limits.max_account_proof_nodes {
             return Err(StatementError::LimitExceeded("account_proof_nodes"));
@@ -78,6 +124,41 @@ impl NativeChecker {
 
         Ok(())
     }
+
+    fn check_encryption_binding(
+        &self,
+        encryption: &EncryptionBindingWitness,
+        payload: &[u8],
+    ) -> Result<(), StatementError> {
+        self.check_encryption_suite()?;
+        if encryption.encryption_header.scheme_id != FIXTURE_ENCRYPTION_SCHEME_ID
+            || encryption.scheme_witness.as_ref() != FIXTURE_ENCRYPTION_SCHEME_WITNESS
+        {
+            return Err(StatementError::InvalidEncryptionWitness);
+        }
+        let expected = fixture_encryption_ciphertext(
+            &encryption.encryption_header,
+            payload,
+            &encryption.scheme_witness,
+        );
+        if encryption.ciphertext != expected {
+            return Err(StatementError::EncryptionBindingMismatch);
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn fixture_encryption_ciphertext(
+    header: &ghostpool_primitives::EncryptionHeader,
+    payload: &[u8],
+    scheme_witness: &[u8],
+) -> Bytes {
+    let mut input = Vec::new();
+    input.extend_from_slice(DOMAIN_FIXTURE_ENCRYPTION_BINDING);
+    header.encode(&mut input);
+    encode_bytes(&mut input, payload);
+    encode_bytes(&mut input, scheme_witness);
+    Bytes::from(keccak256(input).to_vec())
 }
 
 impl NativeStatementChecker for NativeChecker {
@@ -87,6 +168,7 @@ impl NativeStatementChecker for NativeChecker {
         inputs: &LeafPublicInputs,
     ) -> Result<StatementReport, StatementError> {
         self.check_protocol_binding(inputs)?;
+        self.check_encryption_suite()?;
         self.check_limits(witness)?;
         let commitment_suite =
             resolve_commitment_suite(&self.config.protocol_binding.commitment_suite_id)?;
@@ -167,23 +249,16 @@ impl NativeStatementChecker for NativeChecker {
             return Err(StatementError::PublicMetadataMismatch);
         }
 
-        if witness.payload_opening.payload != witness.signed_eip1559_tx {
-            return Err(StatementError::PayloadOpeningMismatch);
-        }
-
         let payload_commitment = commitment_suite.payload_commitment(
             inputs.chain_id,
             inputs.protocol_version,
-            &witness.payload_opening.payload,
+            &witness.signed_eip1559_tx,
         );
         if payload_commitment != inputs.payload_commitment {
             return Err(StatementError::PayloadCommitmentMismatch);
         }
 
         let public_meta_commitment = commitment_suite.public_meta_commitment(&witness.public_meta);
-        if public_meta_commitment != inputs.public_meta_commitment {
-            return Err(StatementError::PublicMetaCommitmentMismatch);
-        }
 
         let slot = SlotId {
             admission_domain_id: self.config.admission_domain_id,
@@ -196,6 +271,27 @@ impl NativeStatementChecker for NativeChecker {
         let gamma = derive_gamma(&witness.nullifier_witness.signing_scalar, &base);
         let gamma_sec1 = gamma.to_compressed_sec1();
         let nullifier = commitment_suite.nullifier_index_from_sec1_gamma(gamma_sec1.as_bytes());
+
+        self.check_encryption_binding(&witness.encryption_binding, &witness.signed_eip1559_tx)?;
+        let ciphertext_commitment =
+            commitment_suite.ciphertext_commitment(CiphertextCommitmentInput {
+                chain_id: inputs.chain_id,
+                protocol_version: inputs.protocol_version,
+                encryption_header: &witness.encryption_binding.encryption_header,
+                anchor: &inputs.anchor,
+                public_meta_commitment: inputs.public_meta_commitment,
+                nullifier: inputs.nullifier,
+                payload_commitment: inputs.payload_commitment,
+                ciphertext: &witness.encryption_binding.ciphertext,
+            });
+        if ciphertext_commitment != inputs.ciphertext_commitment {
+            return Err(StatementError::CiphertextCommitmentMismatch);
+        }
+
+        if public_meta_commitment != inputs.public_meta_commitment {
+            return Err(StatementError::PublicMetaCommitmentMismatch);
+        }
+
         if nullifier != inputs.nullifier {
             return Err(StatementError::NullifierMismatch);
         }

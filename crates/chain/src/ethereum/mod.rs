@@ -1,8 +1,8 @@
 //! Ethereum-specific chain adapters.
 //!
 //! The base `ghostpool-chain` crate stays focused on provider traits and event
-//! types. Ethereum transaction decoding and compatibility evidence live under
-//! this namespace so callers opt into those dependencies explicitly.
+//! types. Ethereum transaction decoding and public compatibility adapters live
+//! under this namespace so callers opt into those dependencies explicitly.
 
 pub mod plaintext;
 

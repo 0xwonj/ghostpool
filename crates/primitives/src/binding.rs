@@ -22,6 +22,13 @@ pub const DEFAULT_ENCODING_ID: &[u8] = b"ghostpool/canonical-encoding/v1";
 pub const DEFAULT_COMMITMENT_SUITE_ID: &[u8] = b"keccak256-wire/v1";
 /// Default slot hash-to-curve suite identifier.
 pub const DEFAULT_NULLIFIER_H2C_SUITE_ID: &[u8] = b"secp256k1-rfc9380-xmd-sha256/v1";
+/// Default encryption binding suite identifier. This suite is intentionally
+/// fail-closed until a production verifiable encryption relation is available.
+pub const DEFAULT_ENCRYPTION_BINDING_SUITE_ID: &[u8] =
+    b"ghostpool/encryption-binding/fail-closed/v1";
+/// Explicit fixture-only encryption binding suite identifier.
+pub const FIXTURE_ENCRYPTION_BINDING_SUITE_ID: &[u8] =
+    b"ghostpool/encryption-binding/insecure-fixture-test-only/v1";
 
 /// Configured GhostPool admission-domain identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -196,6 +203,82 @@ impl From<NullifierH2cSuiteId> for Bytes {
     }
 }
 
+/// Identifier for the encrypted-envelope binding relation.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct EncryptionBindingSuiteId(Bytes);
+
+impl EncryptionBindingSuiteId {
+    /// Default fail-closed binding suite.
+    pub fn fail_closed_v1() -> Self {
+        Self(Bytes::from_static(DEFAULT_ENCRYPTION_BINDING_SUITE_ID))
+    }
+
+    /// Explicit test-only fixture binding suite.
+    pub fn insecure_fixture_test_only_v1() -> Self {
+        Self(Bytes::from_static(FIXTURE_ENCRYPTION_BINDING_SUITE_ID))
+    }
+
+    /// Create an identifier from bytes.
+    pub fn from_bytes(bytes: impl Into<Bytes>) -> Self {
+        Self(bytes.into())
+    }
+
+    /// Borrow the identifier bytes.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    /// Clone the identifier bytes.
+    pub fn to_bytes(&self) -> Bytes {
+        self.0.clone()
+    }
+
+    /// Consume into raw bytes.
+    pub fn into_bytes(self) -> Bytes {
+        self.0
+    }
+
+    /// Whether this is the default fail-closed suite.
+    pub fn is_fail_closed_v1(&self) -> bool {
+        self.as_bytes() == DEFAULT_ENCRYPTION_BINDING_SUITE_ID
+    }
+
+    /// Whether this is the explicit fixture/test-only suite.
+    pub fn is_insecure_fixture_test_only_v1(&self) -> bool {
+        self.as_bytes() == FIXTURE_ENCRYPTION_BINDING_SUITE_ID
+    }
+
+    /// Whether this suite is supported for production admission.
+    pub fn is_admission_supported(&self) -> bool {
+        false
+    }
+}
+
+impl Default for EncryptionBindingSuiteId {
+    fn default() -> Self {
+        Self::fail_closed_v1()
+    }
+}
+
+impl AsRef<[u8]> for EncryptionBindingSuiteId {
+    fn as_ref(&self) -> &[u8] {
+        self.as_bytes()
+    }
+}
+
+impl From<Bytes> for EncryptionBindingSuiteId {
+    fn from(value: Bytes) -> Self {
+        Self(value)
+    }
+}
+
+impl From<EncryptionBindingSuiteId> for Bytes {
+    fn from(value: EncryptionBindingSuiteId) -> Self {
+        value.0
+    }
+}
+
 /// Domain binding configuration for protocol operations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DomainBinding {
@@ -289,6 +372,9 @@ pub struct ProtocolBinding {
     /// Slot hash-to-curve suite for nullifier derivation.
     pub nullifier_h2c_suite_id: NullifierH2cSuiteId,
 
+    /// Encrypted-envelope binding suite.
+    pub encryption_binding_suite_id: EncryptionBindingSuiteId,
+
     /// Proof backend binding hash.
     pub proof_binding_hash: B256,
 
@@ -306,6 +392,7 @@ impl Default for ProtocolBinding {
             encoding_id: Bytes::from_static(DEFAULT_ENCODING_ID),
             commitment_suite_id: CommitmentSuiteId::default(),
             nullifier_h2c_suite_id: NullifierH2cSuiteId::default(),
+            encryption_binding_suite_id: EncryptionBindingSuiteId::default(),
             proof_binding_hash: B256::ZERO,
             fork_ruleset_id: Bytes::from_static(DEFAULT_FORK_RULESET_ID),
             admission_domain_id: DEFAULT_ADMISSION_DOMAIN_ID,

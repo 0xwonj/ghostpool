@@ -35,6 +35,7 @@ impl ProofBackendManifest {
             encoding_id: self.public_input_encoding_id.clone(),
             commitment_suite_id: self.commitment_suite_id.clone(),
             nullifier_h2c_suite_id: self.nullifier_h2c_suite_id.clone(),
+            encryption_binding_suite_id: self.encryption_binding_suite_id.clone(),
             proof_binding_hash: self.protocol_manifest_hash(),
             fork_ruleset_id: self.fork_ruleset_id.clone(),
             admission_domain_id: self.admission_domain_id,

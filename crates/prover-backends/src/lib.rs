@@ -1,7 +1,7 @@
 //! Concrete prover host adapters for GhostPool.
 //!
 //! This crate is user/prover-side only. Validator and mempool crates must not
-//! depend on it. Milestone 4 uses this crate for the SP1 proving host boundary.
+//! depend on it.
 
 pub mod artifacts;
 mod error;

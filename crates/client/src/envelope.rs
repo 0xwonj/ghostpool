@@ -22,8 +22,8 @@ pub struct EncryptionOutput {
     pub encryption_header: EncryptionHeader,
     /// Encrypted payload bytes.
     pub ciphertext: Bytes,
-    /// Evidence label, such as `local-test` or `real`.
-    pub evidence_label: String,
+    /// Encryption profile label, such as `local-test` or `production`.
+    pub encryption_label: String,
     /// Whether this is a production encryption scheme.
     pub production_encryption: bool,
 }

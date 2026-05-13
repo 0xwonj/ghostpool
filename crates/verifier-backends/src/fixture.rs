@@ -87,7 +87,7 @@ impl LeafVerifier for InsecureFixtureVerifier {
         if proof.data.as_ref() == expected.as_slice() {
             Ok(
                 ProofReport::new(self.manifest(), proof, inputs, started.elapsed())?
-                    .with_warning("fixture proof is deterministic test evidence only"),
+                    .with_warning("fixture proof is deterministic and test-only"),
             )
         } else {
             Err(VerifyError::InvalidProof)

@@ -21,7 +21,7 @@ pub struct ClientPrivacyReport {
 }
 
 impl ClientPrivacyReport {
-    /// Local proving profile for the Milestone 4 trust boundary.
+    /// Report profile for local proving with JSON-RPC witness access.
     pub fn local_json_rpc_witness(disclosure: impl Into<String>) -> Self {
         Self {
             local_prover: true,
@@ -37,7 +37,7 @@ impl ClientPrivacyReport {
 /// High-level report for one prepared encrypted transaction.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PreparationReport {
-    /// Encryption adapter evidence label, such as `local-test` or `real`.
+    /// Encryption adapter profile label, such as `local-test` or `production`.
     pub encryption_label: String,
     /// Whether the encrypted payload path is a production encryption scheme.
     pub production_encryption: bool,

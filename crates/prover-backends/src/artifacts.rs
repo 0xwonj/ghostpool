@@ -1,8 +1,4 @@
 //! Prover artifact metadata helpers.
-//!
-//! This module only defines lightweight metadata for Milestone 4 scaffolding.
-//! Concrete artifact writers and loaders will be added with the SP1 prover
-//! slice.
 
 use alloy_primitives::B256;
 use ghostpool_proof_types::ProofMode;

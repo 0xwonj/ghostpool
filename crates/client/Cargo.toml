@@ -8,7 +8,7 @@ license.workspace = true
 
 [features]
 default = []
-json-rpc = ["dep:reqwest"]
+json-rpc = ["dep:reqwest", "reqwest/json", "reqwest/rustls"]
 test-utils = []
 
 [dependencies]

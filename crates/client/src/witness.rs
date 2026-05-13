@@ -19,7 +19,7 @@ pub struct AccountProofRequest {
     pub anchor: ChainAnchor,
 }
 
-/// Kind of witness provider used for evidence labeling.
+/// Kind of witness provider.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum WitnessProviderKind {
@@ -27,7 +27,7 @@ pub enum WitnessProviderKind {
     Mock,
     /// JSON-RPC EIP-1186 provider using exact EIP-1898 block-hash queries.
     JsonRpc,
-    /// Later externally defined provider.
+    /// Externally defined provider.
     Custom(String),
 }
 

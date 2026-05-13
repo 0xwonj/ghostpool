@@ -15,7 +15,7 @@ members = [
     "crates/chain",
     "crates/mempool",
     "crates/validator",
-    "guests/sp1-leaf",
+    "crates/prover-backends/guests/sp1-leaf",
 ]
 
 [workspace.package]
@@ -45,16 +45,16 @@ ghostpool-mempool = { path = "crates/mempool" }
 ghostpool-validator = { path = "crates/validator" }
 
 # Alloy - Ethereum Primitives
-alloy-primitives = { version = "1.5", default-features = false, features = [
+alloy-primitives = { version = "1", default-features = false, features = [
     "serde",
     "rand",
     "k256",
     "rlp",
 ] }
-alloy-consensus = { version = "2.0.4", features = ["k256"] }
-alloy-eips = "2.0.4"
-alloy-rlp = "0.3.15"
-alloy-trie = "0.9.5"
+alloy-consensus = { version = "2", features = ["k256"] }
+alloy-eips = "2"
+alloy-rlp = "0.3"
+alloy-trie = "0.9"
 # Reth - Ethereum Node Infrastructure (v1.11.1)
 reth-db = { git = "https://github.com/paradigmxyz/reth", tag = "v1.11.1" }
 reth-db-api = { git = "https://github.com/paradigmxyz/reth", tag = "v1.11.1" }
@@ -68,19 +68,19 @@ dashmap = "6"
 
 # Cryptography
 sha2 = "0.10"
-k256 = { version = "0.13.4", features = ["arithmetic", "ecdsa", "hash2curve"] }
-elliptic-curve = { version = "0.13.8", features = ["hash2curve"] }
+k256 = { version = "0.13", features = ["arithmetic", "ecdsa", "hash2curve"] }
+elliptic-curve = { version = "0.13", features = ["hash2curve"] }
 rand = "0.10"
 rand_core = "0.6"
 zeroize = "1"
 subtle = "2"
 
 # zkVM verifier SDKs
-risc0-zkvm = { version = "3.0.5", default-features = false, features = [
+risc0-zkvm = { version = "=3.0.5", default-features = false, features = [
     "std",
     "disable-dev-mode",
 ] }
-sp1-verifier = { version = "=6.1.0", default-features = false }
+sp1-verifier = { version = "=6.2.0", default-features = false }
 
 # Serialization
 serde = { version = "1", features = ["derive"] }
@@ -99,16 +99,13 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # CLI & Config
 clap = { version = "4", features = ["derive", "env"] }
-toml = "0.9"
+toml = "1"
 
 # HTTP / RPC
 axum = "0.8"
 tower = "0.5"
 tower-http = { version = "0.6", features = ["cors", "trace"] }
-reqwest = { version = "0.12", default-features = false, features = [
-    "json",
-    "rustls-tls",
-] }
+reqwest = { version = "0.13", default-features = false }
 http-body-util = "0.1"
 
 # Dev dependencies

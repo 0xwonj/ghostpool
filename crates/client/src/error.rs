@@ -37,7 +37,7 @@ pub enum ClientError {
     #[error("submission error: {0}")]
     Submission(String),
 
-    /// Functionality is intentionally left for a later milestone slice.
-    #[error("not implemented yet: {0}")]
-    NotImplemented(&'static str),
+    /// Requested operation is not supported by this client configuration.
+    #[error("unsupported operation: {0}")]
+    UnsupportedOperation(&'static str),
 }

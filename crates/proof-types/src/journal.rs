@@ -182,8 +182,8 @@ mod tests {
     use ghostpool_primitives::{
         AdmissionDomainId, ChainAnchor, CiphertextCommitment, CommitmentSuiteId,
         DEFAULT_ADMISSION_DOMAIN_ID, DEFAULT_ENCODING_ID, DEFAULT_FORK_RULESET_ID,
-        DEFAULT_STATEMENT_ID, NullifierH2cSuiteId, NullifierIndex, PayloadCommitment, ProtocolHash,
-        PublicMetaCommitment, TxCommit,
+        DEFAULT_STATEMENT_ID, EncryptionBindingSuiteId, NullifierH2cSuiteId, NullifierIndex,
+        PayloadCommitment, ProtocolHash, PublicMetaCommitment, TxCommit,
     };
 
     use crate::{
@@ -205,6 +205,7 @@ mod tests {
             public_input_encoding_hash: Keccak256WireV1.leaf_public_input_encoding_hash(),
             commitment_suite_id: CommitmentSuiteId::default(),
             nullifier_h2c_suite_id: NullifierH2cSuiteId::default(),
+            encryption_binding_suite_id: EncryptionBindingSuiteId::default(),
             fork_ruleset_id: Bytes::from_static(DEFAULT_FORK_RULESET_ID),
             admission_domain_id,
             program_identity: ProgramIdentity::Sp1 {
@@ -240,6 +241,7 @@ mod tests {
             public_input_encoding_hash: Keccak256WireV1.leaf_public_input_encoding_hash(),
             commitment_suite_id: CommitmentSuiteId::default(),
             nullifier_h2c_suite_id: NullifierH2cSuiteId::default(),
+            encryption_binding_suite_id: EncryptionBindingSuiteId::default(),
             fork_ruleset_id: Bytes::from_static(DEFAULT_FORK_RULESET_ID),
             admission_domain_id: DEFAULT_ADMISSION_DOMAIN_ID,
             program_identity: ProgramIdentity::Risc0 {
