@@ -28,4 +28,13 @@ pub enum Error {
     /// Provider not initialized or unavailable.
     #[error("provider unavailable: {0}")]
     ProviderUnavailable(String),
+
+    /// Chain event receiver lagged and missed events.
+    #[error("{stream} event receiver lagged by {skipped} events")]
+    EventLagged {
+        /// Event stream name.
+        stream: &'static str,
+        /// Number of skipped events reported by the broadcast channel.
+        skipped: u64,
+    },
 }

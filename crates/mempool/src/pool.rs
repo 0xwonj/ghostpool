@@ -9,18 +9,26 @@
 //! `current_height` uses `Release` (store) / `Acquire` (load) because
 //! it publishes freshness information consumed by admission checks.
 
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
-use ghostpool_chain::ChainProvider;
-use ghostpool_primitives::{DomainBinding, Nullifier, TxEnvelope};
-use ghostpool_proof::LeafVerifier;
+use ghostpool_chain::{BlockInfo, ChainAnchorProvider, ReorgEvent};
+use ghostpool_commitments::CommitmentSuite;
+use ghostpool_opening::{
+    DecryptionTranscript, LifecycleStamp, OpeningAdapter, OpeningState, open_and_authenticate,
+};
+use ghostpool_primitives::{
+    ArtifactError, ConfirmedNullifierArtifact, DomainBinding, NullifierIndex, PublicMeta, TxCommit,
+    TxEnvelope,
+};
+use ghostpool_verifier::LeafVerifier;
 use parking_lot::RwLock;
 
 use crate::admission::AdmissionPipeline;
 use crate::config::PoolConfig;
+use crate::confirmed::ConfirmedNullifierStore;
+use crate::entry::BuilderReadyPayload;
 use crate::error::Result;
 use crate::traits::{
     NullifierChecker, PoolStats, SubmitResult, TransactionOrigin, TransactionPool,
@@ -30,7 +38,7 @@ use crate::verified::{InsertOutcome, VerifiedPool};
 /// Main pool instance combining admission and verified storage.
 pub struct GhostPool {
     verified: VerifiedPool,
-    confirmed: RwLock<HashSet<Nullifier>>,
+    confirmed: RwLock<ConfirmedNullifierStore>,
     admission: AdmissionPipeline,
     config: PoolConfig,
     current_height: AtomicU64,
@@ -41,24 +49,24 @@ impl GhostPool {
     pub fn new(
         config: PoolConfig,
         domain: DomainBinding,
-        chain: Arc<dyn ChainProvider>,
+        chain: Arc<dyn ChainAnchorProvider>,
         leaf_verifier: Arc<dyn LeafVerifier>,
-    ) -> Self {
+    ) -> Result<Self> {
         let current_height = chain.current_height();
         let admission = AdmissionPipeline::new(
             domain,
             config.clone(),
             Arc::clone(&chain),
             Arc::clone(&leaf_verifier),
-        );
+        )?;
 
-        Self {
+        Ok(Self {
             verified: VerifiedPool::new(config.clone()),
-            confirmed: RwLock::new(HashSet::new()),
+            confirmed: RwLock::new(ConfirmedNullifierStore::default()),
             admission,
             config,
             current_height: AtomicU64::new(current_height),
-        }
+        })
     }
 
     /// Submit a transaction through the admission pipeline.
@@ -69,9 +77,22 @@ impl GhostPool {
     ) -> Result<SubmitResult> {
         // Run admission checks (no DashMap guards held here)
         self.admission.process(&envelope, self).await?;
+        self.finalize_admitted(envelope)
+    }
 
-        // Atomically insert or replace via entry() API
-        match self.verified.insert_or_replace(envelope)? {
+    /// Finalize a proof-verified envelope with post-proof pool rechecks.
+    fn finalize_admitted(&self, envelope: TxEnvelope) -> Result<SubmitResult> {
+        let current_height = self.admission.recheck_freshness(&envelope)?;
+        self.current_height.store(current_height, Ordering::Release);
+
+        let nullifier = envelope.nullifier();
+        let confirmed = self.confirmed.write();
+        if confirmed.contains(&nullifier) {
+            return Err(crate::Error::PostProofNullifierUsed(nullifier));
+        }
+
+        let admitted_at = LifecycleStamp::at_block(current_height);
+        match self.verified.insert_or_replace(envelope, admitted_at)? {
             InsertOutcome::Inserted => Ok(SubmitResult::Verified),
             InsertOutcome::Replaced { old_nullifier } => {
                 Ok(SubmitResult::Replaced { old_nullifier })
@@ -79,18 +100,156 @@ impl GhostPool {
         }
     }
 
-    /// Get a transaction by nullifier.
-    pub fn get(&self, id: &Nullifier) -> Option<Arc<TxEnvelope>> {
-        self.verified.get(id)
+    /// Get a raw admitted envelope by nullifier for RPC/debugging.
+    pub fn raw_envelope(&self, id: &NullifierIndex) -> Option<Arc<TxEnvelope>> {
+        self.verified.raw_envelope(id)
     }
 
-    /// Remove a transaction by nullifier.
-    pub fn remove(&self, id: &Nullifier) -> Option<Arc<TxEnvelope>> {
-        self.verified.remove(id)
+    /// Remove a raw admitted envelope by nullifier.
+    pub fn remove_raw_envelope(&self, id: &NullifierIndex) -> Option<Arc<TxEnvelope>> {
+        self.verified.remove_raw_envelope(id)
+    }
+
+    /// Apply a ciphertext opening transcript to the current pool entry.
+    ///
+    /// The opening adapter runs outside pool storage guards. The resulting state
+    /// is written only if `(nullifier, tx_commit)` still identifies the current
+    /// entry, so stale openings from replaced entries cannot mutate replacements.
+    pub async fn apply_opening<A: OpeningAdapter + ?Sized>(
+        &self,
+        adapter: &A,
+        nullifier: NullifierIndex,
+        tx_commit: TxCommit,
+        transcript: &DecryptionTranscript,
+    ) -> Result<OpeningState> {
+        let context = self.verified.opening_context(
+            self.admission.commitment_suite(),
+            &nullifier,
+            tx_commit,
+        )?;
+        let opened_at = LifecycleStamp::at_block(self.current_height.load(Ordering::Acquire));
+        let state = open_and_authenticate(
+            adapter,
+            self.admission.commitment_suite(),
+            &context,
+            transcript,
+            opened_at,
+        )
+        .await;
+        self.verified
+            .apply_opening_state(&nullifier, tx_commit, state)
+    }
+
+    /// Return opened payloads that are safe for downstream txpool/builder use.
+    pub fn builder_ready_payloads(&self) -> Result<Vec<BuilderReadyPayload>> {
+        let current_height = self.admission.chain().current_height();
+        self.current_height.store(current_height, Ordering::Release);
+        let now = LifecycleStamp::at_block(current_height);
+        let mut ready = Vec::new();
+        for entry in self.verified.entries() {
+            let ghostpool_opening::OpeningState::OpenedValid { payload, .. } =
+                entry.opening_state()
+            else {
+                continue;
+            };
+
+            if payload.payload_commitment != entry.envelope().payload_commitment() {
+                continue;
+            }
+            let recomputed_payload = self.admission.commitment_suite().payload_commitment(
+                entry.envelope().chain_id(),
+                entry.envelope().protocol_version(),
+                &payload.payload,
+            );
+            if recomputed_payload != entry.envelope().payload_commitment() {
+                continue;
+            }
+
+            if self
+                .recheck_anchor_for_handoff(entry.envelope(), current_height)
+                .is_err()
+            {
+                continue;
+            }
+            if self
+                .recheck_current_base_fee(entry.envelope(), current_height)
+                .is_err()
+            {
+                continue;
+            }
+
+            let confirmed = self.confirmed.write();
+            if confirmed.contains(&entry.nullifier()) {
+                drop(confirmed);
+                continue;
+            }
+            match self
+                .verified
+                .builder_ready_if_current(&entry.nullifier(), entry.tx_commit(), now)
+            {
+                Ok(Some(payload)) => ready.push(payload),
+                Ok(None)
+                | Err(crate::Error::StaleOpening { .. })
+                | Err(crate::Error::TransactionNotFound(_)) => {}
+                Err(err) => return Err(err),
+            }
+            drop(confirmed);
+        }
+        Ok(ready)
+    }
+
+    fn recheck_anchor_for_handoff(&self, envelope: &TxEnvelope, current_height: u64) -> Result<()> {
+        let anchor = envelope.anchor_block_hash();
+        let Some(block) = self
+            .admission
+            .chain()
+            .block_info(ghostpool_chain::BlockId::Hash(anchor))?
+        else {
+            return Err(crate::Error::BuilderHandoffRejected(format!(
+                "anchor {anchor} is no longer canonical"
+            )));
+        };
+        let min_height = current_height.saturating_sub(self.config.block_window);
+        if block.number < min_height || block.number > current_height {
+            return Err(crate::Error::BuilderHandoffRejected(format!(
+                "anchor {} at block {} is outside handoff window [{}, {}]",
+                anchor, block.number, min_height, current_height
+            )));
+        }
+        if block.hash != anchor
+            || block.number != envelope.anchor_block_number()
+            || block.state_root != envelope.anchor_state_root()
+            || block.base_fee_per_gas != envelope.anchor_base_fee_per_gas()
+        {
+            return Err(crate::Error::BuilderHandoffRejected(format!(
+                "anchor {anchor} no longer matches admitted anchor fields"
+            )));
+        }
+        Ok(())
+    }
+
+    fn recheck_current_base_fee(&self, envelope: &TxEnvelope, current_height: u64) -> Result<()> {
+        let Some(block) = self
+            .admission
+            .chain()
+            .block_info(ghostpool_chain::BlockId::Number(current_height))?
+        else {
+            return Err(crate::Error::BuilderHandoffRejected(format!(
+                "current block {current_height} is unavailable"
+            )));
+        };
+        if envelope.public_meta().max_fee_per_gas < block.base_fee_per_gas {
+            return Err(crate::Error::BuilderHandoffRejected(format!(
+                "max fee {} is below current base fee {}",
+                envelope.public_meta().max_fee_per_gas,
+                block.base_fee_per_gas
+            )));
+        }
+        Ok(())
     }
 
     /// Check if a nullifier exists in the pool.
-    pub fn pool_contains(&self, id: &Nullifier) -> bool {
+    pub fn pool_contains(&self, id: &NullifierIndex) -> bool {
         self.verified.contains(id)
     }
 
@@ -110,47 +269,144 @@ impl GhostPool {
         self.current_height.store(height, Ordering::Release);
     }
 
-    /// Mark nullifiers as confirmed on-chain.
-    ///
-    /// Confirmed nullifiers are moved from the verified pool to the confirmed set,
-    /// preventing re-admission. Prunes oldest entries if over capacity.
-    pub fn mark_included(&self, nullifiers: &[Nullifier]) {
+    /// Apply a canonical block event to pool lifecycle state.
+    pub fn apply_new_block(
+        &self,
+        block: &BlockInfo,
+        confirmed_artifacts: &[ConfirmedNullifierArtifact],
+    ) -> Result<()> {
+        self.validate_confirmed_artifacts(confirmed_artifacts)?;
         let mut confirmed = self.confirmed.write();
-        for nullifier in nullifiers {
-            self.verified.remove(nullifier);
-            confirmed.insert(*nullifier);
+        let mut next_confirmed = confirmed.clone();
+        next_confirmed.record_block(
+            block,
+            confirmed_artifacts,
+            self.confirmed_retention_horizon_blocks(),
+        )?;
+        *confirmed = next_confirmed;
+        for artifact in confirmed_artifacts {
+            self.verified.remove_entry(&artifact.nullifier_index);
         }
-
-        // Prune confirmed set if over limit
-        if confirmed.len() > self.config.max_confirmed_size {
-            let excess = confirmed.len() - self.config.max_confirmed_size;
-            let to_remove: Vec<_> = confirmed.iter().take(excess).copied().collect();
-            for n in &to_remove {
-                confirmed.remove(n);
-            }
-        }
+        let height = self
+            .current_height
+            .load(Ordering::Acquire)
+            .max(block.number);
+        self.current_height.store(height, Ordering::Release);
+        Ok(())
     }
 
-    /// Unmark nullifiers that were previously confirmed (reorg rollback).
-    ///
-    /// Removes nullifiers from the confirmed set so they can be re-admitted.
-    /// Does NOT re-add them to the verified pool — they must be re-submitted.
-    pub fn unmark_included(&self, nullifiers: &[Nullifier]) {
+    /// Apply a canonical reorg event to pool lifecycle state.
+    pub fn apply_reorg(&self, event: &ReorgEvent) -> Result<()> {
         let mut confirmed = self.confirmed.write();
-        for nullifier in nullifiers {
-            confirmed.remove(nullifier);
+        let mut next_confirmed = confirmed.clone();
+        let removed_blocks: Vec<BlockInfo> = event
+            .removed
+            .iter()
+            .map(|block| block.block.clone())
+            .collect();
+        next_confirmed.rollback_blocks(&removed_blocks);
+        for block in &event.added {
+            self.validate_confirmed_artifacts(&block.confirmed_nullifier_artifacts)?;
+            next_confirmed.record_block(
+                &block.block,
+                &block.confirmed_nullifier_artifacts,
+                self.confirmed_retention_horizon_blocks(),
+            )?;
         }
+
+        *confirmed = next_confirmed;
+        for block in &event.added {
+            for artifact in &block.confirmed_nullifier_artifacts {
+                self.verified.remove_entry(&artifact.nullifier_index);
+            }
+        }
+
+        let new_height = event
+            .added
+            .last()
+            .map(|block| block.block.number)
+            .unwrap_or(event.split_block);
+        self.current_height.store(new_height, Ordering::Release);
+        Ok(())
+    }
+
+    fn confirmed_retention_horizon_blocks(&self) -> u64 {
+        self.config
+            .reorg_horizon_blocks
+            .max(self.config.block_window)
+    }
+
+    fn validate_confirmed_artifacts(&self, artifacts: &[ConfirmedNullifierArtifact]) -> Result<()> {
+        let domain = self.admission.domain();
+        let commitment_suite_id = self.admission.commitment_suite().id();
+        let nullifier_h2c_suite_id = self.admission.nullifier_h2c_suite_id();
+
+        for artifact in artifacts {
+            artifact.validate_shape().map_err(|err| match err {
+                ArtifactError::InvalidCompressedSec1 { field } => {
+                    crate::Error::InvalidConfirmedNullifierArtifact { reason: field }
+                }
+                ArtifactError::InvalidConfirmedNullifierShape { reason } => {
+                    crate::Error::InvalidConfirmedNullifierArtifact { reason }
+                }
+                _ => crate::Error::InvalidConfirmedNullifierArtifact {
+                    reason: "unknown artifact validation error",
+                },
+            })?;
+
+            if artifact.chain_id != domain.chain_id {
+                return Err(crate::Error::ConfirmedNullifierChainMismatch {
+                    expected: domain.chain_id,
+                    got: artifact.chain_id,
+                });
+            }
+            if artifact.protocol_version != domain.version {
+                return Err(crate::Error::ConfirmedNullifierVersionMismatch {
+                    expected: domain.version,
+                    got: artifact.protocol_version,
+                });
+            }
+            if artifact.admission_domain_id != domain.admission_domain_id {
+                return Err(crate::Error::ConfirmedNullifierAdmissionDomainMismatch {
+                    expected: domain.admission_domain_id.into_inner(),
+                    got: artifact.admission_domain_id.into_inner(),
+                });
+            }
+            if artifact.commitment_suite_id.as_bytes() != commitment_suite_id.as_bytes() {
+                return Err(crate::Error::ConfirmedNullifierCommitmentSuiteMismatch {
+                    expected: commitment_suite_id.to_bytes(),
+                    got: artifact.commitment_suite_id.to_bytes(),
+                });
+            }
+            if artifact.nullifier_h2c_suite_id.as_bytes() != nullifier_h2c_suite_id.as_bytes() {
+                return Err(crate::Error::ConfirmedNullifierH2cSuiteMismatch {
+                    expected: nullifier_h2c_suite_id.to_bytes(),
+                    got: artifact.nullifier_h2c_suite_id.to_bytes(),
+                });
+            }
+        }
+
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn retained_confirmed_len(&self) -> usize {
+        self.confirmed.read().len()
     }
 }
 
 /// `GhostPool` acts as its own `NullifierChecker` for the admission pipeline.
 impl NullifierChecker for GhostPool {
-    fn contains(&self, nullifier: &Nullifier) -> bool {
+    fn contains(&self, nullifier: &NullifierIndex) -> bool {
         self.verified.contains(nullifier)
     }
 
-    fn is_confirmed(&self, nullifier: &Nullifier) -> bool {
+    fn is_confirmed(&self, nullifier: &NullifierIndex) -> bool {
         self.confirmed.read().contains(nullifier)
+    }
+
+    fn pending_public_meta(&self, nullifier: &NullifierIndex) -> Option<PublicMeta> {
+        self.verified.pending_public_meta(nullifier)
     }
 }
 
@@ -164,15 +420,15 @@ impl TransactionPool for GhostPool {
         self.submit(origin, tx).await
     }
 
-    fn get(&self, id: &Nullifier) -> Option<Arc<TxEnvelope>> {
-        self.get(id)
+    fn raw_envelope(&self, id: &NullifierIndex) -> Option<Arc<TxEnvelope>> {
+        self.raw_envelope(id)
     }
 
-    fn remove(&self, id: &Nullifier) -> Option<Arc<TxEnvelope>> {
-        self.remove(id)
+    fn remove_raw_envelope(&self, id: &NullifierIndex) -> Option<Arc<TxEnvelope>> {
+        self.remove_raw_envelope(id)
     }
 
-    fn contains(&self, id: &Nullifier) -> bool {
+    fn contains(&self, id: &NullifierIndex) -> bool {
         self.pool_contains(id)
     }
 
@@ -193,9 +449,13 @@ impl TransactionPool for GhostPool {
 mod tests {
     use super::*;
     use alloy_primitives::{B256, U256};
-    use ghostpool_chain::{BlockInfo, MockChainProvider};
+    use ghostpool_chain::{
+        BlockInfo, ChainAnchorProvider, MockChainProvider, NewBlockEvent, ReorgEvent,
+    };
+    use ghostpool_commitments::{CiphertextCommitmentInput, Keccak256WireV1, TxCommitInput};
+    use ghostpool_opening::{DecryptionTranscript, EchoOpeningAdapter, OpeningState};
     use ghostpool_primitives::*;
-    use ghostpool_proof::StubBackend;
+    use ghostpool_verifier_backends::{InsecureFixtureVerifier, fixtures};
 
     fn test_domain() -> DomainBinding {
         DomainBinding::local()
@@ -206,55 +466,117 @@ mod tests {
             max_verified_size: 100,
             ..Default::default()
         }
+        .with_insecure_test_backends()
     }
 
-    fn mock_chain(anchor: B256) -> Arc<dyn ChainProvider> {
+    fn mock_chain(anchor: B256) -> Arc<dyn ChainAnchorProvider> {
         let chain = MockChainProvider::new(100);
-        chain.add_block(BlockInfo::new(100, anchor, B256::ZERO, B256::ZERO, 1_000));
+        chain.add_block(BlockInfo::new(
+            100,
+            anchor,
+            B256::ZERO,
+            B256::ZERO,
+            1_000,
+            U256::from(10),
+        ));
         chain
     }
 
     fn make_valid_envelope(domain: &DomainBinding, nonce_byte: u8, price: u64) -> TxEnvelope {
         let ciphertext = vec![1, 2, 3, 4];
-        let nullifier = Nullifier::from_raw(B256::repeat_byte(nonce_byte));
-        let anchor_hash = B256::repeat_byte(0xFF);
-        let meta = PublicMeta::new(21_000, U256::from(price), U256::from(2), PROTOCOL_VERSION);
-
-        let ciphertext_commit =
-            ghostpool_primitives::compute_ciphertext_commit(domain, &ciphertext);
-        let meta_commit = ghostpool_primitives::compute_meta_commit(domain, &meta);
-        let tx_commit = ghostpool_primitives::compute_tx_commit(
-            domain,
-            &ciphertext_commit,
-            &nullifier,
-            &meta_commit,
-            &anchor_hash,
-        );
-
-        let inputs = ghostpool_proof::LeafPublicInputs::new(
+        let payload = vec![0x02, nonce_byte, price as u8];
+        let nullifier = NullifierIndex::from_raw(B256::repeat_byte(nonce_byte));
+        let anchor = ChainAnchor::new(B256::repeat_byte(0xFF), 100, B256::ZERO, U256::from(10));
+        let meta = PublicMeta::new(21_000, U256::from(price), U256::from(price / 10));
+        let encryption_header =
+            EncryptionHeader::new(1, B256::repeat_byte(0xA1), vec![0x01], vec![0x02, 0x03]);
+        let suite = Keccak256WireV1;
+        let payload_commitment =
+            suite.payload_commitment(domain.chain_id, domain.version, &payload);
+        let meta_commit = suite.public_meta_commitment(&meta);
+        let ciphertext_commit = suite.ciphertext_commitment(CiphertextCommitmentInput {
+            chain_id: domain.chain_id,
+            protocol_version: domain.version,
+            encryption_header: &encryption_header,
+            anchor: &anchor,
+            public_meta_commitment: meta_commit,
             nullifier,
+            payload_commitment,
+            ciphertext: &ciphertext,
+        });
+        let protocol_hash = InsecureFixtureVerifier::new().protocol_hash().unwrap();
+        let tx_commit = suite.tx_commit(TxCommitInput {
+            chain_id: domain.chain_id,
+            protocol_version: domain.version,
+            protocol_hash,
+            payload_commitment,
+            ciphertext_commitment: ciphertext_commit,
+            nullifier,
+            public_meta_commitment: meta_commit,
+            anchor: &anchor,
+        });
+
+        let inputs = LeafPublicInputs::new(
+            nullifier,
+            payload_commitment,
             ciphertext_commit,
-            anchor_hash,
-            domain.chain_id,
-            domain.params_hash(),
-            domain.version,
             meta_commit,
             tx_commit,
+            anchor,
+            domain.chain_id,
+            protocol_hash,
+            domain.version,
         );
 
-        let leaf_proof = StubBackend::make_leaf_proof(&inputs);
+        let leaf_proof = fixtures::make_insecure_leaf_proof(&inputs);
 
         TxEnvelopeBuilder::new()
             .ciphertext(ciphertext)
+            .encryption_header(encryption_header)
+            .payload_commitment(payload_commitment)
             .ciphertext_commitment(ciphertext_commit)
             .nullifier(nullifier)
             .leaf_proof(leaf_proof)
             .public_meta(meta)
             .tx_commit(tx_commit)
-            .anchor_block_hash(anchor_hash)
+            .anchor(anchor)
             .chain_id(domain.chain_id)
+            .protocol_version(domain.version)
             .build()
             .unwrap()
+    }
+
+    fn confirmed_artifact(
+        domain: &DomainBinding,
+        nullifier: NullifierIndex,
+    ) -> ConfirmedNullifierArtifact {
+        ConfirmedNullifierArtifact::encrypted_envelope(
+            domain,
+            CommitmentSuiteId::default(),
+            NullifierH2cSuiteId::default(),
+            nullifier,
+            None,
+            None,
+        )
+    }
+
+    fn plaintext_confirmed_artifact(
+        domain: &DomainBinding,
+        nullifier: NullifierIndex,
+    ) -> ConfirmedNullifierArtifact {
+        ConfirmedNullifierArtifact {
+            protocol_version: domain.version,
+            chain_id: domain.chain_id,
+            admission_domain_id: domain.admission_domain_id,
+            commitment_suite_id: CommitmentSuiteId::default(),
+            nullifier_h2c_suite_id: NullifierH2cSuiteId::default(),
+            nullifier_index: nullifier,
+            source_kind: ConfirmedNullifierSourceKind::PlaintextDleq,
+            source_tx_hash: Some(B256::repeat_byte(0xD1)),
+            tx_commit: None,
+            gamma_sec1: Some(bytes::Bytes::from(vec![0x02; 33])),
+            plaintext_certificate_hash: Some(B256::repeat_byte(0xC1)),
+        }
     }
 
     #[tokio::test]
@@ -264,8 +586,9 @@ mod tests {
             test_config(),
             domain.clone(),
             mock_chain(B256::repeat_byte(0xFF)),
-            Arc::new(StubBackend::new()),
-        );
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
 
         let envelope = make_valid_envelope(&domain, 0x01, 100);
         let result = pool
@@ -283,8 +606,9 @@ mod tests {
             test_config(),
             domain.clone(),
             mock_chain(B256::repeat_byte(0xFF)),
-            Arc::new(StubBackend::new()),
-        );
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
 
         let envelope1 = make_valid_envelope(&domain, 0x01, 100);
         pool.submit(TransactionOrigin::Local, envelope1)
@@ -308,8 +632,9 @@ mod tests {
             test_config(),
             domain.clone(),
             mock_chain(B256::repeat_byte(0xFF)),
-            Arc::new(StubBackend::new()),
-        );
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
 
         let envelope1 = make_valid_envelope(&domain, 0x01, 100);
         pool.submit(TransactionOrigin::Local, envelope1)
@@ -326,23 +651,35 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mark_included() {
+    async fn apply_new_block_confirms_nullifier() {
         let domain = test_domain();
         let pool = GhostPool::new(
             test_config(),
             domain.clone(),
             mock_chain(B256::repeat_byte(0xFF)),
-            Arc::new(StubBackend::new()),
-        );
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
 
-        let nullifier = Nullifier::from_raw(B256::repeat_byte(0x01));
+        let nullifier = NullifierIndex::from_raw(B256::repeat_byte(0x01));
         let envelope = make_valid_envelope(&domain, 0x01, 100);
         pool.submit(TransactionOrigin::Local, envelope)
             .await
             .unwrap();
         assert_eq!(pool.stats().verified_count, 1);
 
-        pool.mark_included(&[nullifier]);
+        pool.apply_new_block(
+            &BlockInfo::new(
+                101,
+                B256::repeat_byte(0x01),
+                B256::ZERO,
+                B256::ZERO,
+                1_001,
+                U256::from(10),
+            ),
+            &[confirmed_artifact(&domain, nullifier)],
+        )
+        .unwrap();
         assert_eq!(pool.stats().verified_count, 0);
         assert!(pool.is_confirmed(&nullifier));
 
@@ -356,14 +693,759 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn plaintext_artifact_confirms_same_nullifier_namespace() {
+        let domain = test_domain();
+        let pool = GhostPool::new(
+            test_config(),
+            domain.clone(),
+            mock_chain(B256::repeat_byte(0xFF)),
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
+
+        let envelope = make_valid_envelope(&domain, 0x01, 100);
+        let nullifier = envelope.nullifier();
+        pool.submit(TransactionOrigin::Local, envelope)
+            .await
+            .unwrap();
+
+        pool.apply_new_block(
+            &BlockInfo::new(
+                101,
+                B256::repeat_byte(0x01),
+                B256::ZERO,
+                B256::ZERO,
+                1_001,
+                U256::from(10),
+            ),
+            &[plaintext_confirmed_artifact(&domain, nullifier)],
+        )
+        .unwrap();
+
+        assert!(!pool.pool_contains(&nullifier));
+        assert!(pool.is_confirmed(&nullifier));
+    }
+
+    #[tokio::test]
+    async fn cross_domain_confirmed_artifact_rejected() {
+        let domain = test_domain();
+        let pool = GhostPool::new(
+            test_config(),
+            domain.clone(),
+            mock_chain(B256::repeat_byte(0xFF)),
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
+        let nullifier = NullifierIndex::from_raw(B256::repeat_byte(0x01));
+        let mut artifact = confirmed_artifact(&domain, nullifier);
+        artifact.chain_id = 1;
+
+        let err = pool
+            .apply_new_block(
+                &BlockInfo::new(
+                    101,
+                    B256::repeat_byte(0x01),
+                    B256::ZERO,
+                    B256::ZERO,
+                    1_001,
+                    U256::from(10),
+                ),
+                &[artifact],
+            )
+            .unwrap_err();
+
+        assert!(matches!(
+            err,
+            crate::Error::ConfirmedNullifierChainMismatch {
+                expected: 31337,
+                got: 1
+            }
+        ));
+        assert!(!pool.is_confirmed(&nullifier));
+    }
+
+    #[tokio::test]
+    async fn unsupported_confirmed_artifact_source_rejected() {
+        let domain = test_domain();
+        let pool = GhostPool::new(
+            test_config(),
+            domain.clone(),
+            mock_chain(B256::repeat_byte(0xFF)),
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
+        let nullifier = NullifierIndex::from_raw(B256::repeat_byte(0x01));
+        let mut artifact = confirmed_artifact(&domain, nullifier);
+        artifact.source_kind = ConfirmedNullifierSourceKind::ExternalDomainArtifact;
+
+        let err = pool
+            .apply_new_block(
+                &BlockInfo::new(
+                    101,
+                    B256::repeat_byte(0x01),
+                    B256::ZERO,
+                    B256::ZERO,
+                    1_001,
+                    U256::from(10),
+                ),
+                &[artifact],
+            )
+            .unwrap_err();
+
+        assert!(matches!(
+            err,
+            crate::Error::InvalidConfirmedNullifierArtifact {
+                reason: "external-domain artifact source kind is unsupported"
+            }
+        ));
+        assert!(!pool.is_confirmed(&nullifier));
+    }
+
+    #[tokio::test]
+    async fn final_insert_rejects_nullifier_confirmed_after_proof() {
+        let domain = test_domain();
+        let pool = GhostPool::new(
+            test_config(),
+            domain.clone(),
+            mock_chain(B256::repeat_byte(0xFF)),
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
+
+        let envelope = make_valid_envelope(&domain, 0x01, 100);
+        let nullifier = envelope.nullifier();
+        pool.admission.process(&envelope, &pool).await.unwrap();
+
+        pool.apply_new_block(
+            &BlockInfo::new(
+                101,
+                B256::repeat_byte(0x01),
+                B256::ZERO,
+                B256::ZERO,
+                1_001,
+                U256::from(10),
+            ),
+            &[confirmed_artifact(&domain, nullifier)],
+        )
+        .unwrap();
+        let err = pool.finalize_admitted(envelope).unwrap_err();
+        assert!(matches!(err, crate::Error::PostProofNullifierUsed(n) if n == nullifier));
+        assert!(!pool.pool_contains(&nullifier));
+    }
+
+    #[tokio::test]
+    async fn final_insert_rechecks_anchor_freshness_after_proof() {
+        let domain = test_domain();
+        let chain = MockChainProvider::new(100);
+        chain.add_block(BlockInfo::new(
+            100,
+            B256::repeat_byte(0xFF),
+            B256::ZERO,
+            B256::ZERO,
+            1_000,
+            U256::from(10),
+        ));
+        let pool = GhostPool::new(
+            test_config(),
+            domain.clone(),
+            chain.clone(),
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
+
+        let envelope = make_valid_envelope(&domain, 0x01, 100);
+        let nullifier = envelope.nullifier();
+        pool.admission.process(&envelope, &pool).await.unwrap();
+
+        chain.advance_height(200);
+
+        let err = pool.finalize_admitted(envelope).unwrap_err();
+        assert!(matches!(err, crate::Error::StaleLeafAnchor { .. }));
+        assert!(!pool.pool_contains(&nullifier));
+    }
+
+    #[tokio::test]
+    async fn apply_valid_opening_updates_current_entry() {
+        let domain = test_domain();
+        let pool = GhostPool::new(
+            test_config(),
+            domain.clone(),
+            mock_chain(B256::repeat_byte(0xFF)),
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
+
+        let envelope = make_valid_envelope(&domain, 0x01, 100);
+        let nullifier = envelope.nullifier();
+        let tx_commit = envelope.tx_commit();
+        pool.submit(TransactionOrigin::Local, envelope)
+            .await
+            .unwrap();
+
+        let state = pool
+            .apply_opening(
+                &EchoOpeningAdapter,
+                nullifier,
+                tx_commit,
+                &DecryptionTranscript::new(1, vec![0x02, 0x01, 100]),
+            )
+            .await
+            .unwrap();
+
+        assert!(matches!(state, OpeningState::OpenedValid { .. }));
+    }
+
+    #[tokio::test]
+    async fn builder_ready_returns_only_opened_valid_payloads() {
+        let domain = test_domain();
+        let chain = MockChainProvider::new(100);
+        chain.add_block(BlockInfo::new(
+            100,
+            B256::repeat_byte(0xFF),
+            B256::ZERO,
+            B256::ZERO,
+            1_000,
+            U256::from(10),
+        ));
+        let pool = GhostPool::new(
+            test_config(),
+            domain.clone(),
+            chain,
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
+
+        let envelope = make_valid_envelope(&domain, 0x01, 100);
+        let nullifier = envelope.nullifier();
+        let tx_commit = envelope.tx_commit();
+        pool.submit(TransactionOrigin::Local, envelope)
+            .await
+            .unwrap();
+        assert!(pool.builder_ready_payloads().unwrap().is_empty());
+
+        pool.apply_opening(
+            &EchoOpeningAdapter,
+            nullifier,
+            tx_commit,
+            &DecryptionTranscript::new(1, vec![0x02, 0x01, 100]),
+        )
+        .await
+        .unwrap();
+
+        let ready = pool.builder_ready_payloads().unwrap();
+        assert_eq!(ready.len(), 1);
+        assert_eq!(ready[0].nullifier, nullifier);
+        assert_eq!(ready[0].tx_commit, tx_commit);
+    }
+
+    #[tokio::test]
+    async fn builder_ready_refuses_current_base_fee_underpriced_entry() {
+        let domain = test_domain();
+        let chain = MockChainProvider::new(101);
+        chain.add_block(BlockInfo::new(
+            100,
+            B256::repeat_byte(0xFF),
+            B256::ZERO,
+            B256::ZERO,
+            1_000,
+            U256::from(10),
+        ));
+        chain.add_block(BlockInfo::new(
+            101,
+            B256::repeat_byte(0xAA),
+            B256::ZERO,
+            B256::ZERO,
+            1_001,
+            U256::from(1_000),
+        ));
+        let pool = GhostPool::new(
+            test_config(),
+            domain.clone(),
+            chain,
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
+
+        let envelope = make_valid_envelope(&domain, 0x01, 100);
+        let nullifier = envelope.nullifier();
+        let tx_commit = envelope.tx_commit();
+        pool.submit(TransactionOrigin::Local, envelope)
+            .await
+            .unwrap();
+        pool.apply_opening(
+            &EchoOpeningAdapter,
+            nullifier,
+            tx_commit,
+            &DecryptionTranscript::new(1, vec![0x02, 0x01, 100]),
+        )
+        .await
+        .unwrap();
+
+        let ready = pool.builder_ready_payloads().unwrap();
+        assert!(ready.is_empty());
+    }
+
+    #[tokio::test]
+    async fn builder_ready_refuses_confirmed_nullifier() {
+        let domain = test_domain();
+        let pool = GhostPool::new(
+            test_config(),
+            domain.clone(),
+            mock_chain(B256::repeat_byte(0xFF)),
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
+
+        let envelope = make_valid_envelope(&domain, 0x01, 100);
+        let nullifier = envelope.nullifier();
+        let tx_commit = envelope.tx_commit();
+        pool.submit(TransactionOrigin::Local, envelope)
+            .await
+            .unwrap();
+        pool.apply_opening(
+            &EchoOpeningAdapter,
+            nullifier,
+            tx_commit,
+            &DecryptionTranscript::new(1, vec![0x02, 0x01, 100]),
+        )
+        .await
+        .unwrap();
+        pool.apply_new_block(
+            &BlockInfo::new(
+                101,
+                B256::repeat_byte(0x01),
+                B256::ZERO,
+                B256::ZERO,
+                1_001,
+                U256::from(10),
+            ),
+            &[confirmed_artifact(&domain, nullifier)],
+        )
+        .unwrap();
+
+        let ready = pool.builder_ready_payloads().unwrap();
+        assert!(ready.is_empty());
+    }
+
+    #[tokio::test]
+    async fn builder_ready_keeps_valid_entries_when_one_entry_is_underpriced() {
+        let domain = test_domain();
+        let chain = MockChainProvider::new(101);
+        chain.add_block(BlockInfo::new(
+            100,
+            B256::repeat_byte(0xFF),
+            B256::ZERO,
+            B256::ZERO,
+            1_000,
+            U256::from(10),
+        ));
+        chain.add_block(BlockInfo::new(
+            101,
+            B256::repeat_byte(0xAA),
+            B256::ZERO,
+            B256::ZERO,
+            1_001,
+            U256::from(150),
+        ));
+        let pool = GhostPool::new(
+            test_config(),
+            domain.clone(),
+            chain,
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
+
+        let underpriced = make_valid_envelope(&domain, 0x01, 100);
+        let underpriced_nullifier = underpriced.nullifier();
+        let underpriced_commit = underpriced.tx_commit();
+        let valid = make_valid_envelope(&domain, 0x02, 200);
+        let valid_nullifier = valid.nullifier();
+        let valid_commit = valid.tx_commit();
+        pool.submit(TransactionOrigin::Local, underpriced)
+            .await
+            .unwrap();
+        pool.submit(TransactionOrigin::Local, valid).await.unwrap();
+
+        pool.apply_opening(
+            &EchoOpeningAdapter,
+            underpriced_nullifier,
+            underpriced_commit,
+            &DecryptionTranscript::new(1, vec![0x02, 0x01, 100]),
+        )
+        .await
+        .unwrap();
+        pool.apply_opening(
+            &EchoOpeningAdapter,
+            valid_nullifier,
+            valid_commit,
+            &DecryptionTranscript::new(1, vec![0x02, 0x02, 200]),
+        )
+        .await
+        .unwrap();
+
+        let ready = pool.builder_ready_payloads().unwrap();
+        assert_eq!(ready.len(), 1);
+        assert_eq!(ready[0].nullifier, valid_nullifier);
+    }
+
+    #[tokio::test]
+    async fn builder_ready_uses_chain_height_not_stale_pool_height() {
+        let domain = test_domain();
+        let chain = MockChainProvider::new(101);
+        chain.add_block(BlockInfo::new(
+            100,
+            B256::repeat_byte(0xFF),
+            B256::ZERO,
+            B256::ZERO,
+            1_000,
+            U256::from(10),
+        ));
+        chain.add_block(BlockInfo::new(
+            101,
+            B256::repeat_byte(0xAA),
+            B256::ZERO,
+            B256::ZERO,
+            1_001,
+            U256::from(1_000),
+        ));
+        let pool = GhostPool::new(
+            test_config(),
+            domain.clone(),
+            chain,
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
+        pool.set_block_height(100);
+
+        let envelope = make_valid_envelope(&domain, 0x01, 100);
+        let nullifier = envelope.nullifier();
+        let tx_commit = envelope.tx_commit();
+        pool.submit(TransactionOrigin::Local, envelope)
+            .await
+            .unwrap();
+        pool.apply_opening(
+            &EchoOpeningAdapter,
+            nullifier,
+            tx_commit,
+            &DecryptionTranscript::new(1, vec![0x02, 0x01, 100]),
+        )
+        .await
+        .unwrap();
+
+        let ready = pool.builder_ready_payloads().unwrap();
+        assert!(ready.is_empty());
+        assert_eq!(pool.stats().current_height, 101);
+    }
+
+    #[tokio::test]
+    async fn reorg_rolls_back_removed_block_and_applies_added_confirmations() {
+        let domain = test_domain();
+        let pool = GhostPool::new(
+            test_config(),
+            domain.clone(),
+            mock_chain(B256::repeat_byte(0xFF)),
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
+        let old_nullifier = NullifierIndex::from_raw(B256::repeat_byte(0x01));
+        let new_nullifier = NullifierIndex::from_raw(B256::repeat_byte(0x02));
+        let old_block = NewBlockEvent {
+            block: BlockInfo::new(
+                101,
+                B256::repeat_byte(0x01),
+                B256::ZERO,
+                B256::ZERO,
+                1_001,
+                U256::from(10),
+            ),
+            confirmed_nullifier_artifacts: vec![confirmed_artifact(&domain, old_nullifier)],
+        };
+        let new_block = NewBlockEvent {
+            block: BlockInfo::new(
+                101,
+                B256::repeat_byte(0x02),
+                B256::ZERO,
+                B256::ZERO,
+                1_001,
+                U256::from(10),
+            ),
+            confirmed_nullifier_artifacts: vec![confirmed_artifact(&domain, new_nullifier)],
+        };
+
+        pool.apply_new_block(&old_block.block, &old_block.confirmed_nullifier_artifacts)
+            .unwrap();
+        assert!(pool.is_confirmed(&old_nullifier));
+
+        pool.apply_reorg(&ReorgEvent {
+            split_block: 100,
+            removed: vec![old_block],
+            added: vec![new_block],
+        })
+        .unwrap();
+
+        assert!(!pool.is_confirmed(&old_nullifier));
+        assert!(pool.is_confirmed(&new_nullifier));
+        assert_eq!(pool.stats().current_height, 101);
+    }
+
+    #[tokio::test]
+    async fn failed_reorg_does_not_partially_mutate_confirmed_store() {
+        let domain = test_domain();
+        let pool = GhostPool::new(
+            test_config(),
+            domain.clone(),
+            mock_chain(B256::repeat_byte(0xFF)),
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
+        let removed_nullifier = NullifierIndex::from_raw(B256::repeat_byte(0x01));
+        let conflicting_nullifier = NullifierIndex::from_raw(B256::repeat_byte(0x02));
+        let removed_block = NewBlockEvent {
+            block: BlockInfo::new(
+                100,
+                B256::repeat_byte(0x10),
+                B256::ZERO,
+                B256::ZERO,
+                1_000,
+                U256::from(10),
+            ),
+            confirmed_nullifier_artifacts: vec![confirmed_artifact(&domain, removed_nullifier)],
+        };
+        let existing_conflict_block = BlockInfo::new(
+            101,
+            B256::repeat_byte(0x11),
+            B256::ZERO,
+            B256::ZERO,
+            1_001,
+            U256::from(10),
+        );
+        pool.apply_new_block(
+            &removed_block.block,
+            &removed_block.confirmed_nullifier_artifacts,
+        )
+        .unwrap();
+        pool.apply_new_block(
+            &existing_conflict_block,
+            &[confirmed_artifact(&domain, conflicting_nullifier)],
+        )
+        .unwrap();
+
+        let err = pool
+            .apply_reorg(&ReorgEvent {
+                split_block: 99,
+                removed: vec![removed_block],
+                added: vec![NewBlockEvent {
+                    block: BlockInfo::new(
+                        102,
+                        B256::repeat_byte(0x12),
+                        B256::ZERO,
+                        B256::ZERO,
+                        1_002,
+                        U256::from(10),
+                    ),
+                    confirmed_nullifier_artifacts: vec![confirmed_artifact(
+                        &domain,
+                        conflicting_nullifier,
+                    )],
+                }],
+            })
+            .unwrap_err();
+
+        assert!(matches!(
+            err,
+            crate::Error::ConflictingConfirmedNullifier { nullifier, .. }
+                if nullifier == conflicting_nullifier
+        ));
+        assert!(pool.is_confirmed(&removed_nullifier));
+        assert!(pool.is_confirmed(&conflicting_nullifier));
+    }
+
+    #[tokio::test]
+    async fn failed_new_block_does_not_advance_height() {
+        let domain = test_domain();
+        let pool = GhostPool::new(
+            test_config(),
+            domain.clone(),
+            mock_chain(B256::repeat_byte(0xFF)),
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
+        let nullifier = NullifierIndex::from_raw(B256::repeat_byte(0x01));
+        pool.apply_new_block(
+            &BlockInfo::new(
+                101,
+                B256::repeat_byte(0x11),
+                B256::ZERO,
+                B256::ZERO,
+                1_001,
+                U256::from(10),
+            ),
+            &[confirmed_artifact(&domain, nullifier)],
+        )
+        .unwrap();
+
+        let err = pool
+            .apply_new_block(
+                &BlockInfo::new(
+                    102,
+                    B256::repeat_byte(0x12),
+                    B256::ZERO,
+                    B256::ZERO,
+                    1_002,
+                    U256::from(10),
+                ),
+                &[confirmed_artifact(&domain, nullifier)],
+            )
+            .unwrap_err();
+
+        assert!(matches!(
+            err,
+            crate::Error::ConflictingConfirmedNullifier { nullifier: n, .. } if n == nullifier
+        ));
+        assert_eq!(pool.stats().current_height, 101);
+        assert!(pool.is_confirmed(&nullifier));
+    }
+
+    #[tokio::test]
+    async fn confirmed_store_retains_at_least_block_window() {
+        let domain = test_domain();
+        let cfg = PoolConfig {
+            block_window: 4,
+            reorg_horizon_blocks: 1,
+            ..test_config()
+        };
+        let pool = GhostPool::new(
+            cfg,
+            domain.clone(),
+            mock_chain(B256::repeat_byte(0xFF)),
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
+        let old = NullifierIndex::from_raw(B256::repeat_byte(0x01));
+        let retained = NullifierIndex::from_raw(B256::repeat_byte(0x02));
+
+        pool.apply_new_block(
+            &BlockInfo::new(
+                100,
+                B256::repeat_byte(0x10),
+                B256::ZERO,
+                B256::ZERO,
+                1_000,
+                U256::from(10),
+            ),
+            &[confirmed_artifact(&domain, old)],
+        )
+        .unwrap();
+        pool.apply_new_block(
+            &BlockInfo::new(
+                104,
+                B256::repeat_byte(0x14),
+                B256::ZERO,
+                B256::ZERO,
+                1_004,
+                U256::from(10),
+            ),
+            &[confirmed_artifact(&domain, retained)],
+        )
+        .unwrap();
+        assert!(pool.is_confirmed(&old));
+
+        pool.apply_new_block(
+            &BlockInfo::new(
+                105,
+                B256::repeat_byte(0x15),
+                B256::ZERO,
+                B256::ZERO,
+                1_005,
+                U256::from(10),
+            ),
+            &[],
+        )
+        .unwrap();
+        assert!(!pool.is_confirmed(&old));
+        assert!(pool.is_confirmed(&retained));
+        assert_eq!(pool.retained_confirmed_len(), 1);
+    }
+
+    #[tokio::test]
+    async fn apply_payload_mismatch_records_opening_failure() {
+        let domain = test_domain();
+        let pool = GhostPool::new(
+            test_config(),
+            domain.clone(),
+            mock_chain(B256::repeat_byte(0xFF)),
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
+
+        let envelope = make_valid_envelope(&domain, 0x01, 100);
+        let nullifier = envelope.nullifier();
+        let tx_commit = envelope.tx_commit();
+        pool.submit(TransactionOrigin::Local, envelope)
+            .await
+            .unwrap();
+
+        let state = pool
+            .apply_opening(
+                &EchoOpeningAdapter,
+                nullifier,
+                tx_commit,
+                &DecryptionTranscript::new(1, vec![0x02, 0x01, 101]),
+            )
+            .await
+            .unwrap();
+
+        assert!(matches!(
+            state,
+            OpeningState::OpenedInvalidPayloadCommitment { .. }
+        ));
+    }
+
+    #[tokio::test]
+    async fn stale_opening_after_replacement_is_rejected() {
+        let domain = test_domain();
+        let pool = GhostPool::new(
+            test_config(),
+            domain.clone(),
+            mock_chain(B256::repeat_byte(0xFF)),
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
+
+        let first = make_valid_envelope(&domain, 0x01, 100);
+        let nullifier = first.nullifier();
+        let old_commit = first.tx_commit();
+        pool.submit(TransactionOrigin::Local, first).await.unwrap();
+        pool.submit(
+            TransactionOrigin::Local,
+            make_valid_envelope(&domain, 0x01, 120),
+        )
+        .await
+        .unwrap();
+
+        let err = pool
+            .apply_opening(
+                &EchoOpeningAdapter,
+                nullifier,
+                old_commit,
+                &DecryptionTranscript::new(1, vec![0x02, 0x01, 100]),
+            )
+            .await
+            .unwrap_err();
+
+        assert!(matches!(err, crate::Error::StaleOpening { .. }));
+    }
+
+    #[tokio::test]
     async fn set_block_height() {
         let domain = test_domain();
         let pool = GhostPool::new(
             test_config(),
             domain,
             mock_chain(B256::repeat_byte(0xFF)),
-            Arc::new(StubBackend::new()),
-        );
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
 
         assert_eq!(pool.stats().current_height, 100);
         pool.set_block_height(100);
@@ -377,19 +1459,20 @@ mod tests {
             test_config(),
             domain.clone(),
             mock_chain(B256::repeat_byte(0xFF)),
-            Arc::new(StubBackend::new()),
-        );
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
 
-        let nullifier = Nullifier::from_raw(B256::repeat_byte(0x01));
+        let nullifier = NullifierIndex::from_raw(B256::repeat_byte(0x01));
         let envelope = make_valid_envelope(&domain, 0x01, 100);
         pool.submit(TransactionOrigin::Local, envelope)
             .await
             .unwrap();
 
-        assert!(pool.get(&nullifier).is_some());
+        assert!(pool.raw_envelope(&nullifier).is_some());
         assert!(pool.pool_contains(&nullifier));
 
-        let removed = pool.remove(&nullifier);
+        let removed = pool.remove_raw_envelope(&nullifier);
         assert!(removed.is_some());
         assert!(!pool.pool_contains(&nullifier));
     }

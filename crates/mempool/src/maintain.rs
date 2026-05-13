@@ -117,7 +117,7 @@ pub fn spawn_maintainer<P: TransactionPool>(
 mod tests {
     use super::*;
     use crate::traits::{PoolStats, SubmitResult, TransactionOrigin};
-    use ghostpool_primitives::{Nullifier, TxEnvelope};
+    use ghostpool_primitives::{NullifierIndex, TxEnvelope};
 
     /// Minimal mock pool for testing the maintainer in isolation.
     struct MockPool;
@@ -132,15 +132,15 @@ mod tests {
             Ok(SubmitResult::Verified)
         }
 
-        fn get(&self, _id: &Nullifier) -> Option<Arc<TxEnvelope>> {
+        fn raw_envelope(&self, _id: &NullifierIndex) -> Option<Arc<TxEnvelope>> {
             None
         }
 
-        fn remove(&self, _id: &Nullifier) -> Option<Arc<TxEnvelope>> {
+        fn remove_raw_envelope(&self, _id: &NullifierIndex) -> Option<Arc<TxEnvelope>> {
             None
         }
 
-        fn contains(&self, _id: &Nullifier) -> bool {
+        fn contains(&self, _id: &NullifierIndex) -> bool {
             false
         }
 

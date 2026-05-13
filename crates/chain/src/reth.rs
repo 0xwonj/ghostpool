@@ -1,27 +1,27 @@
 //! RethChainProvider — reads chain data from reth's MDBX database.
 //!
 //! Uses `reth-db` / `reth-db-api` to open the MDBX database read-only
-//! and query tables directly (`CanonicalHeaders`, `Headers`, `PlainAccountState`).
+//! and query header tables directly (`CanonicalHeaders`, `Headers`).
 //! A background poller detects new blocks and emits events.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use alloy_primitives::{Address, B256};
+use alloy_primitives::{Address, B256, U256};
 use reth_db::DatabaseEnv;
 use reth_db_api::database::Database;
 use reth_db_api::tables;
 use reth_db_api::transaction::DbTx;
 use tokio::sync::broadcast;
+use tokio::sync::broadcast::error::RecvError;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 
 use crate::error::{Error, Result};
-use crate::traits::{
-    BlockEventReceiver, ChainNotifier, ChainProvider, ReorgEventReceiver, StateProvider,
-};
+use crate::traits::{BlockEventReceiver, ChainProvider, ReorgEventReceiver, StateProvider};
 use crate::types::{AccountState, BlockId, BlockInfo, NewBlockEvent, ReorgEvent};
 
 /// Chain provider backed by reth's MDBX database (read-only).
@@ -33,6 +33,7 @@ pub struct RethChainProvider {
     /// Hash of each tracked block number, for reorg detection.
     /// Stores hash at the tip so we can detect if it changes.
     tip_hash: parking_lot::Mutex<B256>,
+    recent_events: parking_lot::Mutex<BTreeMap<u64, NewBlockEvent>>,
 }
 
 impl RethChainProvider {
@@ -55,6 +56,18 @@ impl RethChainProvider {
 
         let (block_tx, _) = broadcast::channel(256);
         let (reorg_tx, _) = broadcast::channel(64);
+        let mut recent_events = BTreeMap::new();
+        for number in height.saturating_sub(1_024)..=height {
+            if let Some(block) = Self::read_block_info_from_tx(&tx, number)? {
+                recent_events.insert(
+                    number,
+                    NewBlockEvent {
+                        block,
+                        confirmed_nullifier_artifacts: vec![],
+                    },
+                );
+            }
+        }
 
         Ok(Arc::new(Self {
             db: Arc::new(db),
@@ -62,6 +75,7 @@ impl RethChainProvider {
             reorg_tx,
             height: AtomicU64::new(height),
             tip_hash: parking_lot::Mutex::new(tip_hash),
+            recent_events: parking_lot::Mutex::new(recent_events),
         }))
     }
 
@@ -144,15 +158,16 @@ impl RethChainProvider {
 
         // New blocks: known_height+1 .. db_height
         for number in (known_height + 1)..=db_height {
-            if let Some(block_info) = self.read_block_info(&tx, number)? {
+            if let Some(block_info) = Self::read_block_info_from_tx(&tx, number)? {
                 debug!(number, "new block detected");
 
                 let event = NewBlockEvent {
                     block: block_info,
                     // TODO: Extract confirmed GhostPool nullifiers from block body.
-                    confirmed_nullifiers: vec![],
+                    confirmed_nullifier_artifacts: vec![],
                 };
 
+                self.remember_event(event.clone());
                 let _ = self.block_tx.send(event);
             }
         }
@@ -190,19 +205,23 @@ impl RethChainProvider {
             "chain reorg detected"
         );
 
+        let removed = self.recent_removed_events(split, old_height);
         let mut added = Vec::new();
         for number in (split + 1)..=new_height {
-            if let Some(info) = self.read_block_info(tx, number)? {
-                added.push(info);
+            if let Some(info) = Self::read_block_info_from_tx(tx, number)? {
+                let event = NewBlockEvent {
+                    block: info,
+                    confirmed_nullifier_artifacts: vec![],
+                };
+                self.remember_event(event.clone());
+                added.push(event);
             }
         }
 
         let event = ReorgEvent {
             split_block: split,
-            removed: vec![], // Old blocks already gone from the DB
+            removed,
             added,
-            unconfirmed_nullifiers: vec![],
-            confirmed_nullifiers: vec![],
         };
 
         let _ = self.reorg_tx.send(event);
@@ -217,8 +236,24 @@ impl RethChainProvider {
         Ok(())
     }
 
+    fn remember_event(&self, event: NewBlockEvent) {
+        const RECENT_EVENT_HISTORY: u64 = 1_024;
+        let number = event.block.number;
+        let mut recent = self.recent_events.lock();
+        recent.insert(number, event);
+        let min_retained = number.saturating_sub(RECENT_EVENT_HISTORY);
+        recent.retain(|height, _| *height >= min_retained);
+    }
+
+    fn recent_removed_events(&self, split: u64, old_height: u64) -> Vec<NewBlockEvent> {
+        let recent = self.recent_events.lock();
+        ((split + 1)..=old_height)
+            .filter_map(|number| recent.get(&number).cloned())
+            .collect()
+    }
+
     /// Read a single block's info from the database.
-    fn read_block_info(&self, tx: &impl DbTx, number: u64) -> Result<Option<BlockInfo>> {
+    fn read_block_info_from_tx(tx: &impl DbTx, number: u64) -> Result<Option<BlockInfo>> {
         let Some(hash) = tx
             .get::<tables::CanonicalHeaders>(number)
             .map_err(|e| Error::Database(format!("read CanonicalHeaders: {e}")))?
@@ -239,7 +274,30 @@ impl RethChainProvider {
             header.state_root,
             header.parent_hash,
             header.timestamp,
+            header
+                .base_fee_per_gas
+                .map(U256::from)
+                .unwrap_or(U256::ZERO),
         )))
+    }
+
+    /// Resolve a hash only if it is the canonical hash for its block number.
+    fn canonical_number_for_hash(tx: &impl DbTx, hash: B256) -> Result<Option<u64>> {
+        let Some(number) = tx
+            .get::<tables::HeaderNumbers>(hash)
+            .map_err(|e| Error::Database(format!("read HeaderNumbers: {e}")))?
+        else {
+            return Ok(None);
+        };
+
+        let canonical_hash = tx
+            .get::<tables::CanonicalHeaders>(number)
+            .map_err(|e| Error::Database(format!("read CanonicalHeaders: {e}")))?;
+        if canonical_hash == Some(hash) {
+            Ok(Some(number))
+        } else {
+            Ok(None)
+        }
     }
 }
 
@@ -255,15 +313,12 @@ impl ChainProvider for RethChainProvider {
             .map_err(|e| Error::Database(format!("tx error: {e}")))?;
 
         match id {
-            BlockId::Number(num) => self.read_block_info(&tx, num),
+            BlockId::Number(num) => Self::read_block_info_from_tx(&tx, num),
             BlockId::Hash(hash) => {
-                let Some(number) = tx
-                    .get::<tables::HeaderNumbers>(hash)
-                    .map_err(|e| Error::Database(format!("read HeaderNumbers: {e}")))?
-                else {
+                let Some(number) = Self::canonical_number_for_hash(&tx, hash)? else {
                     return Ok(None);
                 };
-                self.read_block_info(&tx, number)
+                Self::read_block_info_from_tx(&tx, number)
             }
         }
     }
@@ -276,44 +331,11 @@ impl ChainProvider for RethChainProvider {
 }
 
 impl StateProvider for RethChainProvider {
-    fn account_state(&self, address: Address, at_block: BlockId) -> Result<Option<AccountState>> {
-        let tx = self
-            .db
-            .tx()
-            .map_err(|e| Error::Database(format!("tx error: {e}")))?;
-
-        // Validate the block exists
-        let _block_number = match at_block {
-            BlockId::Number(n) => {
-                if tx
-                    .get::<tables::CanonicalHeaders>(n)
-                    .map_err(|e| Error::Database(format!("read error: {e}")))?
-                    .is_none()
-                {
-                    return Ok(None);
-                }
-                n
-            }
-            BlockId::Hash(hash) => {
-                let Some(n) = tx
-                    .get::<tables::HeaderNumbers>(hash)
-                    .map_err(|e| Error::Database(format!("read error: {e}")))?
-                else {
-                    return Ok(None);
-                };
-                n
-            }
-        };
-
-        // Read current account state from PlainAccountState.
-        // Note: This reads the *latest* state, not historical state at `at_block`.
-        // For historical state, we'd need to walk AccountsHistory + ChangeSet tables.
-        // This is sufficient for the current use case (proving against recent state).
-        let account = tx
-            .get::<tables::PlainAccountState>(address)
-            .map_err(|e| Error::Database(format!("read PlainAccountState: {e}")))?;
-
-        Ok(account.map(|a| AccountState::new(a.balance, a.nonce)))
+    fn account_state(&self, _address: Address, _at_block: BlockId) -> Result<Option<AccountState>> {
+        Err(Error::ProviderUnavailable(
+            "RethChainProvider does not expose account witnesses on the validator-facing path"
+                .into(),
+        ))
     }
 
     fn has_state(&self, at_block: BlockId) -> Result<bool> {
@@ -327,10 +349,7 @@ impl StateProvider for RethChainProvider {
                 .get::<tables::CanonicalHeaders>(n)
                 .map_err(|e| Error::Database(format!("read error: {e}")))?
                 .is_some()),
-            BlockId::Hash(hash) => Ok(tx
-                .get::<tables::HeaderNumbers>(hash)
-                .map_err(|e| Error::Database(format!("read error: {e}")))?
-                .is_some()),
+            BlockId::Hash(hash) => Self::canonical_number_for_hash(&tx, hash).map(|n| n.is_some()),
         }
     }
 }
@@ -339,8 +358,15 @@ impl StateProvider for RethChainProvider {
 pub struct RethBlockReceiver(broadcast::Receiver<NewBlockEvent>);
 
 impl BlockEventReceiver for RethBlockReceiver {
-    async fn recv(&mut self) -> Option<NewBlockEvent> {
-        self.0.recv().await.ok()
+    async fn recv(&mut self) -> Result<Option<NewBlockEvent>> {
+        match self.0.recv().await {
+            Ok(event) => Ok(Some(event)),
+            Err(RecvError::Closed) => Ok(None),
+            Err(RecvError::Lagged(skipped)) => Err(Error::EventLagged {
+                stream: "new-block",
+                skipped,
+            }),
+        }
     }
 }
 
@@ -348,20 +374,18 @@ impl BlockEventReceiver for RethBlockReceiver {
 pub struct RethReorgReceiver(broadcast::Receiver<ReorgEvent>);
 
 impl ReorgEventReceiver for RethReorgReceiver {
-    async fn recv(&mut self) -> Option<ReorgEvent> {
-        self.0.recv().await.ok()
+    async fn recv(&mut self) -> Result<Option<ReorgEvent>> {
+        match self.0.recv().await {
+            Ok(event) => Ok(Some(event)),
+            Err(RecvError::Closed) => Ok(None),
+            Err(RecvError::Lagged(skipped)) => Err(Error::EventLagged {
+                stream: "reorg",
+                skipped,
+            }),
+        }
     }
 }
 
-impl ChainNotifier for RethChainProvider {
-    type BlockReceiver = RethBlockReceiver;
-    type ReorgReceiver = RethReorgReceiver;
-
-    fn subscribe_new_blocks(&self) -> Self::BlockReceiver {
-        RethBlockReceiver(self.block_tx.subscribe())
-    }
-
-    fn subscribe_reorgs(&self) -> Self::ReorgReceiver {
-        RethReorgReceiver(self.reorg_tx.subscribe())
-    }
-}
+// Reth DB polling remains anchor-only for Phase 5. Do not implement
+// `ChainNotifier` here until a GhostPool nullifier artifact extractor and a
+// total-order event stream are available.

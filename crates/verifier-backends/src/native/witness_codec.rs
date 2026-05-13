@@ -1,0 +1,241 @@
+use alloy_primitives::{Bytes, U256};
+use ghostpool_crypto::SigningScalar;
+#[cfg(test)]
+use ghostpool_primitives::{encode_bytes, encode_u8, encode_u64, encode_u256};
+use ghostpool_statement::{
+    AccountProofWitness, LeafWitness, NullifierWitness, PayloadOpening, StatementLimits,
+};
+use ghostpool_verifier::{VerifyError, VerifyResult};
+
+/// Native witness proof encoding domain.
+pub const NATIVE_WITNESS_DOMAIN: &[u8] = b"ghostpool/native-witness/v1";
+
+/// Native witness encoding identifier.
+pub const NATIVE_WITNESS_ENCODING_ID: &[u8] = b"ghostpool/native-witness/v1";
+
+#[cfg(test)]
+pub(super) fn encode_native_witness(witness: &LeafWitness) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(NATIVE_WITNESS_DOMAIN);
+    encode_bytes(&mut out, &witness.signed_eip1559_tx);
+    encode_public_meta(&mut out, &witness.public_meta);
+    match &witness.account_proof.account_rlp {
+        Some(account_rlp) => {
+            encode_u8(&mut out, 1);
+            encode_bytes(&mut out, account_rlp);
+        }
+        None => encode_u8(&mut out, 0),
+    }
+    encode_u64(&mut out, witness.account_proof.proof_nodes.len() as u64);
+    for node in &witness.account_proof.proof_nodes {
+        encode_bytes(&mut out, node);
+    }
+    out.extend_from_slice(&witness.nullifier_witness.signing_scalar.to_bytes());
+    encode_bytes(&mut out, &witness.payload_opening.payload);
+    out
+}
+
+pub(super) fn decode_native_witness(
+    input: &[u8],
+    limits: StatementLimits,
+) -> VerifyResult<LeafWitness> {
+    if let Some(max_size) = max_native_proof_size(limits)
+        && input.len() > max_size
+    {
+        return Err(VerifyError::MalformedProof(format!(
+            "native proof exceeds maximum encoded size: {} > {max_size}",
+            input.len()
+        )));
+    }
+
+    let mut cursor = ProofCursor::new(input);
+    cursor.expect_prefix(NATIVE_WITNESS_DOMAIN)?;
+    let signed_eip1559_tx = Bytes::from(
+        cursor
+            .read_bounded_bytes(limits.max_signed_tx_bytes, "signed_eip1559_tx")?
+            .to_vec(),
+    );
+    let public_meta = cursor.read_public_meta()?;
+    let account_rlp = match cursor.read_u8()? {
+        0 => None,
+        1 => Some(
+            cursor
+                .read_bounded_bytes(limits.max_account_proof_node_bytes, "account_rlp")?
+                .to_vec(),
+        ),
+        other => {
+            return Err(VerifyError::MalformedProof(format!(
+                "invalid account_rlp option tag {other}"
+            )));
+        }
+    };
+    let proof_node_count = cursor.read_u64()?;
+    let proof_node_count = usize::try_from(proof_node_count)
+        .map_err(|_| VerifyError::MalformedProof("proof node count too large".into()))?;
+    if proof_node_count > limits.max_account_proof_nodes {
+        return Err(VerifyError::MalformedProof(format!(
+            "account proof node count exceeds limit: {proof_node_count} > {}",
+            limits.max_account_proof_nodes
+        )));
+    }
+    let mut proof_nodes = Vec::with_capacity(proof_node_count);
+    let mut proof_node_total_bytes = 0usize;
+    for _ in 0..proof_node_count {
+        let node =
+            cursor.read_bounded_bytes(limits.max_account_proof_node_bytes, "account_proof_node")?;
+        proof_node_total_bytes =
+            proof_node_total_bytes
+                .checked_add(node.len())
+                .ok_or_else(|| {
+                    VerifyError::MalformedProof("account proof total byte count overflow".into())
+                })?;
+        if proof_node_total_bytes > limits.max_account_proof_total_bytes {
+            return Err(VerifyError::MalformedProof(format!(
+                "account proof total bytes exceed limit: {proof_node_total_bytes} > {}",
+                limits.max_account_proof_total_bytes
+            )));
+        }
+        proof_nodes.push(Bytes::from(node.to_vec()));
+    }
+    let signing_scalar = SigningScalar::from_bytes(cursor.read_array()?)
+        .map_err(|err| VerifyError::MalformedProof(err.to_string()))?;
+    let payload = Bytes::from(
+        cursor
+            .read_bounded_bytes(limits.max_signed_tx_bytes, "payload_opening")?
+            .to_vec(),
+    );
+    cursor.expect_end()?;
+
+    Ok(LeafWitness {
+        signed_eip1559_tx,
+        public_meta,
+        account_proof: AccountProofWitness {
+            account_rlp,
+            proof_nodes,
+        },
+        nullifier_witness: NullifierWitness { signing_scalar },
+        payload_opening: PayloadOpening { payload },
+    })
+}
+
+fn max_native_proof_size(limits: StatementLimits) -> Option<usize> {
+    let node_prefix_bytes = limits
+        .max_account_proof_nodes
+        .checked_mul(core::mem::size_of::<u32>())?;
+    let fixed = NATIVE_WITNESS_DOMAIN
+        .len()
+        .checked_add(core::mem::size_of::<u32>())?
+        .checked_add(limits.max_signed_tx_bytes)?
+        .checked_add(8 + 32 + 32)?
+        .checked_add(core::mem::size_of::<u8>())?
+        .checked_add(core::mem::size_of::<u32>())?
+        .checked_add(limits.max_account_proof_node_bytes)?
+        .checked_add(core::mem::size_of::<u64>())?
+        .checked_add(node_prefix_bytes)?
+        .checked_add(limits.max_account_proof_total_bytes)?
+        .checked_add(32)?
+        .checked_add(core::mem::size_of::<u32>())?
+        .checked_add(limits.max_signed_tx_bytes)?;
+    Some(fixed)
+}
+
+#[cfg(test)]
+fn encode_public_meta(out: &mut Vec<u8>, meta: &ghostpool_primitives::PublicMeta) {
+    encode_u64(out, meta.gas_limit);
+    encode_u256(out, meta.max_fee_per_gas);
+    encode_u256(out, meta.max_priority_fee_per_gas);
+}
+
+struct ProofCursor<'a> {
+    input: &'a [u8],
+    offset: usize,
+}
+
+impl<'a> ProofCursor<'a> {
+    fn new(input: &'a [u8]) -> Self {
+        Self { input, offset: 0 }
+    }
+
+    fn expect_prefix(&mut self, prefix: &[u8]) -> VerifyResult<()> {
+        let got = self.take(prefix.len())?;
+        if got == prefix {
+            Ok(())
+        } else {
+            Err(VerifyError::MalformedProof(
+                "native proof domain mismatch".into(),
+            ))
+        }
+    }
+
+    fn read_u8(&mut self) -> VerifyResult<u8> {
+        Ok(self.read_array::<1>()?[0])
+    }
+
+    fn read_u32(&mut self) -> VerifyResult<u32> {
+        Ok(u32::from_be_bytes(self.read_array()?))
+    }
+
+    fn read_u64(&mut self) -> VerifyResult<u64> {
+        Ok(u64::from_be_bytes(self.read_array()?))
+    }
+
+    fn read_u256(&mut self) -> VerifyResult<U256> {
+        Ok(U256::from_be_bytes(self.read_array::<32>()?))
+    }
+
+    fn read_bytes(&mut self) -> VerifyResult<&'a [u8]> {
+        let len = self.read_u32()?;
+        let len = usize::try_from(len)
+            .map_err(|_| VerifyError::MalformedProof("byte length too large".into()))?;
+        self.take(len)
+    }
+
+    fn read_bounded_bytes(&mut self, max_len: usize, label: &str) -> VerifyResult<&'a [u8]> {
+        let bytes = self.read_bytes()?;
+        if bytes.len() > max_len {
+            return Err(VerifyError::MalformedProof(format!(
+                "{label} exceeds limit: {} > {max_len}",
+                bytes.len()
+            )));
+        }
+        Ok(bytes)
+    }
+
+    fn read_public_meta(&mut self) -> VerifyResult<ghostpool_primitives::PublicMeta> {
+        Ok(ghostpool_primitives::PublicMeta::new(
+            self.read_u64()?,
+            self.read_u256()?,
+            self.read_u256()?,
+        ))
+    }
+
+    fn read_array<const N: usize>(&mut self) -> VerifyResult<[u8; N]> {
+        let bytes = self.take(N)?;
+        bytes
+            .try_into()
+            .map_err(|_| VerifyError::InternalVerifierError("array length mismatch".into()))
+    }
+
+    fn take(&mut self, len: usize) -> VerifyResult<&'a [u8]> {
+        let end = self
+            .offset
+            .checked_add(len)
+            .ok_or_else(|| VerifyError::MalformedProof("proof cursor overflow".into()))?;
+        if end > self.input.len() {
+            return Err(VerifyError::MalformedProof("truncated native proof".into()));
+        }
+        let bytes = &self.input[self.offset..end];
+        self.offset = end;
+        Ok(bytes)
+    }
+
+    fn expect_end(&self) -> VerifyResult<()> {
+        if self.offset == self.input.len() {
+            Ok(())
+        } else {
+            Err(VerifyError::MalformedProof(
+                "trailing native proof data".into(),
+            ))
+        }
+    }
+}

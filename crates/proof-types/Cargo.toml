@@ -1,0 +1,19 @@
+[package]
+name = "ghostpool-proof-types"
+description = "Proof backend manifests and proof-system metadata for GhostPool"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[features]
+default = []
+test-utils = []
+
+[dependencies]
+ghostpool-primitives.workspace = true
+ghostpool-commitments.workspace = true
+alloy-primitives.workspace = true
+bytes.workspace = true
+serde.workspace = true
+thiserror.workspace = true

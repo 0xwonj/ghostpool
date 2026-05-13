@@ -42,9 +42,16 @@ pub struct HealthResponse {
 }
 
 /// Error response.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct ErrorResponse {
+    /// Stable machine-readable rejection code.
+    code: String,
+    /// Human-readable error message.
     error: String,
+    /// Whether retrying the same operation may succeed later.
+    retriable: bool,
+    /// Whether the submitted envelope should be dropped permanently.
+    should_drop: bool,
 }
 
 /// Build the axum router with all endpoints.
@@ -86,7 +93,8 @@ async fn submit_tx(
                 .into_response()
         }
         Err(e) => {
-            let status = if e.is_retriable() {
+            let retriable = e.is_retriable();
+            let status = if retriable {
                 StatusCode::SERVICE_UNAVAILABLE
             } else {
                 StatusCode::BAD_REQUEST
@@ -94,7 +102,10 @@ async fn submit_tx(
             (
                 status,
                 axum::Json(ErrorResponse {
+                    code: e.rejection_code().as_str().to_string(),
                     error: e.to_string(),
+                    retriable,
+                    should_drop: e.should_drop(),
                 }),
             )
                 .into_response()
@@ -154,15 +165,19 @@ mod tests {
     use axum::body::Body;
     use axum::http::Request;
     use ghostpool_chain::{BlockInfo, MockChainProvider};
+    use ghostpool_commitments::{
+        CiphertextCommitmentInput, CommitmentSuite, Keccak256WireV1, TxCommitInput,
+    };
     use ghostpool_mempool::{PoolConfig, PoolStats};
     use ghostpool_primitives::*;
-    use ghostpool_proof::StubBackend;
+    use ghostpool_verifier::LeafVerifier;
+    use ghostpool_verifier_backends::{InsecureFixtureVerifier, fixtures};
     use http_body_util::BodyExt;
     use tower::ServiceExt;
 
     fn test_pool() -> Arc<GhostPool> {
         let domain = DomainBinding::local();
-        let backend = Arc::new(StubBackend::new());
+        let backend = Arc::new(InsecureFixtureVerifier::new());
         let chain = MockChainProvider::new(100);
         chain.add_block(BlockInfo::new(
             100,
@@ -170,58 +185,79 @@ mod tests {
             B256::ZERO,
             B256::ZERO,
             1_000,
+            U256::from(10),
         ));
-        Arc::new(GhostPool::new(
-            PoolConfig::default(),
-            domain,
-            chain,
-            backend,
-        ))
+        Arc::new(
+            GhostPool::new(
+                PoolConfig::default().with_insecure_test_backends(),
+                domain,
+                chain,
+                backend,
+            )
+            .unwrap(),
+        )
     }
 
     fn make_valid_envelope(domain: &DomainBinding) -> TxEnvelope {
         let ciphertext = vec![1, 2, 3, 4];
-        let nullifier = Nullifier::from_raw(B256::repeat_byte(0x42));
+        let payload = vec![0x02, 0xAA, 0xBB];
+        let nullifier = NullifierIndex::from_raw(B256::repeat_byte(0x42));
         let anchor_block_hash = B256::repeat_byte(0xFF);
-        let meta = PublicMeta::new(
-            21_000,
-            U256::from(100u64),
-            U256::from(2u64),
-            PROTOCOL_VERSION,
-        );
-
-        let ciphertext_commit = compute_ciphertext_commit(domain, &ciphertext);
-        let meta_commit = compute_meta_commit(domain, &meta);
-        let tx_commit = compute_tx_commit(
-            domain,
-            &ciphertext_commit,
-            &nullifier,
-            &meta_commit,
-            &anchor_block_hash,
-        );
-
-        let inputs = ghostpool_proof::LeafPublicInputs::new(
+        let anchor = ChainAnchor::new(anchor_block_hash, 100, B256::ZERO, U256::from(10));
+        let encryption_header =
+            EncryptionHeader::new(1, B256::repeat_byte(0xA1), vec![0x01], vec![0x02, 0x03]);
+        let meta = PublicMeta::new(21_000, U256::from(100u64), U256::from(2u64));
+        let suite = Keccak256WireV1;
+        let payload_commit = suite.payload_commitment(domain.chain_id, domain.version, &payload);
+        let meta_commit = suite.public_meta_commitment(&meta);
+        let ciphertext_commit = suite.ciphertext_commitment(CiphertextCommitmentInput {
+            chain_id: domain.chain_id,
+            protocol_version: domain.version,
+            encryption_header: &encryption_header,
+            anchor: &anchor,
+            public_meta_commitment: meta_commit,
             nullifier,
+            payload_commitment: payload_commit,
+            ciphertext: &ciphertext,
+        });
+        let protocol_hash = InsecureFixtureVerifier::new().protocol_hash().unwrap();
+        let tx_commit = suite.tx_commit(TxCommitInput {
+            chain_id: domain.chain_id,
+            protocol_version: domain.version,
+            protocol_hash,
+            payload_commitment: payload_commit,
+            ciphertext_commitment: ciphertext_commit,
+            nullifier,
+            public_meta_commitment: meta_commit,
+            anchor: &anchor,
+        });
+
+        let inputs = ghostpool_primitives::LeafPublicInputs::new(
+            nullifier,
+            payload_commit,
             ciphertext_commit,
-            anchor_block_hash,
-            domain.chain_id,
-            domain.params_hash(),
-            domain.version,
             meta_commit,
             tx_commit,
+            anchor,
+            domain.chain_id,
+            protocol_hash,
+            domain.version,
         );
 
-        let leaf_proof = StubBackend::make_leaf_proof(&inputs);
+        let leaf_proof = fixtures::make_insecure_leaf_proof(&inputs);
 
         TxEnvelopeBuilder::new()
             .ciphertext(ciphertext)
+            .encryption_header(encryption_header)
+            .payload_commitment(payload_commit)
             .ciphertext_commitment(ciphertext_commit)
             .nullifier(nullifier)
             .leaf_proof(leaf_proof)
             .public_meta(meta)
             .tx_commit(tx_commit)
-            .anchor_block_hash(anchor_block_hash)
+            .anchor(anchor)
             .chain_id(domain.chain_id)
+            .protocol_version(domain.version)
             .build()
             .unwrap()
     }
@@ -337,5 +373,42 @@ mod tests {
         .unwrap();
         let stats: PoolStats = serde_json::from_str(&body).unwrap();
         assert_eq!(stats.verified_count, 1);
+    }
+
+    #[tokio::test]
+    async fn submit_error_returns_structured_rejection_code() {
+        let domain = DomainBinding::local();
+        let pool = test_pool();
+        let app = build_router(pool);
+
+        let mut envelope = make_valid_envelope(&domain);
+        envelope.set_chain_id(1);
+
+        let body = serde_json::to_vec(&envelope).unwrap();
+        let response = app
+            .oneshot(
+                Request::post("/api/v1/tx/submit")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = String::from_utf8(
+            response
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .to_vec(),
+        )
+        .unwrap();
+        let err: ErrorResponse = serde_json::from_str(&body).unwrap();
+        assert_eq!(err.code, "invalid_domain_binding");
+        assert!(!err.retriable);
+        assert!(err.should_drop);
     }
 }

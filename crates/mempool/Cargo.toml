@@ -8,7 +8,10 @@ license.workspace = true
 
 [dependencies]
 ghostpool-primitives.workspace = true
-ghostpool-proof.workspace = true
+ghostpool-commitments.workspace = true
+ghostpool-opening.workspace = true
+ghostpool-proof-types.workspace = true
+ghostpool-verifier.workspace = true
 ghostpool-chain.workspace = true
 alloy-primitives.workspace = true
 tokio.workspace = true
@@ -22,7 +25,10 @@ bytes.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
+ghostpool-opening = { workspace = true, features = ["test-utils"] }
 ghostpool-primitives = { workspace = true, features = ["test-utils"] }
+ghostpool-commitments = { workspace = true, features = ["test-utils"] }
 ghostpool-chain = { workspace = true, features = ["test-utils"] }
+ghostpool-verifier-backends = { workspace = true, features = ["test-utils"] }
 tokio = { workspace = true, features = ["test-util", "macros"] }
 proptest.workspace = true

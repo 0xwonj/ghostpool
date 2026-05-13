@@ -1,6 +1,7 @@
 //! Types for chain and state data.
 
 use alloy_primitives::{B256, U256};
+use ghostpool_primitives::{ConfirmedNullifierArtifact, NullifierIndex};
 
 /// Account state at a specific block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +40,8 @@ pub struct BlockInfo {
     pub parent_hash: B256,
     /// Block timestamp (seconds since epoch).
     pub timestamp: u64,
+    /// EIP-1559 base fee for this block.
+    pub base_fee_per_gas: U256,
 }
 
 impl BlockInfo {
@@ -49,6 +52,7 @@ impl BlockInfo {
         state_root: B256,
         parent_hash: B256,
         timestamp: u64,
+        base_fee_per_gas: U256,
     ) -> Self {
         Self {
             number,
@@ -56,6 +60,7 @@ impl BlockInfo {
             state_root,
             parent_hash,
             timestamp,
+            base_fee_per_gas,
         }
     }
 }
@@ -65,8 +70,36 @@ impl BlockInfo {
 pub struct NewBlockEvent {
     /// The new block info.
     pub block: BlockInfo,
-    /// Nullifiers confirmed in this block (extracted from GhostPool transactions).
-    pub confirmed_nullifiers: Vec<B256>,
+    /// Confirmed nullifier artifacts in deterministic block/event order.
+    pub confirmed_nullifier_artifacts: Vec<ConfirmedNullifierArtifact>,
+}
+
+impl NewBlockEvent {
+    /// Create a new block event.
+    pub fn new(
+        block: BlockInfo,
+        confirmed_nullifier_artifacts: Vec<ConfirmedNullifierArtifact>,
+    ) -> Self {
+        Self {
+            block,
+            confirmed_nullifier_artifacts,
+        }
+    }
+
+    /// Create a block event without confirmed nullifier artifacts.
+    pub fn empty(block: BlockInfo) -> Self {
+        Self {
+            block,
+            confirmed_nullifier_artifacts: Vec::new(),
+        }
+    }
+
+    /// Iterate over confirmed nullifiers carried by this block event.
+    pub fn confirmed_nullifiers(&self) -> impl Iterator<Item = NullifierIndex> + '_ {
+        self.confirmed_nullifier_artifacts
+            .iter()
+            .map(|artifact| artifact.nullifier_index)
+    }
 }
 
 /// Event emitted when a chain reorganization occurs.
@@ -74,14 +107,11 @@ pub struct NewBlockEvent {
 pub struct ReorgEvent {
     /// The common ancestor block number.
     pub split_block: u64,
-    /// Blocks that were removed (old chain).
-    pub removed: Vec<BlockInfo>,
-    /// Blocks that were added (new chain).
-    pub added: Vec<BlockInfo>,
-    /// Nullifiers that are no longer confirmed (from removed blocks).
-    pub unconfirmed_nullifiers: Vec<B256>,
-    /// Nullifiers that are now confirmed (from added blocks).
-    pub confirmed_nullifiers: Vec<B256>,
+    /// Blocks that were removed (old chain), with the nullifiers previously
+    /// confirmed by each block when available.
+    pub removed: Vec<NewBlockEvent>,
+    /// Blocks that were added (new chain), with newly confirmed nullifiers.
+    pub added: Vec<NewBlockEvent>,
 }
 
 /// Block identifier - by hash or number.

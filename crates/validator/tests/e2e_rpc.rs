@@ -7,9 +7,12 @@ use std::time::Duration;
 use alloy_primitives::{B256, U256};
 use ghostpool_chain::{BlockInfo, MockChainProvider, NewBlockEvent};
 use ghostpool_mempool::{PoolStats, TransactionOrigin, TransactionPool};
-use ghostpool_primitives::{DomainBinding, Nullifier};
-use ghostpool_proof::StubBackend;
+use ghostpool_primitives::{
+    CommitmentSuiteId, ConfirmedNullifierArtifact, DomainBinding, NullifierH2cSuiteId,
+    NullifierIndex,
+};
 use ghostpool_validator::{Node, NodeConfig, RpcConfig};
+use ghostpool_verifier_backends::InsecureFixtureVerifier;
 use tokio_util::sync::CancellationToken;
 
 mod common;
@@ -23,7 +26,14 @@ async fn free_port() -> u16 {
 
 fn mock_chain() -> Arc<MockChainProvider> {
     let chain = MockChainProvider::new(100);
-    chain.add_block(BlockInfo::new(100, ANCHOR, B256::ZERO, B256::ZERO, 1_000));
+    chain.add_block(BlockInfo::new(
+        100,
+        ANCHOR,
+        B256::ZERO,
+        B256::ZERO,
+        1_000,
+        U256::from(10),
+    ));
     chain
 }
 
@@ -32,14 +42,25 @@ fn build_envelope(
     nullifier_byte: u8,
     fee_cap: u64,
 ) -> ghostpool_primitives::TxEnvelope {
-    common::build_stub_envelope(
+    common::build_fixture_envelope(
         domain,
         b"encrypted-rpc-test".to_vec(),
-        Nullifier::from_raw(B256::repeat_byte(nullifier_byte)),
+        NullifierIndex::from_raw(B256::repeat_byte(nullifier_byte)),
         ANCHOR,
         21_000,
         U256::from(fee_cap),
         U256::from(2u64),
+    )
+}
+
+fn confirmed_artifact(nullifier: NullifierIndex) -> ConfirmedNullifierArtifact {
+    ConfirmedNullifierArtifact::encrypted_envelope(
+        &DomainBinding::local(),
+        CommitmentSuiteId::default(),
+        NullifierH2cSuiteId::default(),
+        nullifier,
+        None,
+        None,
     )
 }
 
@@ -52,7 +73,12 @@ async fn rpc_health_check() {
         max_connections: 10,
     };
 
-    let mut node = Node::new(config, mock_chain(), Arc::new(StubBackend::new()));
+    let mut node = Node::new(
+        config,
+        mock_chain(),
+        Arc::new(InsecureFixtureVerifier::new()),
+    )
+    .unwrap();
     let shutdown = CancellationToken::new();
     let cancel = shutdown.clone();
 
@@ -86,7 +112,12 @@ async fn rpc_submit_and_stats() {
         max_connections: 10,
     };
 
-    let mut node = Node::new(config, mock_chain(), Arc::new(StubBackend::new()));
+    let mut node = Node::new(
+        config,
+        mock_chain(),
+        Arc::new(InsecureFixtureVerifier::new()),
+    )
+    .unwrap();
 
     let shutdown = CancellationToken::new();
     let cancel = shutdown.clone();
@@ -136,7 +167,12 @@ async fn rpc_block_event_confirms_and_removes() {
     };
 
     let chain = mock_chain();
-    let mut node = Node::new(config, chain.clone(), Arc::new(StubBackend::new()));
+    let mut node = Node::new(
+        config,
+        chain.clone(),
+        Arc::new(InsecureFixtureVerifier::new()),
+    )
+    .unwrap();
     let pool = Arc::clone(node.pool());
 
     let envelope = build_envelope(&domain, 0x01, 500);
@@ -156,8 +192,17 @@ async fn rpc_block_event_confirms_and_removes() {
         tokio::time::sleep(Duration::from_millis(100)).await;
 
         chain_ref.emit_block(NewBlockEvent {
-            block: BlockInfo::new(101, B256::repeat_byte(0x01), B256::ZERO, B256::ZERO, 1_000),
-            confirmed_nullifiers: vec![nullifier_bytes],
+            block: BlockInfo::new(
+                101,
+                B256::repeat_byte(0x01),
+                B256::ZERO,
+                B256::ZERO,
+                1_000,
+                U256::from(10),
+            ),
+            confirmed_nullifier_artifacts: vec![confirmed_artifact(NullifierIndex::from_raw(
+                nullifier_bytes,
+            ))],
         });
 
         tokio::time::sleep(Duration::from_millis(100)).await;

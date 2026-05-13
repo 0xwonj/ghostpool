@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use alloy_primitives::{Address, B256};
 use parking_lot::RwLock;
 use tokio::sync::broadcast;
+use tokio::sync::broadcast::error::RecvError;
 
 use crate::error::Result;
 use crate::traits::{
@@ -51,8 +52,22 @@ impl MockChainProvider {
     pub fn add_block(&self, info: BlockInfo) {
         let number = info.number;
         let hash = info.hash;
-        self.blocks_by_number.write().insert(number, info);
+        if let Some(previous) = self.blocks_by_number.write().insert(number, info) {
+            self.blocks_by_hash.write().remove(&previous.hash);
+        }
         self.blocks_by_hash.write().insert(hash, number);
+    }
+
+    fn remove_block(&self, info: &BlockInfo) {
+        let mut by_number = self.blocks_by_number.write();
+        if by_number
+            .get(&info.number)
+            .is_some_and(|block| block.hash == info.hash)
+        {
+            by_number.remove(&info.number);
+        }
+        drop(by_number);
+        self.blocks_by_hash.write().remove(&info.hash);
     }
 
     /// Advance the chain height (does NOT add a block to storage).
@@ -72,12 +87,26 @@ impl MockChainProvider {
 
     /// Emit a new block event to all subscribers.
     pub fn emit_block(&self, event: NewBlockEvent) {
+        self.add_block(event.block.clone());
+        self.height.store(event.block.number, Ordering::Release);
         // Ignore send errors (no active receivers is fine)
         let _ = self.block_tx.send(event);
     }
 
     /// Emit a reorg event to all subscribers.
     pub fn emit_reorg(&self, event: ReorgEvent) {
+        for block in &event.removed {
+            self.remove_block(&block.block);
+        }
+        for block in &event.added {
+            self.add_block(block.block.clone());
+        }
+        let new_height = event
+            .added
+            .last()
+            .map(|block| block.block.number)
+            .unwrap_or(event.split_block);
+        self.height.store(new_height, Ordering::Release);
         let _ = self.reorg_tx.send(event);
     }
 }
@@ -134,8 +163,15 @@ impl StateProvider for MockChainProvider {
 pub struct MockBlockReceiver(broadcast::Receiver<NewBlockEvent>);
 
 impl BlockEventReceiver for MockBlockReceiver {
-    async fn recv(&mut self) -> Option<NewBlockEvent> {
-        self.0.recv().await.ok()
+    async fn recv(&mut self) -> Result<Option<NewBlockEvent>> {
+        match self.0.recv().await {
+            Ok(event) => Ok(Some(event)),
+            Err(RecvError::Closed) => Ok(None),
+            Err(RecvError::Lagged(skipped)) => Err(crate::Error::EventLagged {
+                stream: "new-block",
+                skipped,
+            }),
+        }
     }
 }
 
@@ -143,8 +179,15 @@ impl BlockEventReceiver for MockBlockReceiver {
 pub struct MockReorgReceiver(broadcast::Receiver<ReorgEvent>);
 
 impl ReorgEventReceiver for MockReorgReceiver {
-    async fn recv(&mut self) -> Option<ReorgEvent> {
-        self.0.recv().await.ok()
+    async fn recv(&mut self) -> Result<Option<ReorgEvent>> {
+        match self.0.recv().await {
+            Ok(event) => Ok(Some(event)),
+            Err(RecvError::Closed) => Ok(None),
+            Err(RecvError::Lagged(skipped)) => Err(crate::Error::EventLagged {
+                stream: "reorg",
+                skipped,
+            }),
+        }
     }
 }
 
@@ -172,6 +215,7 @@ mod tests {
             B256::ZERO,
             B256::ZERO,
             1000 + number,
+            alloy_primitives::U256::from(10),
         )
     }
 
@@ -279,10 +323,10 @@ mod tests {
         let block = mock_block(11);
         chain.emit_block(NewBlockEvent {
             block: block.clone(),
-            confirmed_nullifiers: vec![],
+            confirmed_nullifier_artifacts: vec![],
         });
 
-        let event = rx.recv().await.unwrap();
+        let event = rx.recv().await.unwrap().unwrap();
         assert_eq!(event.block.number, 11);
     }
 
@@ -293,13 +337,23 @@ mod tests {
 
         chain.emit_reorg(ReorgEvent {
             split_block: 8,
-            removed: vec![mock_block(9), mock_block(10)],
-            added: vec![mock_block(9)],
-            unconfirmed_nullifiers: vec![],
-            confirmed_nullifiers: vec![],
+            removed: vec![
+                NewBlockEvent {
+                    block: mock_block(9),
+                    confirmed_nullifier_artifacts: vec![],
+                },
+                NewBlockEvent {
+                    block: mock_block(10),
+                    confirmed_nullifier_artifacts: vec![],
+                },
+            ],
+            added: vec![NewBlockEvent {
+                block: mock_block(9),
+                confirmed_nullifier_artifacts: vec![],
+            }],
         });
 
-        let event = rx.recv().await.unwrap();
+        let event = rx.recv().await.unwrap().unwrap();
         assert_eq!(event.split_block, 8);
         assert_eq!(event.removed.len(), 2);
         assert_eq!(event.added.len(), 1);

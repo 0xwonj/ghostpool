@@ -1,0 +1,26 @@
+[package]
+name = "ghostpool-statement"
+description = "Native GhostPool leaf statement checker"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[features]
+default = []
+test-utils = []
+
+[dependencies]
+alloy-consensus.workspace = true
+alloy-eips.workspace = true
+alloy-primitives.workspace = true
+alloy-rlp.workspace = true
+alloy-trie.workspace = true
+ghostpool-crypto.workspace = true
+ghostpool-commitments.workspace = true
+ghostpool-primitives.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+k256.workspace = true

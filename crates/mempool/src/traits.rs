@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use ghostpool_primitives::{Nullifier, TxEnvelope};
+use ghostpool_primitives::{NullifierIndex, PublicMeta, TxEnvelope};
 use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
@@ -25,7 +25,7 @@ pub enum SubmitResult {
     /// Transaction was added to the verified pool.
     Verified,
     /// Transaction replaced an existing one with the same nullifier.
-    Replaced { old_nullifier: Nullifier },
+    Replaced { old_nullifier: NullifierIndex },
 }
 
 /// Pool statistics.
@@ -45,10 +45,13 @@ pub struct PoolStats {
 /// can check without holding DashMap guards.
 pub trait NullifierChecker: Send + Sync {
     /// Whether the nullifier exists in the pending pool.
-    fn contains(&self, nullifier: &Nullifier) -> bool;
+    fn contains(&self, nullifier: &NullifierIndex) -> bool;
 
-    /// Whether the nullifier has been confirmed on-chain.
-    fn is_confirmed(&self, nullifier: &Nullifier) -> bool;
+    /// Whether the nullifier has been confirmed in the GhostPool admission domain.
+    fn is_confirmed(&self, nullifier: &NullifierIndex) -> bool;
+
+    /// Public metadata for a pending transaction with this nullifier, if any.
+    fn pending_public_meta(&self, nullifier: &NullifierIndex) -> Option<PublicMeta>;
 }
 
 /// Core pool interface.
@@ -63,14 +66,14 @@ pub trait TransactionPool: Send + Sync + 'static {
         tx: TxEnvelope,
     ) -> Result<SubmitResult>;
 
-    /// Get a transaction by nullifier.
-    fn get(&self, id: &Nullifier) -> Option<Arc<TxEnvelope>>;
+    /// Get a raw admitted envelope by nullifier for RPC/debugging.
+    fn raw_envelope(&self, id: &NullifierIndex) -> Option<Arc<TxEnvelope>>;
 
-    /// Remove a transaction by nullifier.
-    fn remove(&self, id: &Nullifier) -> Option<Arc<TxEnvelope>>;
+    /// Remove a raw admitted envelope by nullifier.
+    fn remove_raw_envelope(&self, id: &NullifierIndex) -> Option<Arc<TxEnvelope>>;
 
     /// Check if a nullifier exists in the pool.
-    fn contains(&self, id: &Nullifier) -> bool;
+    fn contains(&self, id: &NullifierIndex) -> bool;
 
     /// Number of transactions in the pool.
     fn pool_size(&self) -> usize;

@@ -4,17 +4,22 @@
 //! It provides traits for:
 //!
 //! - **Chain data access** ([`ChainProvider`]): Block headers, heights, canonical chain queries
-//! - **State access** ([`StateProvider`]): Account balances and nonces at specific blocks
+//! - **State access** ([`StateProvider`]): client/prover-side witness support,
+//!   not mempool admission
 //! - **Chain events** ([`ChainNotifier`]): New block and reorg notifications
 //!
 //! # Implementations
 //!
 //! - [`MockChainProvider`] for testing (enable `test-utils` feature)
 //! - [`RethChainProvider`] for production (enable `reth` feature)
+//! - Ethereum plaintext DLEQ adapters (enable `ethereum-plaintext` feature)
 
 pub mod error;
 pub mod traits;
 pub mod types;
+
+#[cfg(feature = "ethereum-plaintext")]
+pub mod ethereum;
 
 #[cfg(any(feature = "test-utils", test))]
 pub mod mock;
@@ -24,8 +29,8 @@ pub mod reth;
 
 pub use error::{Error, Result};
 pub use traits::{
-    BlockEventReceiver, ChainAccess, ChainNotifier, ChainProvider, ChainProviderExt,
-    ReorgEventReceiver, StateProvider,
+    BlockEventReceiver, ChainAccess, ChainAnchorProvider, ChainNotifier, ChainProvider,
+    ChainProviderExt, ReorgEventReceiver, StateProvider,
 };
 pub use types::{AccountState, BlockId, BlockInfo, NewBlockEvent, ReorgEvent};
 

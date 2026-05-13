@@ -8,8 +8,10 @@
 pub mod config;
 pub mod error;
 pub mod node;
+pub mod proof_backend;
 pub mod rpc;
 
-pub use config::{DomainConfig, NodeConfig, RpcConfig};
+pub use config::{DomainConfig, NodeConfig, ProofBackendKind, ProofConfig, RpcConfig};
 pub use error::{Error, Result};
 pub use node::Node;
+pub use proof_backend::build_leaf_verifier;

@@ -1,0 +1,38 @@
+[package]
+name = "ghostpool-verifier-backends"
+description = "Verifier backend adapters for GhostPool"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+ghostpool-primitives.workspace = true
+ghostpool-commitments.workspace = true
+ghostpool-proof-types.workspace = true
+ghostpool-verifier.workspace = true
+ghostpool-crypto = { workspace = true, optional = true }
+ghostpool-statement = { workspace = true, optional = true }
+alloy-primitives.workspace = true
+async-trait.workspace = true
+bytes.workspace = true
+serde.workspace = true
+sp1-verifier = { workspace = true, optional = true }
+risc0-zkvm = { workspace = true, optional = true }
+rmp-serde = { workspace = true, optional = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util", "macros"] }
+tokio-test.workspace = true
+alloy-consensus.workspace = true
+alloy-eips.workspace = true
+alloy-trie.workspace = true
+alloy-rlp.workspace = true
+k256.workspace = true
+
+[features]
+default = []
+test-utils = []
+native-reference = ["dep:ghostpool-crypto", "dep:ghostpool-statement"]
+sp1 = ["dep:sp1-verifier"]
+risc0 = ["dep:risc0-zkvm", "dep:rmp-serde"]

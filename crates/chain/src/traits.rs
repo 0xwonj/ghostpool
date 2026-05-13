@@ -4,7 +4,7 @@
 //! GhostPool uses these to:
 //! - Track current block height for freshness checks
 //! - Validate anchor blocks referenced by proofs
-//! - Query account state for proof verification
+//! - Support client/prover-side account witness construction
 //! - Handle chain reorganizations
 //!
 //! # Implementations
@@ -22,7 +22,7 @@ use crate::types::{AccountState, BlockId, BlockInfo, NewBlockEvent, ReorgEvent};
 /// Provides access to block headers and canonical chain information.
 /// Used by the pool for:
 /// - Freshness checks (is anchor block within window W?)
-/// - Block height tracking (for cascade eviction)
+/// - Block height tracking for lifecycle expiry and handoff revalidation
 pub trait ChainProvider: Send + Sync + 'static {
     /// Get the current canonical chain height.
     fn current_height(&self) -> u64;
@@ -69,10 +69,67 @@ pub trait ChainProvider: Send + Sync + 'static {
     fn finalized_height(&self) -> Result<Option<u64>>;
 }
 
+/// Validator-facing public chain anchor provider.
+///
+/// This trait deliberately exposes only public block/header data required by
+/// admission. Address-dependent account witnesses belong on the client/prover
+/// side, not in mempool admission.
+pub trait ChainAnchorProvider: Send + Sync + 'static {
+    /// Get the current canonical chain height.
+    fn current_height(&self) -> u64;
+
+    /// Get public block info by identifier.
+    fn block_info(&self, id: BlockId) -> Result<Option<BlockInfo>>;
+
+    /// Get block hash by number.
+    fn block_hash(&self, number: u64) -> Result<Option<B256>> {
+        self.block_info(BlockId::Number(number))
+            .map(|opt| opt.map(|info| info.hash))
+    }
+
+    /// Check if a block is in the canonical chain and within the freshness window.
+    fn is_canonical_within_window(&self, hash: B256, window: u64) -> Result<bool> {
+        let Some(info) = self.block_info(BlockId::Hash(hash))? else {
+            return Ok(false);
+        };
+
+        let current = self.current_height();
+        let min_height = current.saturating_sub(window);
+
+        Ok(info.number >= min_height && info.number <= current)
+    }
+
+    /// Get the finalized block number.
+    fn finalized_height(&self) -> Result<Option<u64>>;
+}
+
+impl<T: ChainProvider> ChainAnchorProvider for T {
+    fn current_height(&self) -> u64 {
+        ChainProvider::current_height(self)
+    }
+
+    fn block_info(&self, id: BlockId) -> Result<Option<BlockInfo>> {
+        ChainProvider::block_info(self, id)
+    }
+
+    fn block_hash(&self, number: u64) -> Result<Option<B256>> {
+        ChainProvider::block_hash(self, number)
+    }
+
+    fn is_canonical_within_window(&self, hash: B256, window: u64) -> Result<bool> {
+        ChainProvider::is_canonical_within_window(self, hash, window)
+    }
+
+    fn finalized_height(&self) -> Result<Option<u64>> {
+        ChainProvider::finalized_height(self)
+    }
+}
+
 /// Read-only provider for account state.
 ///
-/// Provides access to account balances and nonces at specific blocks.
-/// Used for validating solvency proofs (though actual validation happens in ZK).
+/// Provides access to account balances and nonces at specific blocks. This is
+/// not part of validator-side mempool admission; address-dependent witness
+/// fetching belongs in client/prover-side code.
 pub trait StateProvider: Send + Sync + 'static {
     /// Get account state at a specific block.
     ///
@@ -97,9 +154,9 @@ pub trait StateProvider: Send + Sync + 'static {
 ///
 /// Provides subscriptions to chain events (new blocks, reorgs).
 /// The pool uses these to:
-/// - Update block height and trigger cascade eviction
-/// - Process confirmed nullifiers
-/// - Handle reorgs (rollback confirmations)
+/// - Update block height
+/// - Process confirmed nullifiers by canonical block identity
+/// - Handle reorgs by rolling back removed block confirmations
 pub trait ChainNotifier: Send + Sync + 'static {
     /// The receiver type for new block events.
     type BlockReceiver: BlockEventReceiver;
@@ -123,7 +180,7 @@ pub trait BlockEventReceiver: Send + 'static {
     /// Receive the next block event.
     ///
     /// Returns `None` if the channel is closed.
-    fn recv(&mut self) -> impl std::future::Future<Output = Option<NewBlockEvent>> + Send;
+    fn recv(&mut self) -> impl std::future::Future<Output = Result<Option<NewBlockEvent>>> + Send;
 }
 
 /// Receiver for reorg events.
@@ -131,7 +188,7 @@ pub trait ReorgEventReceiver: Send + 'static {
     /// Receive the next reorg event.
     ///
     /// Returns `None` if the channel is closed.
-    fn recv(&mut self) -> impl std::future::Future<Output = Option<ReorgEvent>> + Send;
+    fn recv(&mut self) -> impl std::future::Future<Output = Result<Option<ReorgEvent>>> + Send;
 }
 
 /// Combined trait for chain access (provider + state + notifier).
@@ -150,6 +207,12 @@ pub trait ChainProviderExt: ChainProvider {
     fn state_root(&self, id: BlockId) -> Result<Option<B256>> {
         self.block_info(id)
             .map(|opt| opt.map(|info| info.state_root))
+    }
+
+    /// Get the base fee for a block.
+    fn base_fee_per_gas(&self, id: BlockId) -> Result<Option<alloy_primitives::U256>> {
+        self.block_info(id)
+            .map(|opt| opt.map(|info| info.base_fee_per_gas))
     }
 
     /// Check if a block exists in the canonical chain.

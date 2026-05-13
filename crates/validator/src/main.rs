@@ -2,12 +2,21 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
+#[cfg(feature = "mock")]
 use std::sync::Arc;
 
 use clap::Parser;
+#[cfg(feature = "mock")]
 use ghostpool_chain::MockChainProvider;
-use ghostpool_proof::StubBackend;
-use ghostpool_validator::{Node, NodeConfig};
+#[cfg(feature = "mock")]
+use ghostpool_chain::{ChainNotifier, ChainProvider};
+#[cfg(feature = "mock")]
+use ghostpool_validator::Node;
+use ghostpool_validator::NodeConfig;
+#[cfg(feature = "mock")]
+use ghostpool_validator::build_leaf_verifier;
+#[cfg(feature = "mock")]
+use ghostpool_verifier::LeafVerifier;
 use tokio_util::sync::CancellationToken;
 use tracing::info;
 
@@ -26,7 +35,13 @@ struct Cli {
     #[arg(long)]
     rpc_addr: Option<SocketAddr>,
 
+    /// Read-only path to a reth MDBX database.
+    #[cfg(feature = "reth")]
+    #[arg(long)]
+    reth_db: Option<PathBuf>,
+
     /// Initial chain height (mock provider).
+    #[cfg(feature = "mock")]
     #[arg(long, default_value = "100")]
     initial_height: u64,
 }
@@ -48,9 +63,6 @@ async fn main() -> eyre::Result<()> {
         "loaded configuration"
     );
 
-    let chain = MockChainProvider::new(cli.initial_height);
-    let backend = Arc::new(StubBackend::new());
-
     let shutdown = CancellationToken::new();
 
     // Handle Ctrl+C
@@ -63,9 +75,42 @@ async fn main() -> eyre::Result<()> {
         shutdown_signal.cancel();
     });
 
-    let mut node = Node::new(config, chain, backend);
-    node.run(shutdown).await?;
+    #[cfg(feature = "reth")]
+    if let Some(path) = cli.reth_db.as_ref() {
+        return Err(eyre::eyre!(
+            "--reth-db is currently anchor-only and cannot drive validator lifecycle events safely. \
+             Missing pieces: ordered GhostPool nullifier artifact extraction and reorg rollback metadata for {}",
+            path.display()
+        ));
+    }
 
-    info!("ghostpool node stopped");
+    #[cfg(feature = "mock")]
+    {
+        let backend = build_leaf_verifier(&config.proof)?;
+        let chain = MockChainProvider::new(cli.initial_height);
+        run_node(config, chain, backend, shutdown).await?;
+        info!("ghostpool node stopped");
+        return Ok(());
+    }
+
+    #[allow(unreachable_code)]
+    Err(eyre::eyre!(
+        "no runnable chain provider configured; use --features mock for local fixtures. \
+         The --reth-db path is anchor-only until GhostPool nullifier artifact extraction is implemented"
+    ))
+}
+
+#[cfg(feature = "mock")]
+async fn run_node<C>(
+    config: NodeConfig,
+    chain: Arc<C>,
+    backend: Arc<dyn LeafVerifier>,
+    shutdown: CancellationToken,
+) -> eyre::Result<()>
+where
+    C: ChainProvider + ChainNotifier,
+{
+    let mut node = Node::new(config, chain, backend)?;
+    node.run(shutdown).await?;
     Ok(())
 }

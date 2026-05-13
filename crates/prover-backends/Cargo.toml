@@ -1,0 +1,21 @@
+[package]
+name = "ghostpool-prover-backends"
+description = "Concrete prover host adapters for GhostPool"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[features]
+default = []
+sp1 = []
+test-utils = []
+
+[dependencies]
+alloy-primitives.workspace = true
+bytes.workspace = true
+ghostpool-primitives.workspace = true
+ghostpool-proof-types.workspace = true
+ghostpool-prover.workspace = true
+serde.workspace = true
+thiserror.workspace = true

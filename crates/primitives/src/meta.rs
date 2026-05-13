@@ -6,6 +6,8 @@
 use alloy_primitives::U256;
 use serde::{Deserialize, Serialize};
 
+use crate::encoding::{CanonicalEncode, encode_u64, encode_u256};
+
 /// Public metadata included in a transaction envelope.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PublicMeta {
@@ -17,55 +19,80 @@ pub struct PublicMeta {
 
     /// EIP-1559 maximum priority fee per gas.
     pub max_priority_fee_per_gas: U256,
-
-    /// Protocol version for compatibility.
-    pub version: u8,
 }
 
 impl PublicMeta {
     /// Create new public metadata.
-    pub fn new(
-        gas_limit: u64,
-        max_fee_per_gas: U256,
-        max_priority_fee_per_gas: U256,
-        version: u8,
-    ) -> Self {
+    pub fn new(gas_limit: u64, max_fee_per_gas: U256, max_priority_fee_per_gas: U256) -> Self {
         Self {
             gas_limit,
             max_fee_per_gas,
             max_priority_fee_per_gas,
-            version,
         }
     }
 
     /// Calculate worst-case fee liability: `gas_limit * max_fee_per_gas`.
-    pub fn max_cost(&self) -> U256 {
-        self.max_fee_per_gas
-            .saturating_mul(U256::from(self.gas_limit))
+    ///
+    /// Returns `None` on overflow so admission can reject instead of saturating.
+    pub fn checked_max_cost(&self) -> Option<U256> {
+        self.max_fee_per_gas.checked_mul(U256::from(self.gas_limit))
     }
 
-    /// Fee cap used by the active replacement policy.
+    /// Max fee cap exposed for pool scoring and legacy callers.
+    ///
+    /// Replacement policy checks this value and `max_priority_fee_per_gas`.
     pub fn replacement_fee_cap(&self) -> U256 {
         self.max_fee_per_gas
     }
 
-    /// Serialize to bytes for commitment computation.
-    ///
-    /// Format:
-    /// `gas_limit (8 bytes BE) || max_fee_per_gas (32 bytes BE) ||
-    /// max_priority_fee_per_gas (32 bytes BE) || version (1 byte)`.
+    /// Serialize to canonical bytes for commitment computation.
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut buf = Vec::with_capacity(73);
-        buf.extend_from_slice(&self.gas_limit.to_be_bytes());
-        buf.extend_from_slice(&self.max_fee_per_gas.to_be_bytes::<32>());
-        buf.extend_from_slice(&self.max_priority_fee_per_gas.to_be_bytes::<32>());
-        buf.push(self.version);
-        buf
+        self.to_canonical_bytes()
     }
 
-    /// Check if this metadata has a sufficient replacement fee-cap bump.
-    pub fn has_replacement_bump(&self, other: &Self, min_bump: U256) -> bool {
-        self.replacement_fee_cap() >= other.replacement_fee_cap().saturating_add(min_bump)
+    /// Check if this metadata has a sufficient replacement fee bump.
+    ///
+    /// Both the EIP-1559 max fee and priority fee must be bumped by at least
+    /// `min_bump_pct`, using checked integer arithmetic.
+    pub fn has_replacement_bump(&self, other: &Self, min_bump_pct: u64) -> bool {
+        let Some(required_max_fee) = checked_bumped_fee(other.max_fee_per_gas, min_bump_pct) else {
+            return false;
+        };
+        let Some(required_priority_fee) =
+            checked_bumped_fee(other.max_priority_fee_per_gas, min_bump_pct)
+        else {
+            return false;
+        };
+
+        self.max_fee_per_gas >= required_max_fee
+            && self.max_priority_fee_per_gas >= required_priority_fee
+    }
+}
+
+fn checked_bumped_fee(value: U256, bump_pct: u64) -> Option<U256> {
+    let bump = value.checked_mul(U256::from(bump_pct))?;
+    let bump = div_ceil_u256(bump, U256::from(100u64))?;
+    value.checked_add(bump)
+}
+
+fn div_ceil_u256(value: U256, divisor: U256) -> Option<U256> {
+    if divisor.is_zero() {
+        return None;
+    }
+
+    let quotient = value / divisor;
+    if value % divisor == U256::ZERO {
+        Some(quotient)
+    } else {
+        quotient.checked_add(U256::from(1u64))
+    }
+}
+
+impl CanonicalEncode for PublicMeta {
+    fn encode(&self, out: &mut Vec<u8>) {
+        encode_u64(out, self.gas_limit);
+        encode_u256(out, self.max_fee_per_gas);
+        encode_u256(out, self.max_priority_fee_per_gas);
     }
 }
 
@@ -75,7 +102,6 @@ impl Default for PublicMeta {
             gas_limit: 21_000,
             max_fee_per_gas: U256::ZERO,
             max_priority_fee_per_gas: U256::ZERO,
-            version: 1,
         }
     }
 }
@@ -85,18 +111,54 @@ mod tests {
     use super::*;
 
     #[test]
-    fn max_cost_calculation() {
-        let meta = PublicMeta::new(21_000, U256::from(100), U256::from(2), 1);
-        assert_eq!(meta.max_cost(), U256::from(2_100_000));
+    fn checked_max_cost_calculation() {
+        let meta = PublicMeta::new(21_000, U256::from(100), U256::from(2));
+        assert_eq!(meta.checked_max_cost(), Some(U256::from(2_100_000)));
+    }
+
+    #[test]
+    fn checked_max_cost_overflow() {
+        let meta = PublicMeta::new(u64::MAX, U256::MAX, U256::from(2));
+        assert_eq!(meta.checked_max_cost(), None);
     }
 
     #[test]
     fn replacement_comparison() {
-        let low = PublicMeta::new(21_000, U256::from(100), U256::from(2), 1);
-        let high = PublicMeta::new(21_000, U256::from(120), U256::from(2), 1);
-        let min_bump = U256::from(10);
+        let low = PublicMeta::new(21_000, U256::from(100), U256::from(10));
+        let high = PublicMeta::new(21_000, U256::from(120), U256::from(12));
+        let min_bump = 10;
 
         assert!(high.has_replacement_bump(&low, min_bump));
         assert!(!low.has_replacement_bump(&high, min_bump));
+    }
+
+    #[test]
+    fn replacement_comparison_requires_priority_fee_bump() {
+        let previous = PublicMeta::new(21_000, U256::from(100), U256::from(10));
+        let max_fee_only = PublicMeta::new(21_000, U256::from(120), U256::from(10));
+
+        assert!(!max_fee_only.has_replacement_bump(&previous, 10));
+    }
+
+    #[test]
+    fn replacement_comparison_requires_max_fee_bump() {
+        let previous = PublicMeta::new(21_000, U256::from(100), U256::from(10));
+        let priority_fee_only = PublicMeta::new(21_000, U256::from(100), U256::from(12));
+
+        assert!(!priority_fee_only.has_replacement_bump(&previous, 10));
+    }
+
+    #[test]
+    fn replacement_comparison_rejects_overflow() {
+        let previous = PublicMeta::new(21_000, U256::MAX, U256::from(2));
+        let next = PublicMeta::new(21_000, U256::MAX, U256::from(2));
+
+        assert!(!next.has_replacement_bump(&previous, 1));
+    }
+
+    #[test]
+    fn canonical_bytes_exclude_protocol_version() {
+        let meta = PublicMeta::new(21_000, U256::from(100), U256::from(2));
+        assert_eq!(meta.to_bytes().len(), 72);
     }
 }

@@ -1,0 +1,17 @@
+[package]
+name = "ghostpool-commitments"
+description = "Commitment suite implementations for GhostPool"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[features]
+default = []
+test-utils = []
+
+[dependencies]
+alloy-primitives.workspace = true
+bytes.workspace = true
+ghostpool-primitives.workspace = true
+thiserror.workspace = true

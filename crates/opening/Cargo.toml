@@ -1,0 +1,23 @@
+[package]
+name = "ghostpool-opening"
+description = "Authenticated ciphertext opening boundary for GhostPool"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[features]
+default = []
+test-utils = []
+
+[dependencies]
+alloy-primitives.workspace = true
+async-trait.workspace = true
+bytes.workspace = true
+ghostpool-commitments.workspace = true
+ghostpool-primitives.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt"] }

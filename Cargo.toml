@@ -2,10 +2,20 @@
 resolver = "2"
 members = [
     "crates/primitives",
-    "crates/proof",
+    "crates/commitments",
+    "crates/crypto",
+    "crates/statement",
+    "crates/proof-types",
+    "crates/opening",
+    "crates/verifier",
+    "crates/verifier-backends",
+    "crates/prover",
+    "crates/prover-backends",
+    "crates/client",
     "crates/chain",
     "crates/mempool",
     "crates/validator",
+    "guests/sp1-leaf",
 ]
 
 [workspace.package]
@@ -20,7 +30,16 @@ categories = ["cryptography", "network-programming"]
 [workspace.dependencies]
 # Internal crates
 ghostpool-primitives = { path = "crates/primitives" }
-ghostpool-proof = { path = "crates/proof" }
+ghostpool-commitments = { path = "crates/commitments" }
+ghostpool-crypto = { path = "crates/crypto" }
+ghostpool-statement = { path = "crates/statement" }
+ghostpool-proof-types = { path = "crates/proof-types" }
+ghostpool-opening = { path = "crates/opening" }
+ghostpool-verifier = { path = "crates/verifier" }
+ghostpool-verifier-backends = { path = "crates/verifier-backends" }
+ghostpool-prover = { path = "crates/prover" }
+ghostpool-prover-backends = { path = "crates/prover-backends" }
+ghostpool-client = { path = "crates/client" }
 ghostpool-chain = { path = "crates/chain" }
 ghostpool-mempool = { path = "crates/mempool" }
 ghostpool-validator = { path = "crates/validator" }
@@ -29,12 +48,13 @@ ghostpool-validator = { path = "crates/validator" }
 alloy-primitives = { version = "1.5", default-features = false, features = [
     "serde",
     "rand",
+    "k256",
+    "rlp",
 ] }
-# Poseidon2 support used by ghostpool-primitives.
-p3-field = "=0.4.1"
-p3-baby-bear = "=0.4.1"
-p3-symmetric = "=0.4.1"
-
+alloy-consensus = { version = "2.0.4", features = ["k256"] }
+alloy-eips = "2.0.4"
+alloy-rlp = "0.3.15"
+alloy-trie = "0.9.5"
 # Reth - Ethereum Node Infrastructure (v1.11.1)
 reth-db = { git = "https://github.com/paradigmxyz/reth", tag = "v1.11.1" }
 reth-db-api = { git = "https://github.com/paradigmxyz/reth", tag = "v1.11.1" }
@@ -47,13 +67,26 @@ parking_lot = "0.12"
 dashmap = "6"
 
 # Cryptography
-sha3 = "0.10"
+sha2 = "0.10"
+k256 = { version = "0.13.4", features = ["arithmetic", "ecdsa", "hash2curve"] }
+elliptic-curve = { version = "0.13.8", features = ["hash2curve"] }
 rand = "0.10"
+rand_core = "0.6"
+zeroize = "1"
+subtle = "2"
+
+# zkVM verifier SDKs
+risc0-zkvm = { version = "3.0.5", default-features = false, features = [
+    "std",
+    "disable-dev-mode",
+] }
+sp1-verifier = { version = "=6.1.0", default-features = false }
 
 # Serialization
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 bytes = "1"
+rmp-serde = "1"
 
 # Error Handling
 thiserror = "2"

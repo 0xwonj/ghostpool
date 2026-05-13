@@ -1,0 +1,46 @@
+//! Client-side privacy and preparation reports.
+
+use serde::{Deserialize, Serialize};
+
+/// Privacy facts for a prepared transaction.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientPrivacyReport {
+    /// Whether proving happened on the user's local machine.
+    pub local_prover: bool,
+    /// Whether validator or mempool received private witness material.
+    pub validator_receives_witness: bool,
+    /// Whether a remote prover received private witness material.
+    pub remote_prover_receives_witness: bool,
+    /// Whether the witness provider saw the queried account address.
+    pub witness_provider_receives_address: bool,
+    /// Whether local account secret material was exported outside the local
+    /// client/prover trust boundary.
+    pub signing_secret_exported: bool,
+    /// Human-readable disclosure statement.
+    pub disclosure: String,
+}
+
+impl ClientPrivacyReport {
+    /// Local proving profile for the Milestone 4 trust boundary.
+    pub fn local_json_rpc_witness(disclosure: impl Into<String>) -> Self {
+        Self {
+            local_prover: true,
+            validator_receives_witness: false,
+            remote_prover_receives_witness: false,
+            witness_provider_receives_address: true,
+            signing_secret_exported: false,
+            disclosure: disclosure.into(),
+        }
+    }
+}
+
+/// High-level report for one prepared encrypted transaction.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreparationReport {
+    /// Encryption adapter evidence label, such as `local-test` or `real`.
+    pub encryption_label: String,
+    /// Whether the encrypted payload path is a production encryption scheme.
+    pub production_encryption: bool,
+    /// Privacy facts for this preparation.
+    pub privacy: ClientPrivacyReport,
+}

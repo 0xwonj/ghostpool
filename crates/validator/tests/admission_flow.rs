@@ -6,10 +6,10 @@ use alloy_primitives::{B256, U256};
 use ghostpool_chain::{BlockInfo, MockChainProvider};
 use ghostpool_mempool::{GhostPool, PoolConfig, SubmitResult, TransactionOrigin, TransactionPool};
 use ghostpool_primitives::{
-    DomainBinding, LeafProof, Nullifier, PROTOCOL_VERSION, PublicMeta, TxEnvelope,
-    TxEnvelopeBuilder, compute_ciphertext_commit, compute_meta_commit, compute_tx_commit,
+    ChainAnchor, CiphertextCommitment, CommitmentSuiteId, ConfirmedNullifierArtifact,
+    DomainBinding, LeafProof, NullifierH2cSuiteId, NullifierIndex, TxEnvelope,
 };
-use ghostpool_proof::StubBackend;
+use ghostpool_verifier_backends::InsecureFixtureVerifier;
 
 mod common;
 
@@ -21,56 +21,59 @@ fn test_domain() -> DomainBinding {
 
 fn mock_chain(anchor: B256) -> Arc<MockChainProvider> {
     let chain = MockChainProvider::new(100);
-    chain.add_block(BlockInfo::new(100, anchor, B256::ZERO, B256::ZERO, 1_000));
+    chain.add_block(BlockInfo::new(
+        100,
+        anchor,
+        B256::ZERO,
+        B256::ZERO,
+        1_000,
+        U256::from(10),
+    ));
     chain
 }
 
 fn setup_pool(domain: &DomainBinding) -> Arc<GhostPool> {
-    Arc::new(GhostPool::new(
-        PoolConfig::default(),
-        domain.clone(),
-        mock_chain(ANCHOR),
-        Arc::new(StubBackend::new()),
-    ))
+    Arc::new(
+        GhostPool::new(
+            PoolConfig::default().with_insecure_test_backends(),
+            domain.clone(),
+            mock_chain(ANCHOR),
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap(),
+    )
 }
 
 fn build_envelope(domain: &DomainBinding, nullifier_byte: u8, fee_cap: u64) -> TxEnvelope {
-    common::build_stub_envelope(
+    common::build_fixture_envelope(
         domain,
         b"encrypted-payload".to_vec(),
-        Nullifier::from_raw(B256::repeat_byte(nullifier_byte)),
+        NullifierIndex::from_raw(B256::repeat_byte(nullifier_byte)),
         ANCHOR,
         21_000,
         U256::from(fee_cap),
-        U256::from(2u64),
+        U256::from(fee_cap / 10),
+    )
+}
+
+fn confirmed_artifact(
+    domain: &DomainBinding,
+    nullifier: NullifierIndex,
+) -> ConfirmedNullifierArtifact {
+    ConfirmedNullifierArtifact::encrypted_envelope(
+        domain,
+        CommitmentSuiteId::default(),
+        NullifierH2cSuiteId::default(),
+        nullifier,
+        None,
+        None,
     )
 }
 
 fn envelope_with_proof(domain: &DomainBinding, proof: LeafProof) -> TxEnvelope {
-    let ciphertext = vec![1, 2, 3];
-    let nullifier = Nullifier::from_raw(B256::repeat_byte(0xAA));
-    let meta = PublicMeta::new(21_000, U256::from(100), U256::from(2), PROTOCOL_VERSION);
-    let ciphertext_commitment = compute_ciphertext_commit(domain, &ciphertext);
-    let meta_commitment = compute_meta_commit(domain, &meta);
-    let tx_commit = compute_tx_commit(
-        domain,
-        &ciphertext_commitment,
-        &nullifier,
-        &meta_commitment,
-        &ANCHOR,
-    );
-
-    TxEnvelopeBuilder::new()
-        .ciphertext(ciphertext)
-        .ciphertext_commitment(ciphertext_commitment)
-        .nullifier(nullifier)
-        .leaf_proof(proof)
-        .public_meta(meta)
-        .tx_commit(tx_commit)
-        .anchor_block_hash(ANCHOR)
-        .chain_id(domain.chain_id)
-        .build()
-        .unwrap()
+    let mut envelope = build_envelope(domain, 0xAA, 100);
+    envelope.set_leaf_proof(proof);
+    envelope
 }
 
 #[tokio::test]
@@ -88,7 +91,7 @@ async fn full_admission_flow() {
     assert_eq!(result, SubmitResult::Verified);
 
     assert!(pool.contains(&nullifier));
-    let found = pool.get(&nullifier).unwrap();
+    let found = pool.raw_envelope(&nullifier).unwrap();
     assert_eq!(found.replacement_fee_cap(), U256::from(1_000_000_000u64));
 
     let stats = pool.stats();
@@ -136,7 +139,7 @@ async fn wrong_version_rejected() {
     let pool = setup_pool(&domain);
 
     let mut envelope = build_envelope(&domain, 0x01, 100);
-    envelope.set_version(99);
+    envelope.set_protocol_version(99);
 
     let result = pool
         .add_transaction(TransactionOrigin::External, envelope)
@@ -151,7 +154,7 @@ async fn canonical_freshness_rejects_unknown_anchor() {
     let pool = setup_pool(&domain);
 
     let mut envelope = build_envelope(&domain, 0x01, 100);
-    envelope.set_anchor_block_hash(B256::ZERO);
+    envelope.set_anchor(ChainAnchor::new(B256::ZERO, 0, B256::ZERO, U256::ZERO));
 
     let result = pool
         .add_transaction(TransactionOrigin::External, envelope)
@@ -166,7 +169,7 @@ async fn invalid_ciphertext_commitment_rejected() {
     let pool = setup_pool(&domain);
 
     let mut envelope = build_envelope(&domain, 0x01, 100);
-    envelope.set_ciphertext_commitment(B256::ZERO);
+    envelope.set_ciphertext_commitment(CiphertextCommitment::from_raw(B256::ZERO));
 
     let result = pool
         .add_transaction(TransactionOrigin::External, envelope)
@@ -196,13 +199,17 @@ async fn pool_full_rejected() {
     let config = PoolConfig {
         max_verified_size: 2,
         ..Default::default()
-    };
-    let pool = Arc::new(GhostPool::new(
-        config,
-        domain.clone(),
-        mock_chain(ANCHOR),
-        Arc::new(StubBackend::new()),
-    ));
+    }
+    .with_insecure_test_backends();
+    let pool = Arc::new(
+        GhostPool::new(
+            config,
+            domain.clone(),
+            mock_chain(ANCHOR),
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap(),
+    );
 
     pool.add_transaction(TransactionOrigin::Local, build_envelope(&domain, 0x01, 100))
         .await
@@ -239,7 +246,7 @@ async fn replacement_by_same_nullifier_with_sufficient_fee_cap_bump() {
         .unwrap();
     assert!(matches!(result, SubmitResult::Replaced { .. }));
 
-    let found = pool.get(&nullifier).unwrap();
+    let found = pool.raw_envelope(&nullifier).unwrap();
     assert_eq!(found.replacement_fee_cap(), U256::from(120));
 }
 
@@ -254,7 +261,18 @@ async fn confirmed_nullifier_readmission_rejected() {
         .await
         .unwrap();
 
-    pool.mark_included(&[nullifier]);
+    pool.apply_new_block(
+        &BlockInfo::new(
+            101,
+            B256::repeat_byte(0x01),
+            B256::ZERO,
+            B256::ZERO,
+            1_001,
+            U256::from(10),
+        ),
+        &[confirmed_artifact(&domain, nullifier)],
+    )
+    .unwrap();
     assert!(!pool.contains(&nullifier));
 
     let e2 = build_envelope(&domain, 0x01, 200);
@@ -269,7 +287,9 @@ async fn node_with_pool_submission() {
     let chain = mock_chain(ANCHOR);
     let config = ghostpool_validator::NodeConfig::local();
 
-    let node = ghostpool_validator::Node::new(config, chain, Arc::new(StubBackend::new()));
+    let node =
+        ghostpool_validator::Node::new(config, chain, Arc::new(InsecureFixtureVerifier::new()))
+            .unwrap();
 
     let pool = Arc::clone(node.pool());
     assert_eq!(pool.stats().current_height, 100);

@@ -1,0 +1,24 @@
+[package]
+name = "ghostpool-client"
+description = "User-side witness, proving, and envelope preparation client for GhostPool"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[features]
+default = []
+json-rpc = ["dep:reqwest"]
+test-utils = []
+
+[dependencies]
+alloy-primitives.workspace = true
+async-trait.workspace = true
+bytes.workspace = true
+ghostpool-primitives.workspace = true
+ghostpool-proof-types.workspace = true
+ghostpool-prover.workspace = true
+ghostpool-statement.workspace = true
+reqwest = { workspace = true, optional = true }
+serde.workspace = true
+thiserror.workspace = true

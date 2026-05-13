@@ -8,6 +8,13 @@ license.workspace = true
 
 [features]
 default = []
+ethereum-plaintext = [
+    "dep:alloy-consensus",
+    "dep:alloy-eips",
+    "dep:bytes",
+    "dep:ghostpool-commitments",
+    "dep:ghostpool-crypto",
+]
 test-utils = ["dep:parking_lot", "dep:tokio"]
 reth = [
     "dep:reth-db",
@@ -19,7 +26,13 @@ reth = [
 ]
 
 [dependencies]
+alloy-consensus = { workspace = true, optional = true }
+alloy-eips = { workspace = true, optional = true }
 alloy-primitives.workspace = true
+bytes = { workspace = true, optional = true }
+ghostpool-commitments = { workspace = true, optional = true }
+ghostpool-crypto = { workspace = true, optional = true }
+ghostpool-primitives.workspace = true
 thiserror.workspace = true
 parking_lot = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
@@ -31,5 +44,6 @@ reth-db = { workspace = true, optional = true }
 reth-db-api = { workspace = true, optional = true }
 
 [dev-dependencies]
+ghostpool-crypto = { workspace = true, features = ["test-utils"] }
 tokio = { workspace = true, features = ["test-util", "macros"] }
 parking_lot.workspace = true

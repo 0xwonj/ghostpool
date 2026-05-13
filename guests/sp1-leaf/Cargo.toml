@@ -1,0 +1,10 @@
+[package]
+name = "ghostpool-sp1-leaf-guest"
+description = "SP1 guest program scaffold for the GhostPool leaf statement"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]

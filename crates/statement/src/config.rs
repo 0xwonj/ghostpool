@@ -1,0 +1,60 @@
+use ghostpool_primitives::{AdmissionDomainId, ProtocolBinding};
+use serde::{Deserialize, Serialize};
+
+/// Native statement checker configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatementConfig {
+    /// Configured admission domain.
+    pub admission_domain_id: AdmissionDomainId,
+
+    /// Expected EVM chain ID.
+    pub chain_id: u64,
+
+    /// Expected GhostPool protocol version.
+    pub protocol_version: u8,
+
+    /// Protocol binding used to derive the expected protocol hash.
+    pub protocol_binding: ProtocolBinding,
+
+    /// Witness and parser limits.
+    pub limits: StatementLimits,
+}
+
+/// Witness/parser limits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatementLimits {
+    /// Maximum typed signed transaction byte length.
+    pub max_signed_tx_bytes: usize,
+
+    /// Maximum calldata byte length.
+    pub max_calldata_bytes: usize,
+
+    /// Maximum access-list address entries.
+    pub max_access_list_addresses: usize,
+
+    /// Maximum aggregate access-list storage keys.
+    pub max_access_list_storage_keys: usize,
+
+    /// Maximum account proof node count.
+    pub max_account_proof_nodes: usize,
+
+    /// Maximum single account proof node size.
+    pub max_account_proof_node_bytes: usize,
+
+    /// Maximum aggregate account proof bytes.
+    pub max_account_proof_total_bytes: usize,
+}
+
+impl Default for StatementLimits {
+    fn default() -> Self {
+        Self {
+            max_signed_tx_bytes: 256 * 1024,
+            max_calldata_bytes: 128 * 1024,
+            max_access_list_addresses: 4_096,
+            max_access_list_storage_keys: 16_384,
+            max_account_proof_nodes: 128,
+            max_account_proof_node_bytes: 32 * 1024,
+            max_account_proof_total_bytes: 512 * 1024,
+        }
+    }
+}
