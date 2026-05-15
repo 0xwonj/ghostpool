@@ -3,8 +3,13 @@ use alloy_trie::KECCAK_EMPTY;
 use ghostpool_commitments::{
     CiphertextCommitmentInput, CommitmentSuite, TxCommitInput, resolve_commitment_suite,
 };
-use ghostpool_crypto::{NullifierH2cSuite, SlotId, derive_gamma, resolve_nullifier_h2c_suite};
-use ghostpool_primitives::{CanonicalEncode, LeafPublicInputs, PublicMeta, encode_bytes};
+use ghostpool_crypto::{
+    CryptoError, NullifierH2cSuite, SlotId, derive_gamma, resolve_nullifier_h2c_suite,
+    verify_ecies_binding,
+};
+use ghostpool_primitives::{
+    CanonicalEncode, EncryptionBindingContext, LeafPublicInputs, PublicMeta, encode_bytes,
+};
 
 use crate::account::verify_account_proof;
 use crate::config::StatementConfig;
@@ -49,11 +54,71 @@ impl NativeChecker {
             && self.config.allow_insecure_fixture_encryption_binding
         {
             Ok(())
+        } else if suite_id.is_admission_supported() {
+            Ok(())
         } else {
             Err(StatementError::UnsupportedEncryptionBindingSuite)
         }
     }
 
+    fn check_fixture_encryption_binding(
+        &self,
+        encryption: &EncryptionBindingWitness,
+        payload: &[u8],
+    ) -> Result<(), StatementError> {
+        if encryption.encryption_header.scheme_id != FIXTURE_ENCRYPTION_SCHEME_ID
+            || encryption.scheme_witness.as_ref() != FIXTURE_ENCRYPTION_SCHEME_WITNESS
+        {
+            return Err(StatementError::InvalidEncryptionWitness);
+        }
+        let expected = fixture_encryption_ciphertext(
+            &encryption.encryption_header,
+            payload,
+            &encryption.scheme_witness,
+        );
+        if encryption.ciphertext != expected {
+            return Err(StatementError::EncryptionBindingMismatch);
+        }
+        Ok(())
+    }
+
+    fn check_encryption_binding(
+        &self,
+        encryption: &EncryptionBindingWitness,
+        context: EncryptionBindingContext<'_>,
+        payload: &[u8],
+    ) -> Result<(), StatementError> {
+        self.check_encryption_suite()?;
+        let suite_id = &self.config.protocol_binding.encryption_binding_suite_id;
+        if suite_id.is_insecure_fixture_test_only_v1()
+            && self.config.allow_insecure_fixture_encryption_binding
+        {
+            self.check_fixture_encryption_binding(encryption, payload)
+        } else if suite_id.is_secp256k1_ecies_chacha20poly1305_sha256_v1() {
+            verify_ecies_binding(
+                context,
+                payload,
+                &encryption.ciphertext,
+                &encryption.scheme_witness,
+            )
+            .map_err(map_encryption_binding_error)
+        } else {
+            Err(StatementError::UnsupportedEncryptionBindingSuite)
+        }
+    }
+}
+
+fn map_encryption_binding_error(err: CryptoError) -> StatementError {
+    match err {
+        CryptoError::InvalidEncryptionTranscript | CryptoError::InvalidEncryptionWitness => {
+            StatementError::InvalidEncryptionWitness
+        }
+        CryptoError::EncryptionBindingFailed => StatementError::EncryptionBindingMismatch,
+        other => StatementError::Crypto(other),
+    }
+}
+
+impl NativeChecker {
     fn check_protocol_binding(&self, inputs: &LeafPublicInputs) -> Result<(), StatementError> {
         if inputs.chain_id != self.config.chain_id {
             return Err(StatementError::ChainIdMismatch);
@@ -122,28 +187,6 @@ impl NativeChecker {
             return Err(StatementError::LimitExceeded("account_proof_total_bytes"));
         }
 
-        Ok(())
-    }
-
-    fn check_encryption_binding(
-        &self,
-        encryption: &EncryptionBindingWitness,
-        payload: &[u8],
-    ) -> Result<(), StatementError> {
-        self.check_encryption_suite()?;
-        if encryption.encryption_header.scheme_id != FIXTURE_ENCRYPTION_SCHEME_ID
-            || encryption.scheme_witness.as_ref() != FIXTURE_ENCRYPTION_SCHEME_WITNESS
-        {
-            return Err(StatementError::InvalidEncryptionWitness);
-        }
-        let expected = fixture_encryption_ciphertext(
-            &encryption.encryption_header,
-            payload,
-            &encryption.scheme_witness,
-        );
-        if encryption.ciphertext != expected {
-            return Err(StatementError::EncryptionBindingMismatch);
-        }
         Ok(())
     }
 }
@@ -272,7 +315,19 @@ impl NativeStatementChecker for NativeChecker {
         let gamma_sec1 = gamma.to_compressed_sec1();
         let nullifier = commitment_suite.nullifier_index_from_sec1_gamma(gamma_sec1.as_bytes());
 
-        self.check_encryption_binding(&witness.encryption_binding, &witness.signed_eip1559_tx)?;
+        self.check_encryption_binding(
+            &witness.encryption_binding,
+            EncryptionBindingContext {
+                chain_id: inputs.chain_id,
+                protocol_version: inputs.protocol_version,
+                encryption_header: &witness.encryption_binding.encryption_header,
+                anchor: &inputs.anchor,
+                public_meta_commitment,
+                nullifier: inputs.nullifier,
+                payload_commitment: inputs.payload_commitment,
+            },
+            &witness.signed_eip1559_tx,
+        )?;
         let ciphertext_commitment =
             commitment_suite.ciphertext_commitment(CiphertextCommitmentInput {
                 chain_id: inputs.chain_id,

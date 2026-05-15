@@ -60,10 +60,11 @@ The current implementation has the right high-level shape:
   Zero verifier adapters.
 - `ghostpool-prover` is a backend-neutral prover port, but concrete prover
   implementations live outside validator and mempool dependencies.
-- `ghostpool-prover-backends` is scaffolded as the user-side concrete prover
-  host crate for Milestone 4 SP1 proving.
-- `ghostpool-client` is scaffolded as the user-side witness, proving, and
-  envelope preparation crate for Milestone 4.
+- `ghostpool-prover-backends` contains the Milestone 4 SP1 leaf prover host,
+  guest wiring, and real compressed proof generation/verification path. PLONK
+  wrapping remains an optional experiment, not a Milestone 4 blocker.
+- `ghostpool-client` contains the user-side witness, proving, encryption, and
+  envelope preparation pipeline for Milestone 4.
 - `ghostpool-opening` owns opening state and scheme-neutral opening adapters.
 - `ghostpool-mempool` owns admission, verified-pool lifecycle, confirmed
   nullifier retention, replacement, opening application, and builder-ready
@@ -76,8 +77,10 @@ The current baseline is not enough for paper-grade production claims:
 - real-chain confirmed-nullifier extraction is not implemented on the Reth path;
 - the plaintext DLEQ inclusion path is implemented through the sidecar artifact
   boundary, but no live Reth/block-body extractor exists yet;
-- real SP1 prover adapter, guest, and valid checked-in proof artifact are
-  missing; RISC Zero remains a later backend integration;
+- the real SP1 prover adapter, guest, and compressed proof artifact are
+  implemented and verified locally, but admission-eligible ZK proof generation
+  remains future custom-circuit work; RISC Zero remains a later backend
+  integration;
 - no benchmark or evaluation harness exists yet;
 - Reth support is anchor-oriented and does not yet prove live txpool or
   payload-builder integration;
@@ -479,13 +482,18 @@ git diff --check
 ### Goal
 
 Build the missing end-to-end path from a signed transaction and exact-block
-witness to an encrypted envelope backed by a real SP1 proof artifact.
+witness to a production-bound encrypted envelope plus a real compressed SP1
+proof artifact.
+
+This milestone closes real SP1 zkVM integration evidence. It does not close the
+future production-admission ZK proof backend; compressed SP1 remains
+non-admission-eligible and is not claimed zero-knowledge.
 
 The normative execution plan for this milestone is
 [`milestone-4-sp1-client-real-proving.md`](./milestone-4-sp1-client-real-proving.md).
 This milestone is intentionally SP1-only. RISC Zero integration is deferred
 until the SP1 path has frozen the witness schema, public-output journal, proof
-artifact layout, client API, and validator e2e flow.
+artifact layout, client API, and runtime policy flow.
 
 ### Execution Slices
 
@@ -498,8 +506,10 @@ artifact layout, client API, and validator e2e flow.
 - Build envelope construction from a signed EIP-1559 transaction, public chain
   anchor, EIP-1186 account proof witness, encryption adapter, commitment suite,
   nullifier H2C suite, and proof backend.
-- Bind the selected encryption binding suite in client, proof manifest, SP1
-  guest, and verifier paths. Unsupported suites must fail closed.
+- Implement and bind the production
+  `ghostpool/encryption-binding/secp256k1-ecies-chacha20poly1305-sha256/v1`
+  suite in client, native checker, proof manifest, SP1 guest, verifier,
+  mempool, and validator paths. Unsupported suites must fail closed.
 - Keep raw signing scalar export out of normal APIs. If raw scalar use remains
   necessary for experiments, make it explicit, unsafe-labeled, and unavailable
   in normal client flows.
@@ -514,22 +524,27 @@ artifact layout, client API, and validator e2e flow.
 - Add a concrete SP1 prover adapter.
 - Add an SP1 guest program that proves the same relation as the native checker.
 - Reuse the same public-output journal schema as verifier adapters.
-- Generate a valid checked-in SP1 proof artifact or one deterministic command
+- Generate a valid compressed SP1 proof artifact or one deterministic command
   that regenerates it.
 - Add manifest-pinned guest/program identity: SP1 vkey or program key hash, SDK
-  version, statement limits hash, encryption binding suite ID, and proof
-  serialization ID.
+  crate version, SP1 circuit/proof artifact version, statement limits hash,
+  encryption binding suite ID, and proof serialization ID.
 - Add conformance tests: native checker accepts witness, zkVM guest proves the
-  same public inputs, verifier accepts the proof, wrong journal rejects, wrong
-  manifest rejects, wrong public input hash rejects, and fake/dev modes reject.
+  same public inputs, verifier accepts the compressed proof, wrong journal
+  rejects, wrong manifest rejects, wrong public input hash rejects, and fake/dev
+  modes reject.
+- Add runtime policy tests proving compressed SP1 remains non-admission and
+  non-ZK until a future admission-grade proof backend exists.
+- Add production-admission tests proving fixture/local encryption binding does
+  not satisfy the milestone.
 - Record witness-disclosure facts in `ProverReport`.
 
 ### Crate Ownership
 
 - `ghostpool-client`: witness fetching, envelope construction, and local UX.
 - `ghostpool-prover`: generic request/report types only.
-- future `ghostpool-prover-backends`: SP1 proving host, guest build helpers,
-  and later additional backend hosts.
+- `ghostpool-prover-backends`: SP1 proving host, guest build helpers, and later
+  additional backend hosts.
 - `ghostpool-verifier-backends`: verifier SDK adapters only.
 - `ghostpool-proof-types`: SDK-neutral manifest and journal schemas.
 - `ghostpool-chain`: shared public provider traits where appropriate, but not
@@ -537,12 +552,17 @@ artifact layout, client API, and validator e2e flow.
 
 ### Evidence Gate
 
-This milestone is complete when a local client can construct and submit an
-anchored encrypted envelope, and SP1 has a real prover artifact plus a positive
-verifier test over valid proof data. The validator must also accept the same
-SP1-backed envelope with fixture/native verifier paths disabled.
+This milestone is complete when a local client can construct an anchored
+encrypted envelope with the production binding suite, and SP1 has a real
+compressed prover artifact plus a positive verifier test over valid proof data.
+Runtime policy must keep compressed SP1 non-admission and non-ZK, with
+fixture/native verifier paths and insecure test backend admission disabled for
+production policy.
 
 Invalid proof rejection is not sufficient evidence.
+Fixture/local encryption binding is not sufficient evidence.
+PLONK/GNARK wrapping is not Milestone 4 completion evidence. The
+production-admission ZK proof backend remains future custom-circuit work.
 
 ## 9. Milestone: Integration And Evaluation
 
@@ -550,6 +570,11 @@ Invalid proof rejection is not sufficient evidence.
 
 Decide the integration boundary measured by the paper and produce reproducible
 system measurements.
+
+Closure record: [`milestone-5-integration-evaluation.md`](./milestone-5-integration-evaluation.md).
+Milestone 5 is closed for the emulated sidecar-handoff evaluation scope. Direct
+Reth txpool/payload-builder integration and live Reth confirmed-nullifier
+extraction remain future work.
 
 ### Execution Slices
 
@@ -582,6 +607,19 @@ system measurements.
 This milestone is complete when one documented command can generate a minimal
 artifact bundle and every output maps to at least one claim in the evidence
 contract.
+
+Closure evidence:
+
+```bash
+bash scripts/harness_local.sh
+```
+
+The local production-like artifact at `target/harness/local-production-like/`
+completed the real client-prepare -> proof -> mempool-admission -> opening ->
+builder-handoff -> confirmed-nullifier-filter path with the
+`local-deterministic-production-like` integration label. The proof path is
+`fixture-native`, so it remains explicit local harness evidence rather than ZK
+or production-admission proof evidence.
 
 ## 10. Milestone: Compatibility Tax And Research Ablations
 

@@ -11,6 +11,7 @@ use k256::elliptic_curve::{
     sec1::{FromEncodedPoint, ToEncodedPoint},
 };
 use k256::{AffinePoint, EncodedPoint, ProjectivePoint, Scalar};
+use rand_core::{CryptoRng, RngCore};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use zeroize::Zeroize;
@@ -115,6 +116,21 @@ impl SigningScalar {
             return Err(CryptoError::InvalidScalar);
         }
         Ok(Self(scalar))
+    }
+
+    /// Sample a random nonzero secp256k1 scalar.
+    pub fn random(rng: &mut (impl RngCore + CryptoRng)) -> Result<Self, CryptoError> {
+        loop {
+            let mut bytes = [0u8; 32];
+            rng.fill_bytes(&mut bytes);
+            let scalar = Self::from_bytes(bytes);
+            bytes.zeroize();
+            match scalar {
+                Ok(scalar) => return Ok(scalar),
+                Err(CryptoError::InvalidScalar) => continue,
+                Err(err) => return Err(err),
+            }
+        }
     }
 
     /// Construct from a small test scalar.
@@ -345,5 +361,35 @@ mod tests {
     fn signing_scalar_derives_address() {
         let secret = SigningScalar::from_u64(7).unwrap();
         assert_ne!(secret.ethereum_address(), Address::ZERO);
+    }
+
+    struct FixedRng([u8; 32]);
+
+    impl RngCore for FixedRng {
+        fn next_u32(&mut self) -> u32 {
+            u32::from_be_bytes(self.0[..4].try_into().unwrap())
+        }
+
+        fn next_u64(&mut self) -> u64 {
+            u64::from_be_bytes(self.0[..8].try_into().unwrap())
+        }
+
+        fn fill_bytes(&mut self, dest: &mut [u8]) {
+            dest.copy_from_slice(&self.0[..dest.len()]);
+        }
+
+        fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand_core::Error> {
+            self.fill_bytes(dest);
+            Ok(())
+        }
+    }
+
+    impl CryptoRng for FixedRng {}
+
+    #[test]
+    fn signing_scalar_random_samples_nonzero_scalar() {
+        let mut rng = FixedRng([3u8; 32]);
+        let secret = SigningScalar::random(&mut rng).unwrap();
+        assert_ne!(secret.public_key().as_bytes(), &[0u8; 33]);
     }
 }

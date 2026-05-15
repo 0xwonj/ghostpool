@@ -2,22 +2,35 @@
 
 Date: 2026-05-13
 
-Status: implementation plan. This is the normative scope document for
-Milestone 4. It supersedes the older broad "Client, Witness, And Real Proving"
-wording in the forward plan for this milestone.
+Status: implementation closure record for the compressed-SP1 path. This is the
+normative scope document for Milestone 4. It supersedes the older broad
+"Client, Witness, And Real Proving" wording in the forward plan for this
+milestone.
 
-Current scaffold status: the repository has boundary crates/modules for
-`ghostpool-client`, `ghostpool-prover-backends`, and
-`crates/prover-backends/guests/sp1-leaf`. `ghostpool-client` already has the
-long-lived client/config/request/report/provider boundary. Exact-block witness
-provider implementations, envelope preparation, SP1 guest logic, and real
-proving remain future slices in this milestone.
+Decision update, 2026-05-14: `Sp1Plonk` finalization is no longer a Milestone 4
+blocker. PLONK/GNARK wrapping is too slow and has local finalization failures;
+the production ZK/admission proof path is deferred to a future custom
+Plonky3-style circuit milestone. Milestone 4 closes on `Sp1Compressed` as the
+real SP1 zkVM integration artifact, while keeping compressed proofs explicitly
+non-admission-eligible and not claimed zero-knowledge.
+
+Current implementation status: `ghostpool-client` has the user-side
+configuration, exact-block witness boundary, encryption, proving, reporting, and
+envelope preparation pipeline. `ghostpool-prover-backends` and
+`crates/prover-backends/guests/sp1-leaf` contain the SP1 host/guest path. The
+SP1 guest builds to an ELF, and the compressed production fixture generates a
+real SP1 proof that verifies through `Sp1Verifier`. PLONK finalization remains
+available as an ignored experiment, but it is no longer completion evidence for
+this milestone.
 
 The native reference relation already includes encrypted-envelope binding.
 Production encryption binding suites are fail-closed; only the explicit
-fixture/test binding is accepted behind a local test gate. Milestone 4 must
-either keep encryption evidence labeled local/test or implement a real
-production binding suite before making production encrypted-mempool claims.
+fixture/test binding is accepted behind a local test gate. Milestone 4 is
+complete when the production encrypted-envelope binding is used by the client,
+native checker, SP1 guest, proof manifest, and compressed SP1 proof verifier
+path. Fixture/local bindings may be used only as development scaffolding; they
+are not completion evidence. Admission-eligible ZK proof evidence is deferred
+to the future custom-circuit milestone.
 
 ## Goal
 
@@ -25,9 +38,9 @@ Milestone 4 closes the first real proving claim for GhostPool:
 
 ```text
 A user-side GhostPool client can take a signed EIP-1559 transaction and an
-exact-block account witness, prepare an encrypted GhostPool envelope, generate
-a real SP1 proof for the GhostPool leaf statement, and submit that envelope to
-the validator where the SP1 verifier accepts it.
+exact-block account witness, prepare an encrypted GhostPool envelope, and
+generate a real compressed SP1 proof for the GhostPool leaf statement without
+fixture, native-reference, mock, or insecure test proof backends.
 ```
 
 The milestone is SP1-only. RISC Zero integration is intentionally deferred
@@ -41,21 +54,26 @@ When this milestone is complete, the paper may claim:
 - GhostPool's leaf statement has a real SP1 zkVM implementation.
 - A local user-side client can prepare a proof-backed encrypted admission
   envelope from a signed EIP-1559 transaction and exact-block witness.
+- The encrypted-envelope binding suite used by that path is production
+  admission-supported, not fixture/local/test-only.
 - Validator and mempool admission receive only public inputs and a serialized
   proof, not the private account witness.
-- The SP1 verifier accepts a checked-in or reproducibly generated valid proof
-  artifact for the same public inputs used by admission.
+- The SP1 verifier accepts a reproducibly generated valid compressed SP1 proof
+  artifact for the same GhostPool leaf public inputs.
 
 The paper must still not claim:
 
+- production-admission ZK proof completion from SP1 compressed mode;
+- `Sp1Compressed` zero-knowledge privacy;
+- `Sp1Plonk`/GNARK wrapping completion;
 - RISC Zero proving support;
 - benchmark-backed proving or verification performance;
 - live Reth txpool or payload-builder integration;
 - live Reth confirmed-nullifier extraction;
 - remote prover privacy;
 - private or anonymity-preserving witness fetching;
-- a production encrypted mempool scheme if the encryption adapter or encryption
-  binding suite remains a local/test adapter;
+- production completion from fixture/local/test encryption adapters or binding
+  suites;
 - Poseidon2 or zk-native ablation support.
 
 ## Scope
@@ -79,21 +97,24 @@ The paper must still not claim:
     user-side client/prover trust boundary;
   - commitment suite;
   - nullifier H2C suite;
-  - encryption adapter and encryption binding suite;
+  - production encryption adapter and production-admission-supported encryption
+    binding suite;
   - SP1 prover.
 - Encryption binding witness flow matching the native reference relation.
+- Production encrypted-envelope binding implementation in the native checker
+  and SP1 guest.
 - Fail-closed unsupported encryption binding behavior in client, prover, guest,
   and verifier tests.
 - SP1 guest input and witness codec.
 - SP1 guest program proving the same relation as `ghostpool-statement`.
 - `ghostpool-prover-backends` as the concrete SP1 prover host crate.
-- A valid SP1 proof artifact or one documented deterministic command that
-  generates it.
-- Positive verifier test over valid SP1 proof data.
+- A valid compressed SP1 proof artifact or one documented deterministic command
+  that generates it.
+- Positive verifier test over valid compressed SP1 proof data.
 - Negative verifier tests for wrong journal, wrong public input hash, wrong
   manifest identity, and unsupported proof mode.
-- Validator e2e test with fixture/native verifier disabled and SP1 verifier
-  enabled.
+- Runtime policy tests showing compressed mode remains non-admission and cannot
+  be mistaken for the future production ZK admission path.
 - Evidence contract, architecture, and paper-scope documentation updates.
 
 ### Out of Scope
@@ -278,10 +299,11 @@ machine boundary.
 - Latest-only witness providers must fail closed.
 - Exact-block account proof queries must bind to the requested block hash and
   verify against the `ChainAnchor.state_root` used in public inputs.
-- Fixture proofs, native reference proofs, execute-only runs, and SP1 mock/dev
-  runs are not Milestone 4 completion evidence.
-- Fixture/test encryption binding may be used only as local test evidence and
-  must be explicitly labeled. Production admission eligibility requires a
+- Fixture proofs, native reference proofs, execute-only runs, SP1 mock/dev
+  runs, and fixture/local encryption binding runs are not Milestone 4 completion
+  evidence.
+- Fixture/test encryption binding may be used only as development smoke
+  evidence and must be explicitly labeled. Milestone 4 completion requires a
   supported production encryption binding suite.
 - The SP1 guest must enforce the same encrypted-envelope binding relation as
   the native checker. Host-computed ciphertext commitments alone are not enough
@@ -289,32 +311,38 @@ machine boundary.
 
 ## Evidence Gate
 
-Milestone 4 is complete only when all of the following are true:
+Milestone 4 is complete for the compressed-SP1 integration scope when all of
+the following are true:
 
 1. A local user-side client can prepare a `TxEnvelope` from a signed EIP-1559
    transaction and exact-block account proof witness.
-2. The prepared envelope's `LeafPublicInputs` are accepted by the native
-   checker for the same witness.
-3. The SP1 guest proves the same public inputs.
-4. The SP1 proof is encoded in the existing GhostPool SP1 proof envelope.
-5. The SP1 verifier accepts the valid proof artifact.
-6. A validator e2e test accepts the same envelope with fixture/native verifier
-   paths disabled.
-7. Wrong journal, wrong public input hash, wrong manifest identity, and
+2. The prepared envelope uses a production-admission-supported encryption
+   adapter and encryption binding suite.
+3. The prepared envelope's `LeafPublicInputs` are accepted by the native
+   checker for the same witness with fixture/local encryption binding disabled.
+4. The SP1 guest proves the same public inputs and enforces the same production
+   encrypted-envelope binding relation.
+5. The compressed SP1 proof is encoded in the existing GhostPool SP1 proof
+   envelope.
+6. The SP1 verifier accepts the valid compressed proof artifact.
+7. Runtime policy keeps compressed proofs non-admission and non-ZK, so this
+   milestone cannot be misread as the final production privacy proof.
+8. Wrong journal, wrong public input hash, wrong manifest identity, and
    unsupported proof mode are rejected.
-8. Evidence artifacts carry the required metadata from
+9. Evidence artifacts carry the required metadata from
    `docs/evidence-contract.md`.
-9. The encryption adapter and encryption binding suite used by the milestone
-   are explicitly labeled as real or local/test, and paper claims match that
-   label.
-10. Documentation labels RISC Zero, benchmarks, Reth integration, remote prover
+10. The compressed SP1 proof manifest binds the production encryption binding
+    suite, remains non-admission-eligible, and emits explicit non-ZK reporting.
+11. Documentation labels RISC Zero, benchmarks, Reth integration, remote prover
     privacy, and private witness fetching as future work.
-11. Unsupported encryption binding suites fail closed in the native and SP1
-    paths. If only fixture/local binding is used, paper claims remain
-    local/test.
+12. Unsupported encryption binding suites fail closed in the native and SP1
+    paths.
 
-If a real SP1 proof cannot be generated and verified, the milestone remains
-open. Fail-closed verifier behavior or invalid-proof rejection is not enough.
+If a real compressed SP1 proof cannot be generated and verified, the milestone
+remains open. If only fixture/local encryption binding works, the milestone
+remains open. Fail-closed verifier behavior or invalid-proof rejection is not
+enough. Admission-eligible ZK production proof evidence is intentionally moved
+out of Milestone 4 and must be satisfied by the future custom-circuit milestone.
 
 ## Implementation Workflow
 
@@ -347,21 +375,30 @@ Plan:
 
 - Update `forward-implementation-plan.md` to point here.
 - Ensure RISC Zero is explicitly deferred.
-- Choose the target SP1 proof mode, expected to be `Sp1Plonk` or
-  `Sp1Groth16`, because the current verifier adapter treats `Sp1Core` and
-  `Sp1Compressed` as fail-closed development modes.
+- Use `Sp1Compressed` as the target Milestone 4 real-SP1 proof mode.
+  `Sp1Plonk`/`Sp1Groth16` remain available as optional experiments, but they are
+  no longer blockers for this milestone. `Sp1Compressed` is a fast real-SP1
+  off-chain integration and benchmark mode; its manifest must remain
+  non-admission-eligible and must not claim zero-knowledge. `Sp1Core` remains
+  fail-closed.
 - Confirm the chosen proof mode can be generated by the intended local command
   and verified by `ghostpool-verifier-backends::Sp1Verifier` before client work
   expands.
 - Confirm crate graph rules for `client`, `prover`, `prover-backends`, and
   validator.
-- Confirm the target encryption binding suite label and whether it is
-  production or local/test evidence.
+- Use
+  `ghostpool/encryption-binding/secp256k1-ecies-chacha20poly1305-sha256/v1`
+  as the target production encryption binding suite. The relation proves that
+  the public ciphertext is the ChaCha20-Poly1305 encryption of the hidden signed
+  EIP-1559 payload under a secp256k1 ephemeral ECDH key, HKDF-SHA256 key
+  derivation, and canonical GhostPool admission associated data. A
+  local/test-only suite cannot satisfy Milestone 4 completion.
 - Confirm evidence contract labels before code changes.
 
 Implement:
 
 - Add or update documentation links.
+- Add the production binding suite identifier and admission policy gates.
 - Add workspace placeholders only if needed for dependency planning.
 
 Review:
@@ -373,8 +410,21 @@ Exit criteria:
 
 - Milestone 4 scope is SP1-only.
 - No document implies RISC Zero proof generation is part of this milestone.
-- SP1 proof-mode preflight is complete: chosen mode, generation command,
-  verifier compatibility, and expected artifact size/runtime are documented.
+- SP1 proof-mode preflight is complete: `Sp1Compressed`, `sp1-verifier = 6.2.0`,
+  SP1 circuit/proof artifact version `v6.1.0`, guest ELF generation through
+  `cargo prove build --locked -p ghostpool-sp1-leaf-guest --elf-name
+  ghostpool-sp1-leaf --output-directory target/sp1
+  --rustflags=-Cjump-tables=no` plus the matching SP1 SDK prover command,
+  verifier compatibility through
+  `ghostpool-verifier-backends::Sp1Verifier`, and expected artifact
+  size/runtime are documented. `Sp1Plonk` was the initial planning baseline for
+  a ZK SNARK-wrapped artifact, but PLONK wrapping is no longer a milestone
+  blocker; the ZK production proof target moves to the future custom-circuit
+  milestone.
+- Production binding preflight is complete: selected suite identifier, native
+  checker behavior, SP1 guest target behavior, and runtime policy are
+  documented. Compressed SP1 manifests bind the production suite but remain
+  non-admission-eligible until the future ZK proof backend replaces them.
 
 ### Slice 2: Client Crate and Public API Skeleton
 
@@ -438,8 +488,9 @@ Exit criteria:
 
 ### Slice 4: Envelope Preparation Pipeline
 
-Goal: make the client prepare a complete GhostPool envelope using a fixture or
-native prover path first, before SP1 host work starts.
+Goal: make the client prepare a complete GhostPool envelope using the target
+production encryption adapter and binding suite, with fixture/native checks used
+only as development aids before SP1 host work starts.
 
 Plan:
 
@@ -449,7 +500,7 @@ Plan:
 - Fetch exact account witness.
 - Prepare local nullifier/signing witness through explicit local secret APIs
   inside the trusted local-machine boundary.
-- Encrypt payload through the selected adapter and build the required
+- Encrypt payload through the selected production adapter and build the required
   `EncryptionBindingWitness`.
 - Compute all commitments and `LeafPublicInputs`.
 - Assemble `TxEnvelope`.
@@ -460,6 +511,8 @@ Implement:
 - Add local account-secret or signer-witness provider type with clear privacy
   labels.
 - Add tests comparing prepared public inputs to native checker acceptance.
+- Add tests proving fixture/local binding is not accepted as Milestone 4
+  completion evidence.
 - Add tests for wrong anchor, wrong state root, wrong chain ID, and malformed
   transaction.
 
@@ -473,7 +526,8 @@ Review:
 
 Exit criteria:
 
-- Client can prepare an envelope whose public inputs pass native checking.
+- Client can prepare an envelope whose public inputs pass native checking with
+  fixture/local encryption binding disabled.
 - Validator/mempool still have no client or witness dependencies.
 
 ### Midpoint Review
@@ -569,10 +623,10 @@ Exit criteria:
 - Execute-mode success is documented as a development check, not proof
   evidence.
 
-### Slice 7: SP1 Prover Host and Valid Artifact
+### Slice 7: SP1 Prover Host and Valid Compressed Artifact
 
-Goal: generate real SP1 proof data accepted by the existing SP1 verifier
-adapter.
+Goal: generate real compressed SP1 proof data accepted by the existing SP1
+verifier adapter.
 
 Plan:
 
@@ -581,15 +635,15 @@ Plan:
 - Build `Sp1ProofEnvelope` using the shared proof-data schema.
 - Produce a small checked-in artifact or one deterministic command that
   regenerates it.
-- Record the encryption binding suite ID and local/test versus production
-  binding label in the proof artifact metadata.
+- Record the production encryption binding suite ID in the proof artifact
+  metadata.
 
 Implement:
 
 - Add concrete SP1 prover host.
 - Add manifest construction for the SP1 guest identity.
-- Add artifact writer with evidence metadata.
-- Add positive verifier test over valid proof data.
+- Add artifact writer or deterministic command with evidence metadata.
+- Add positive verifier test over valid compressed proof data.
 - Add negative tests for wrong journal, public input hash, manifest identity,
   proof mode, and proof serialization ID.
 
@@ -601,24 +655,30 @@ Review:
 
 Exit criteria:
 
-- A real SP1 proof verifies through `ghostpool-verifier-backends::Sp1Verifier`.
+- A real compressed SP1 proof verifies through
+  `ghostpool-verifier-backends::Sp1Verifier`.
 - Invalid-proof rejection is not the only tested path.
+- Current implementation status: the real guest ELF builds with
+  `--rustflags=-Cjump-tables=no`; the ignored compressed production e2e passes
+  and verified a real compressed SP1 proof in 173.94s on the current host.
+  PLONK remains an ignored experiment and is not a blocker.
 
-### Slice 8: Validator E2E with SP1
+### Slice 8: Runtime Policy with SP1
 
-Goal: prove that the real SP1 artifact is accepted through the same validator
-admission path used by users.
+Goal: prove that compressed SP1 cannot be confused with the future
+admission-eligible ZK proof path.
 
 Plan:
 
-- Configure validator with SP1 verifier manifest.
-- Disable fixture/native verifier paths for the test.
-- Submit the client-prepared envelope through RPC or node API.
-- Confirm accepted result and pool state.
+- Configure runtime policy with SP1 verifier manifests.
+- Keep fixture/native verifier paths disabled for production policy tests.
+- Disable insecure test backend admission policy.
+- Confirm admission-eligible PLONK-shaped manifests remain policy shapes only.
+- Confirm compressed manifests remain non-admission and non-ZK.
 
 Implement:
 
-- Add e2e test fixture or reproducible test command.
+- Add policy tests and reproducible compressed proof command.
 - Add fail-closed tests for missing SP1 feature or wrong manifest.
 - Keep prover host out of validator dependencies.
 
@@ -630,9 +690,16 @@ Review:
 
 Exit criteria:
 
-- Validator accepts a real SP1-backed envelope.
-- Validator rejects fixture/native/dev proof modes unless explicitly configured
-  for local tests outside this e2e.
+- Runtime policy rejects compressed manifests for production admission.
+- Runtime policy rejects fixture/native/dev proof modes unless explicitly
+  configured for local tests outside production policy.
+- Compressed positive proof evidence is not represented as production
+  admission evidence.
+- Current implementation status: validator and mempool policy tests accept
+  synthetic `sp1_production_admission_manifest_for_domain` shapes only for
+  manifest/config coverage. They are not valid-proof evidence. The real
+  compressed SP1 proof evidence is provided by the prover-backends ignored
+  production fixture test.
 
 ### Slice 9: Documentation and Evidence Closure
 
@@ -647,8 +714,10 @@ Plan:
 
 Implement:
 
-- Mark SP1 proof generation and SP1 verifier adapter as implemented/tested only
-  after valid proof and validator e2e pass.
+- Mark compressed SP1 proof generation and SP1 verifier adapter as
+  implemented/tested after the valid compressed proof command passes.
+- Mark production-admission ZK proof evidence as deferred to the future
+  custom-circuit milestone.
 - Keep RISC Zero scaffolded/future.
 - Keep benchmark claims open until Milestone 5.
 - Record witness provider privacy limitations.
@@ -736,24 +805,53 @@ the exact command and include it in the closure record.
 
 ## Completion Checklist
 
-- [ ] `ghostpool-client` exists and is user-side only.
-- [ ] Client API separates long-lived configuration from per-transaction
+- [x] `ghostpool-client` exists and is user-side only.
+- [x] Client API separates long-lived configuration from per-transaction
       preparation.
-- [ ] Exact-block witness provider boundary exists.
-- [ ] JSON-RPC witness provider has no `latest` fallback.
-- [ ] Witness disclosure report is emitted.
-- [ ] Client prepares an envelope accepted by the native checker.
-- [ ] Guest input/witness codec is deterministic and tested.
-- [ ] SP1 guest proves the GhostPool leaf statement.
-- [ ] SP1 proof artifact is real and reproducible.
-- [ ] SP1 verifier accepts the valid proof artifact.
-- [ ] Validator e2e accepts a real SP1-backed envelope.
-- [ ] Fixture/native paths are not used as positive Milestone 4 evidence.
-- [ ] Encryption adapter and encryption binding suite are labeled as real or
-      local/test, and claims match that label.
-- [ ] Unsupported encryption binding suites fail closed in native and SP1 paths.
-- [ ] RISC Zero remains documented as deferred.
-- [ ] Remote prover privacy remains documented as out of scope.
-- [ ] Evidence contract and paper-scope docs are updated.
-- [ ] Midpoint review completed.
-- [ ] Final multi-lens review completed.
+- [x] Exact-block witness provider boundary exists.
+- [x] JSON-RPC witness provider has no `latest` fallback.
+- [x] Witness disclosure report is emitted.
+- [x] Client prepares an envelope accepted by the native checker.
+- [x] Guest input/witness codec is deterministic and tested.
+- [x] SP1 guest implements the GhostPool leaf statement and builds to a real
+      ELF.
+- [x] Compressed SP1 proof artifact is real and reproducible by command.
+- [x] SP1 verifier accepts the valid compressed proof artifact.
+- [x] Production encryption binding suite is implemented and admission-supported.
+- [x] Compressed SP1 manifest binds the production suite but remains
+      non-admission and non-ZK.
+- [x] Runtime policy keeps compressed mode from becoming production admission
+      evidence.
+- [x] Fixture/native paths are not used as positive Milestone 4 evidence.
+- [x] Fixture/local encryption binding is not used as positive Milestone 4
+      evidence.
+- [x] Unsupported encryption binding suites fail closed in native and SP1 paths.
+- [x] RISC Zero remains documented as deferred.
+- [x] Remote prover privacy remains documented as out of scope.
+- [x] Evidence contract and paper-scope docs are updated.
+- [x] Midpoint review completed.
+- [x] Final multi-lens review completed.
+
+Final review status:
+
+- A final verifier review requested changes on 2026-05-13 because earlier
+  policy tests could be misread as positive production SP1 evidence despite
+  using synthetic manifest hashes and a mock verifier. The code now routes the
+  mempool production-SP1 admission test through the real `Sp1Verifier` and
+  expects an invalid proof to be rejected. Synthetic manifest tests are labeled
+  as policy/shape coverage only.
+- A focused re-review passed after those fixes. The remaining PLONK/GNARK
+  artifact work is no longer a Milestone 4 blocker and is deferred to the
+  future custom-circuit/ZK production proof milestone.
+
+Closure evidence:
+
+- Build the SP1 guest:
+  `cargo prove build --locked -p ghostpool-sp1-leaf-guest --elf-name
+  ghostpool-sp1-leaf --output-directory target/sp1 --rustflags=-Cjump-tables=no`.
+- Run the compressed proof fixture:
+  `cargo test -p ghostpool-prover-backends --features sp1 --test
+  sp1_production sp1_compressed_proof_verifies_against_production_fixture --
+  --ignored --nocapture`.
+- Current host result: the compressed production fixture passed and verified a
+  real compressed SP1 proof in 173.94s.

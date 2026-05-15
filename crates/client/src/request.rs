@@ -4,7 +4,7 @@ use bytes::Bytes;
 use ghostpool_primitives::{ChainAnchor, LeafPublicInputs, TxEnvelope};
 use ghostpool_prover::ProverReport;
 
-use crate::{PreparationReport, WitnessProviderReport};
+use crate::{PreparationReport, SigningWitnessReport, WitnessProviderReport};
 
 /// Per-transaction request to prepare an encrypted GhostPool transaction.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +28,8 @@ pub struct PreparedEncryptedTransaction {
     pub prover_report: ProverReport,
     /// Witness provider report.
     pub witness_report: WitnessProviderReport,
+    /// Local signing witness provider report.
+    pub signing_witness_report: SigningWitnessReport,
     /// Client preparation report.
     pub preparation_report: PreparationReport,
 }

@@ -8,17 +8,33 @@ license.workspace = true
 
 [features]
 default = []
-json-rpc = ["dep:reqwest", "reqwest/json", "reqwest/rustls"]
+chain-provider = ["dep:ghostpool-chain"]
+json-rpc = [
+    "chain-provider",
+    "dep:serde_json",
+    "ghostpool-chain/json-rpc",
+]
 test-utils = []
 
 [dependencies]
+alloy-consensus.workspace = true
+alloy-eips.workspace = true
 alloy-primitives.workspace = true
 async-trait.workspace = true
 bytes.workspace = true
+ghostpool-commitments.workspace = true
+ghostpool-crypto.workspace = true
+ghostpool-chain = { workspace = true, optional = true }
 ghostpool-primitives.workspace = true
 ghostpool-proof-types.workspace = true
 ghostpool-prover.workspace = true
 ghostpool-statement.workspace = true
-reqwest = { workspace = true, optional = true }
+rand_core.workspace = true
 serde.workspace = true
+serde_json = { workspace = true, optional = true }
 thiserror.workspace = true
+
+[dev-dependencies]
+alloy-rlp.workspace = true
+alloy-trie.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }

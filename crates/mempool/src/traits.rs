@@ -80,7 +80,4 @@ pub trait TransactionPool: Send + Sync + 'static {
 
     /// Pool statistics snapshot.
     fn stats(&self) -> PoolStats;
-
-    /// Update the current block height.
-    fn set_block_height(&self, height: u64);
 }

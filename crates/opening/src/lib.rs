@@ -11,7 +11,7 @@ mod types;
 
 #[cfg(any(test, feature = "test-utils"))]
 pub use adapter::EchoOpeningAdapter;
-pub use adapter::{OpeningAdapter, open_and_authenticate};
+pub use adapter::{OpeningAdapter, Secp256k1EciesOpeningAdapter, open_and_authenticate};
 pub use error::{OpeningError, OpeningFailureKind};
 pub use types::{
     DecryptionTranscript, LifecycleStamp, OpenedPayload, OpeningContext, OpeningState,

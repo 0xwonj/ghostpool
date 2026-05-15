@@ -32,6 +32,26 @@ impl InsecureFixtureVerifier {
         Self::default()
     }
 
+    /// Create a fixture verifier with an explicit manifest.
+    ///
+    /// This is useful for production-like harnesses that need fixture proof
+    /// bytes while still exercising the same protocol binding selected by the
+    /// client preparation path.
+    pub fn with_manifest(manifest: ProofBackendManifest) -> VerifyResult<Self> {
+        manifest
+            .validate_common_invariants()
+            .map_err(VerifyError::ManifestMismatch)?;
+        if !manifest.is_insecure_fixture() {
+            return Err(VerifyError::ManifestMismatch(
+                "fixture verifier requires a fixture manifest".into(),
+            ));
+        }
+        Ok(Self {
+            manifest,
+            reject_all: false,
+        })
+    }
+
     /// Create a backend that rejects all proofs.
     pub fn rejecting() -> Self {
         Self {
@@ -99,12 +119,20 @@ impl LeafVerifier for InsecureFixtureVerifier {
 pub mod fixtures {
     use super::*;
 
+    /// Create a deterministic insecure proof for leaf inputs and manifest.
+    pub fn make_insecure_leaf_proof_with_manifest(
+        manifest: &ProofBackendManifest,
+        inputs: &LeafPublicInputs,
+    ) -> VerifyResult<LeafProof> {
+        let hash = InsecureFixtureVerifier::compute_leaf_hash(manifest, inputs)?;
+        Ok(LeafProof::new(hash.as_slice().to_vec()))
+    }
+
     /// Create a deterministic insecure proof for leaf inputs.
     pub fn make_insecure_leaf_proof(inputs: &LeafPublicInputs) -> LeafProof {
         let manifest = ProofBackendManifest::insecure_fixture();
-        let hash = InsecureFixtureVerifier::compute_leaf_hash(&manifest, inputs)
-            .expect("fixture manifest uses a supported commitment suite");
-        LeafProof::new(hash.as_slice().to_vec())
+        make_insecure_leaf_proof_with_manifest(&manifest, inputs)
+            .expect("fixture manifest uses a supported commitment suite")
     }
 }
 

@@ -6,36 +6,45 @@
 //! - **Chain data access** ([`ChainProvider`]): Block headers, heights, canonical chain queries
 //! - **State access** ([`StateProvider`]): client/prover-side witness support,
 //!   not mempool admission
-//! - **Chain events** ([`ChainNotifier`]): New block and reorg notifications
+//! - **Chain events** ([`ChainEventSource`]): ordered canonical events for
+//!   event-derived chain views
+//! - **Account proofs** ([`AccountProofProvider`]): exact-block Ethereum account proofs
 //!
 //! # Implementations
 //!
 //! - [`MockChainProvider`] for testing (enable `test-utils` feature)
-//! - [`RethChainProvider`] for production (enable `reth` feature)
-//! - Ethereum plaintext DLEQ adapters (enable `ethereum-plaintext` feature)
+//! - [`ethereum::LocalSyntheticChainProvider`] for Ethereum-rule-valid synthetic local state
+//!   (enable `local-synthetic` feature)
+//! - [`ethereum::JsonRpcChainProvider`] for exact-block JSON-RPC block and account proof access
+//!   (enable `json-rpc` feature)
+//! - [`ethereum::RethChainProvider`] for production (enable `reth` feature)
+//! - [`ethereum::plaintext`] DLEQ adapters (enable `ethereum-plaintext` feature)
 
 pub mod error;
 pub mod traits;
 pub mod types;
+pub mod view;
 
-#[cfg(feature = "ethereum-plaintext")]
+#[cfg(any(
+    feature = "ethereum-plaintext",
+    feature = "json-rpc",
+    feature = "local-synthetic",
+    feature = "reth"
+))]
 pub mod ethereum;
 
 #[cfg(any(feature = "test-utils", test))]
 pub mod mock;
 
-#[cfg(feature = "reth")]
-pub mod reth;
-
 pub use error::{Error, Result};
 pub use traits::{
-    BlockEventReceiver, ChainAccess, ChainAnchorProvider, ChainNotifier, ChainProvider,
-    ChainProviderExt, ReorgEventReceiver, StateProvider,
+    AccountProofAtRequest, AccountProofProvider, ChainAnchorProvider, ChainEventSource,
+    ChainProvider, ChainProviderExt, StateProvider,
 };
-pub use types::{AccountState, BlockId, BlockInfo, NewBlockEvent, ReorgEvent};
+pub use types::{
+    AccountState, AnchorPolicy, BlockId, BlockInfo, ChainEvent, NewBlockEvent, ReorgEvent,
+};
+pub use view::ChainView;
 
 #[cfg(any(feature = "test-utils", test))]
 pub use mock::MockChainProvider;
-
-#[cfg(feature = "reth")]
-pub use reth::RethChainProvider;

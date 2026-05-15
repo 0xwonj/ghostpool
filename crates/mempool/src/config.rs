@@ -138,6 +138,26 @@ fn default_require_zero_knowledge() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloy_primitives::B256;
+    use bytes::Bytes;
+    use ghostpool_primitives::{
+        DEFAULT_ADMISSION_DOMAIN_ID, DEFAULT_FORK_RULESET_ID, EncryptionBindingSuiteId,
+    };
+    use ghostpool_proof_types::ProofMode;
+
+    fn synthetic_sp1_admission_manifest() -> ProofBackendManifest {
+        // Synthetic artifact hashes exercise config policy only. This is not
+        // valid-proof or generated-artifact evidence.
+        ghostpool_verifier_backends::sp1_production_admission_manifest_for_domain(
+            ProofMode::Sp1Plonk,
+            B256::repeat_byte(0x11),
+            B256::repeat_byte(0x22),
+            Bytes::from_static(DEFAULT_FORK_RULESET_ID),
+            DEFAULT_ADMISSION_DOMAIN_ID,
+            EncryptionBindingSuiteId::secp256k1_ecies_chacha20poly1305_sha256_v1(),
+        )
+        .unwrap()
+    }
 
     #[test]
     fn default_config_is_valid() {
@@ -147,6 +167,37 @@ mod tests {
     #[test]
     fn production_config_rejects_fixture_manifest() {
         let manifest = ProofBackendManifest::insecure_fixture();
+        assert!(
+            PoolConfig::default()
+                .validate_proof_backend(&manifest)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn production_config_accepts_sp1_admission_manifest_shape() {
+        PoolConfig::default()
+            .validate_proof_backend(&synthetic_sp1_admission_manifest())
+            .unwrap();
+    }
+
+    #[test]
+    fn production_config_rejects_non_admission_sp1_manifest() {
+        let mut manifest = synthetic_sp1_admission_manifest();
+        manifest.security.admission_eligible = false;
+
+        assert!(
+            PoolConfig::default()
+                .validate_proof_backend(&manifest)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn production_config_rejects_sp1_manifest_with_remote_witness_disclosure() {
+        let mut manifest = synthetic_sp1_admission_manifest();
+        manifest.security.private_witness_to_validator = true;
+
         assert!(
             PoolConfig::default()
                 .validate_proof_backend(&manifest)

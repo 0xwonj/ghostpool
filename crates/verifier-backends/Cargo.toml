@@ -15,8 +15,11 @@ ghostpool-crypto = { workspace = true, optional = true }
 ghostpool-statement = { workspace = true, optional = true }
 alloy-primitives.workspace = true
 async-trait.workspace = true
+bincode = { workspace = true, optional = true }
 bytes.workspace = true
 serde.workspace = true
+slop-algebra = { workspace = true, optional = true }
+sp1-primitives = { workspace = true, optional = true }
 sp1-verifier = { workspace = true, optional = true }
 risc0-zkvm = { workspace = true, optional = true }
 rmp-serde = { workspace = true, optional = true }
@@ -32,7 +35,14 @@ k256.workspace = true
 
 [features]
 default = []
+insecure = []
 test-utils = []
 native-reference = ["dep:ghostpool-crypto", "dep:ghostpool-statement"]
-sp1 = ["dep:sp1-verifier"]
-risc0 = ["dep:risc0-zkvm", "dep:rmp-serde"]
+sp1 = [
+    "dep:ghostpool-statement",
+    "dep:bincode",
+    "dep:slop-algebra",
+    "dep:sp1-primitives",
+    "dep:sp1-verifier",
+]
+risc0 = ["dep:ghostpool-statement", "dep:risc0-zkvm", "dep:rmp-serde"]

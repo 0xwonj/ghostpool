@@ -1,0 +1,21 @@
+[package]
+name = "ghostpool-sp1-leaf-types"
+description = "Shared SP1 leaf guest input types and codec for GhostPool"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+alloy-primitives.workspace = true
+bytes.workspace = true
+ghostpool-crypto.workspace = true
+ghostpool-primitives.workspace = true
+ghostpool-proof-types.workspace = true
+ghostpool-statement.workspace = true
+rmp-serde.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+ghostpool-commitments.workspace = true

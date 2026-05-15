@@ -9,7 +9,7 @@ use ghostpool_commitments::{
     default_protocol_hash,
 };
 use ghostpool_primitives::*;
-use ghostpool_proof_types::ProofBackendManifest;
+use ghostpool_proof_types::{ProofBackendManifest, ProofMode};
 use ghostpool_verifier::{LeafVerifier, ProofReport, VerifyError, VerifyResult};
 use ghostpool_verifier_backends::{InsecureFixtureVerifier, fixtures};
 
@@ -141,6 +141,22 @@ fn test_config() -> PoolConfig {
     PoolConfig::default().with_insecure_test_backends()
 }
 
+fn production_sp1_manifest(domain: &DomainBinding) -> ProofBackendManifest {
+    // Synthetic artifact hashes exercise admission policy shape only. They are
+    // not evidence of a generated SP1 proof.
+    let manifest = ghostpool_verifier_backends::sp1_production_admission_manifest_for_domain(
+        ProofMode::Sp1Plonk,
+        B256::repeat_byte(0x11),
+        B256::repeat_byte(0x22),
+        domain.fork_ruleset_id.clone(),
+        domain.admission_domain_id,
+        EncryptionBindingSuiteId::secp256k1_ecies_chacha20poly1305_sha256_v1(),
+    )
+    .unwrap();
+    ghostpool_verifier_backends::Sp1Verifier::from_manifest(manifest.clone()).unwrap();
+    manifest
+}
+
 fn mock_chain(anchor: B256) -> Arc<dyn ChainAnchorProvider> {
     let chain = MockChainProvider::new(100);
     chain.add_block(BlockInfo::new(
@@ -177,6 +193,16 @@ fn make_valid_envelope_with_meta(
     chain_anchor: ChainAnchor,
     meta: PublicMeta,
 ) -> TxEnvelope {
+    let protocol_hash = InsecureFixtureVerifier::new().protocol_hash().unwrap();
+    make_valid_envelope_with_meta_and_protocol_hash(domain, chain_anchor, meta, protocol_hash)
+}
+
+fn make_valid_envelope_with_meta_and_protocol_hash(
+    domain: &DomainBinding,
+    chain_anchor: ChainAnchor,
+    meta: PublicMeta,
+    protocol_hash: ProtocolHash,
+) -> TxEnvelope {
     let ciphertext = vec![1, 2, 3, 4];
     let payload = vec![0x02, 0xAA, 0xBB];
     let nullifier = NullifierIndex::from_raw(B256::repeat_byte(0x01));
@@ -195,7 +221,6 @@ fn make_valid_envelope_with_meta(
         payload_commitment,
         ciphertext: &ciphertext,
     });
-    let protocol_hash = InsecureFixtureVerifier::new().protocol_hash().unwrap();
     let tx_commit = suite.tx_commit(TxCommitInput {
         chain_id: domain.chain_id,
         protocol_version: domain.version,
@@ -219,7 +244,11 @@ fn make_valid_envelope_with_meta(
         domain.version,
     );
 
-    let leaf_proof = fixtures::make_insecure_leaf_proof(&inputs);
+    let leaf_proof = if protocol_hash == InsecureFixtureVerifier::new().protocol_hash().unwrap() {
+        fixtures::make_insecure_leaf_proof(&inputs)
+    } else {
+        LeafProof::new(vec![0x51, 0x50, 0x31])
+    };
 
     TxEnvelopeBuilder::new()
         .ciphertext(ciphertext)
@@ -252,6 +281,34 @@ async fn valid_envelope_passes() {
     let envelope = make_valid_envelope(&domain, anchor);
 
     pipeline.process(&envelope, &checker).await.unwrap();
+}
+
+#[tokio::test]
+async fn production_sp1_admission_uses_real_verifier_and_rejects_invalid_proof() {
+    let domain = test_domain();
+    let anchor = B256::repeat_byte(0xFF);
+    let manifest = production_sp1_manifest(&domain);
+    let protocol_hash = manifest.protocol_hash().unwrap();
+    let pipeline = AdmissionPipeline::new(
+        domain.clone(),
+        PoolConfig::default(),
+        mock_chain(anchor),
+        Arc::new(ghostpool_verifier_backends::Sp1Verifier::from_manifest(manifest).unwrap()),
+    )
+    .unwrap();
+    let checker = TestChecker::new();
+    let envelope = make_valid_envelope_with_meta_and_protocol_hash(
+        &domain,
+        ChainAnchor::new(anchor, 100, B256::ZERO, U256::from(10)),
+        PublicMeta::new(21_000, U256::from(100), U256::from(2)),
+        protocol_hash,
+    );
+
+    let err = pipeline.process(&envelope, &checker).await.unwrap_err();
+    assert!(matches!(
+        err,
+        Error::ProofVerification(VerifyError::MalformedProof(_))
+    ));
 }
 
 #[test]

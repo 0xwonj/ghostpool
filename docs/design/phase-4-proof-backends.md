@@ -431,9 +431,9 @@ as one backend kind with several proof modes:
 | Mode | Use |
 | --- | --- |
 | `Sp1Core` | Development or local correctness only; large proof. |
-| `Sp1Compressed` | Constant-size STARK proof for off-chain verification and recursion experiments. |
-| `Sp1Groth16` | Ethereum-cost optimized measurement; setup assumptions must be disclosed. |
-| `Sp1Plonk` | Preferred trust-minimized SNARK result when paper wording needs lower setup trust. |
+| `Sp1Compressed` | Real off-chain zkVM integration artifact for Milestone 4; non-admission-eligible and not claimed zero-knowledge. |
+| `Sp1Groth16` | Optional admission-grade experiment if later valid artifacts are generated; setup assumptions must be disclosed. |
+| `Sp1Plonk` | Optional admission-grade experiment if wrapping later succeeds; not a Milestone 4 blocker. |
 
 SP1 public values must commit to a deterministic GhostPool journal:
 
@@ -780,9 +780,11 @@ integration. Phase 4R split the former proof-crate responsibilities into proof
 metadata, verifier port, verifier backend, and prover port crates, with
 validator builds depending on verifier backends only.
 
-SP1 Groth16 and PLONK are both wired. PLONK remains the cleaner default for
-lower setup trust; Groth16 is available for Ethereum-cost measurement with
-explicit setup disclosure.
+SP1 compressed verification is the Milestone 4 real-artifact path. SP1 Groth16
+and PLONK verifier wiring remains available, but wrapped artifacts are optional
+experiments and are not blockers for Milestone 4. Admission-grade ZK claims move
+to the later custom-circuit/Plonky3-style backend unless a wrapped SP1 artifact
+is generated and documented separately.
 
 ## Implementation Evidence
 

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use alloy_primitives::{B256, U256};
-use ghostpool_chain::{BlockInfo, MockChainProvider};
+use ghostpool_chain::{BlockInfo, ChainEvent, MockChainProvider, NewBlockEvent};
 use ghostpool_mempool::{GhostPool, PoolConfig, SubmitResult, TransactionOrigin, TransactionPool};
 use ghostpool_primitives::{
     ChainAnchor, CiphertextCommitment, CommitmentSuiteId, ConfirmedNullifierArtifact,
@@ -261,8 +261,8 @@ async fn confirmed_nullifier_readmission_rejected() {
         .await
         .unwrap();
 
-    pool.apply_new_block(
-        &BlockInfo::new(
+    pool.apply_chain_event(&ChainEvent::NewBlock(NewBlockEvent::new(
+        BlockInfo::new(
             101,
             B256::repeat_byte(0x01),
             B256::ZERO,
@@ -270,8 +270,8 @@ async fn confirmed_nullifier_readmission_rejected() {
             1_001,
             U256::from(10),
         ),
-        &[confirmed_artifact(&domain, nullifier)],
-    )
+        vec![confirmed_artifact(&domain, nullifier)],
+    )))
     .unwrap();
     assert!(!pool.contains(&nullifier));
 
@@ -287,9 +287,14 @@ async fn node_with_pool_submission() {
     let chain = mock_chain(ANCHOR);
     let config = ghostpool_validator::NodeConfig::local();
 
-    let node =
-        ghostpool_validator::Node::new(config, chain, Arc::new(InsecureFixtureVerifier::new()))
-            .unwrap();
+    let event_source = Box::new(chain.chain_event_source());
+    let node = ghostpool_validator::Node::new(
+        config,
+        chain,
+        event_source,
+        Arc::new(InsecureFixtureVerifier::new()),
+    )
+    .unwrap();
 
     let pool = Arc::clone(node.pool());
     assert_eq!(pool.stats().current_height, 100);

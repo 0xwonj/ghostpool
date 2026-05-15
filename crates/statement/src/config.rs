@@ -1,5 +1,9 @@
-use ghostpool_primitives::{AdmissionDomainId, ProtocolBinding};
+use alloy_primitives::{B256, keccak256};
+use ghostpool_primitives::{AdmissionDomainId, ProtocolBinding, encode_u64};
 use serde::{Deserialize, Serialize};
+
+/// Canonical domain for statement limits bound into proof backend manifests.
+pub const DOMAIN_STATEMENT_LIMITS_HASH: &[u8] = b"ghostpool/native-statement-limits/v1";
 
 /// Native statement checker configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,4 +78,36 @@ impl Default for StatementLimits {
             max_encryption_scheme_witness_bytes: 64 * 1024,
         }
     }
+}
+
+/// Hash statement limits using the canonical proof-manifest encoding.
+pub fn statement_limits_hash(limits: StatementLimits) -> B256 {
+    let mut out = Vec::new();
+    out.extend_from_slice(DOMAIN_STATEMENT_LIMITS_HASH);
+    encode_statement_limits(&mut out, limits);
+    keccak256(out)
+}
+
+/// Encode statement limits in the order committed by proof backend manifests.
+pub fn encode_statement_limits(out: &mut Vec<u8>, limits: StatementLimits) {
+    encode_u64(out, usize_to_u64(limits.max_signed_tx_bytes));
+    encode_u64(out, usize_to_u64(limits.max_calldata_bytes));
+    encode_u64(out, usize_to_u64(limits.max_access_list_addresses));
+    encode_u64(out, usize_to_u64(limits.max_access_list_storage_keys));
+    encode_u64(out, usize_to_u64(limits.max_account_proof_nodes));
+    encode_u64(out, usize_to_u64(limits.max_account_proof_node_bytes));
+    encode_u64(out, usize_to_u64(limits.max_account_proof_total_bytes));
+    encode_u64(out, usize_to_u64(limits.max_ciphertext_bytes));
+    encode_u64(
+        out,
+        usize_to_u64(limits.max_encryption_header_component_bytes),
+    );
+    encode_u64(
+        out,
+        usize_to_u64(limits.max_encryption_scheme_witness_bytes),
+    );
+}
+
+fn usize_to_u64(value: usize) -> u64 {
+    u64::try_from(value).expect("statement limit exceeds u64")
 }

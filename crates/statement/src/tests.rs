@@ -6,13 +6,15 @@ use ghostpool_commitments::{
     CiphertextCommitmentInput, CommitmentSuite, Keccak256WireV1, TxCommitInput,
 };
 use ghostpool_crypto::{
-    NullifierH2cSuite, Rfc9380Secp256k1Sha256V1, SigningScalar, SlotId, derive_gamma,
+    ECIES_NONCE_LEN, NullifierH2cSuite, Rfc9380Secp256k1Sha256V1,
+    SECP256K1_ECIES_CHACHA20POLY1305_SHA256_SCHEME_ID, SigningScalar, SlotId, derive_gamma,
+    ecies_encrypt, ecies_key_provider_id, ecies_transcript,
 };
 use ghostpool_primitives::{
     AdmissionDomainId, ChainAnchor, CiphertextCommitment, CommitmentSuiteId,
-    EncryptionBindingSuiteId, EncryptionHeader, LeafPublicInputs, NullifierH2cSuiteId,
-    NullifierIndex, PayloadCommitment, ProtocolBinding, ProtocolHash, PublicMeta,
-    PublicMetaCommitment, TxCommit,
+    EncryptionBindingContext, EncryptionBindingSuiteId, EncryptionHeader, LeafPublicInputs,
+    NullifierH2cSuiteId, NullifierIndex, PayloadCommitment, ProtocolBinding, ProtocolHash,
+    PublicMeta, PublicMetaCommitment, TxCommit,
 };
 
 use crate::account::ethereum_account_trie_key;
@@ -173,18 +175,65 @@ impl StatementCase {
         let gamma = derive_gamma(&self.secret, &base);
         let gamma_sec1 = gamma.to_compressed_sec1();
         let nullifier = commitment_suite.nullifier_index_from_sec1_gamma(gamma_sec1.as_bytes());
-        let encryption_header = EncryptionHeader::new(
-            crate::native::FIXTURE_ENCRYPTION_SCHEME_ID,
-            B256::repeat_byte(0xE1),
-            vec![0x01, 0x02],
-            vec![0x03, 0x04, 0x05],
-        );
-        let scheme_witness = Bytes::from_static(crate::native::FIXTURE_ENCRYPTION_SCHEME_WITNESS);
-        let ciphertext = crate::native::fixture_encryption_ciphertext(
-            &encryption_header,
-            &signed_tx,
-            &scheme_witness,
-        );
+        let (
+            encryption_header,
+            scheme_witness,
+            ciphertext,
+            allow_insecure_fixture_encryption_binding,
+        ) = if self
+            .protocol_binding
+            .encryption_binding_suite_id
+            .is_secp256k1_ecies_chacha20poly1305_sha256_v1()
+        {
+            let recipient = SigningScalar::from_bytes([11u8; 32]).unwrap().public_key();
+            let ephemeral = SigningScalar::from_bytes([9u8; 32]).unwrap();
+            let nonce = [5u8; ECIES_NONCE_LEN];
+            let transcript = ecies_transcript(recipient, &ephemeral, nonce);
+            let encryption_header = EncryptionHeader::new(
+                SECP256K1_ECIES_CHACHA20POLY1305_SHA256_SCHEME_ID,
+                ecies_key_provider_id(&recipient),
+                Bytes::from_static(b"statement-test-epoch-1"),
+                transcript.encode(),
+            );
+            let ciphertext = ecies_encrypt(
+                EncryptionBindingContext {
+                    chain_id: self.chain_id,
+                    protocol_version: self.protocol_version,
+                    encryption_header: &encryption_header,
+                    anchor: &anchor,
+                    public_meta_commitment,
+                    nullifier,
+                    payload_commitment,
+                },
+                &signed_tx,
+                recipient,
+                &ephemeral,
+                nonce,
+            )
+            .unwrap();
+            let ciphertext = Bytes::from(ciphertext.to_vec());
+            (
+                encryption_header,
+                Bytes::from(ephemeral.to_bytes().to_vec()),
+                ciphertext,
+                false,
+            )
+        } else {
+            let encryption_header = EncryptionHeader::new(
+                crate::native::FIXTURE_ENCRYPTION_SCHEME_ID,
+                B256::repeat_byte(0xE1),
+                vec![0x01, 0x02],
+                vec![0x03, 0x04, 0x05],
+            );
+            let scheme_witness =
+                Bytes::from_static(crate::native::FIXTURE_ENCRYPTION_SCHEME_WITNESS);
+            let ciphertext = crate::native::fixture_encryption_ciphertext(
+                &encryption_header,
+                &signed_tx,
+                &scheme_witness,
+            );
+            (encryption_header, scheme_witness, ciphertext, true)
+        };
         let ciphertext_commitment =
             commitment_suite.ciphertext_commitment(CiphertextCommitmentInput {
                 chain_id: self.chain_id,
@@ -223,7 +272,7 @@ impl StatementCase {
             chain_id: self.chain_id,
             protocol_version: self.protocol_version,
             protocol_binding: self.protocol_binding.clone(),
-            allow_insecure_fixture_encryption_binding: true,
+            allow_insecure_fixture_encryption_binding,
             limits: StatementLimits::default(),
         });
         let witness = LeafWitness {
@@ -248,9 +297,25 @@ fn valid_case() -> (NativeChecker, LeafWitness, LeafPublicInputs) {
     StatementCase::new().build()
 }
 
+fn production_case() -> (NativeChecker, LeafWitness, LeafPublicInputs) {
+    let mut case = StatementCase::new();
+    case.protocol_binding.encryption_binding_suite_id =
+        EncryptionBindingSuiteId::secp256k1_ecies_chacha20poly1305_sha256_v1();
+    case.build()
+}
+
 #[test]
 fn valid_statement_checks() {
     let (checker, witness, inputs) = valid_case();
+    let report = checker.check(&witness, &inputs).unwrap();
+    assert_eq!(report.intrinsic_gas, 21_000 + 8 + 32);
+}
+
+#[test]
+fn production_ecies_encryption_binding_checks_without_fixture_gate() {
+    let (checker, witness, inputs) = production_case();
+    assert!(!checker.config.allow_insecure_fixture_encryption_binding);
+
     let report = checker.check(&witness, &inputs).unwrap();
     assert_eq!(report.intrinsic_gas, 21_000 + 8 + 32);
 }
@@ -623,6 +688,32 @@ fn unrelated_ciphertext_rejected() {
     assert_eq!(
         checker.check(&witness, &inputs).unwrap_err(),
         StatementError::EncryptionBindingMismatch
+    );
+}
+
+#[test]
+fn production_ecies_encryption_binding_rejects_unrelated_ciphertext() {
+    let (checker, mut witness, inputs) = production_case();
+    witness.encryption_binding.ciphertext = Bytes::from_static(b"unrelated production ciphertext");
+
+    assert_eq!(
+        checker.check(&witness, &inputs).unwrap_err(),
+        StatementError::EncryptionBindingMismatch
+    );
+}
+
+#[test]
+fn production_ecies_encryption_binding_rejects_wrong_witness() {
+    let (checker, mut witness, inputs) = production_case();
+    witness.encryption_binding.scheme_witness = SigningScalar::from_bytes([10u8; 32])
+        .unwrap()
+        .to_bytes()
+        .to_vec()
+        .into();
+
+    assert_eq!(
+        checker.check(&witness, &inputs).unwrap_err(),
+        StatementError::InvalidEncryptionWitness
     );
 }
 

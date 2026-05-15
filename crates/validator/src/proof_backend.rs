@@ -274,4 +274,47 @@ mod tests {
             }
         ));
     }
+
+    #[test]
+    #[cfg(feature = "verifier-sp1")]
+    fn sp1_backend_accepts_sp1_admission_manifest_json_shape() {
+        use alloy_primitives::B256;
+        use bytes::Bytes;
+        use ghostpool_primitives::{
+            DEFAULT_ADMISSION_DOMAIN_ID, DEFAULT_FORK_RULESET_ID, EncryptionBindingSuiteId,
+        };
+        use ghostpool_proof_types::ProofMode;
+
+        // Synthetic artifact hashes exercise JSON loading and verifier
+        // construction only. This is not valid-proof evidence.
+        let manifest = ghostpool_verifier_backends::sp1_production_admission_manifest_for_domain(
+            ProofMode::Sp1Plonk,
+            B256::repeat_byte(0x11),
+            B256::repeat_byte(0x22),
+            Bytes::from_static(DEFAULT_FORK_RULESET_ID),
+            DEFAULT_ADMISSION_DOMAIN_ID,
+            EncryptionBindingSuiteId::secp256k1_ecies_chacha20poly1305_sha256_v1(),
+        )
+        .unwrap();
+        let tmp = tempfile::Builder::new().suffix(".json").tempfile().unwrap();
+        std::fs::write(tmp.path(), serde_json::to_string(&manifest).unwrap()).unwrap();
+
+        let config = ProofConfig {
+            backend: ProofBackendKind::Sp1,
+            manifest_path: Some(tmp.path().to_path_buf()),
+        };
+        let verifier = build_leaf_verifier(&config).unwrap();
+
+        assert_eq!(
+            verifier.manifest().manifest_hash(),
+            manifest.manifest_hash()
+        );
+        assert!(verifier.manifest().security.admission_eligible);
+        assert!(
+            verifier
+                .manifest()
+                .encryption_binding_suite_id
+                .is_admission_supported()
+        );
+    }
 }

@@ -68,10 +68,10 @@ Implemented:
   version, guest image ID, guest ELF hash, journal schema hash, verifier
   parameter digest where required, proof serialization ID, statement-limits hash,
   statement/public-input encoding, fork rules, and admission domain.
-- `ghostpool-verifier-backends/sp1` calls `sp1-verifier` for Groth16 and PLONK
-  proofs after checking envelope mode, SP1 version, public-values journal, and
-  manifest-pinned verifier-key data. SP1 core/compressed modes remain
-  fail-closed and non-admission-eligible.
+- `ghostpool-verifier-backends/sp1` calls `sp1-verifier` for Groth16, PLONK,
+  and compressed proofs after checking envelope mode, SP1 version,
+  public-values journal, and manifest-pinned verifier-key data. SP1 compressed
+  remains non-admission-eligible and non-ZK; SP1 core remains fail-closed.
 - `ghostpool-verifier-backends/risc0` parses bounded MessagePack receipts,
   rejects fake/dev and wrong receipt kinds, verifies with a production
   `VerifierContext`, checks optional verifier-parameter digests, and compares
@@ -181,12 +181,13 @@ consistency but must not override manifest policy.
 Phase 4B supports:
 
 - `Sp1Groth16`: real verification;
-- `Sp1Plonk`: real verification.
+- `Sp1Plonk`: real verification;
+- `Sp1Compressed`: real off-chain verification, non-admission-eligible, and
+  not a zero-knowledge privacy claim.
 
 Phase 4B keeps these fail-closed:
 
-- `Sp1Core`;
-- `Sp1Compressed`.
+- `Sp1Core`.
 
 ### RISC Zero Receipt Envelope
 
@@ -320,7 +321,8 @@ Admission policy errors should continue to cover:
 6. Define bounded RISC Zero receipt parsing and tests.
 7. Add verifier-only SP1 dependency behind the `sp1` feature.
 8. Wire SP1 Groth16 and PLONK verification.
-9. Keep SP1 core/compressed modes fail-closed and non-admission-eligible.
+9. Wire SP1 compressed as a non-admission, non-ZK off-chain verification mode;
+   keep SP1 core fail-closed.
 10. Add verifier-only RISC Zero dependency behind the `risc0` feature.
 11. Wire RISC Zero receipt verification and journal comparison.
 12. Reject RISC Zero fake/dev receipts and wrong receipt kinds.
@@ -366,8 +368,8 @@ Recommended slices:
 
 3. **SP1 Verifier Plan**
    - Plan SP1 dependency, supported modes, fixture format, and failure modes.
-   - Implement Groth16/PLONK verifier wiring and keep core/compressed
-     fail-closed.
+   - Implement Groth16/PLONK verifier wiring, compressed off-chain verifier
+     wiring, and keep core fail-closed.
    - Review with a focused SP1/manifest/security agent before proceeding.
 
 4. **RISC Zero Verifier Plan**
@@ -419,7 +421,8 @@ slice:
 - RISC Zero manifest changes when fork ruleset changes.
 - SP1 Groth16/PLONK admission-eligible manifests require real verifier identity
   and SNARK verifier-key hash.
-- SP1 core/compressed manifests remain non-admission-eligible.
+- SP1 core/compressed manifests remain non-admission-eligible; compressed may
+  verify off-chain but is not a ZK privacy claim.
 - RISC Zero fake/dev manifests remain non-admission-eligible.
 - RISC Zero Groth16 manifests require verifier-parameter/control-root digest.
 
@@ -433,7 +436,8 @@ slice:
   before Phase 7/paper evidence.
 - valid PLONK fixture verifies if fixture generation is available. Not
   satisfied in Phase 4B; carried to Phase 6 before Phase 7/paper evidence.
-- core/compressed modes fail closed.
+- core mode fails closed; compressed mode verifies only with non-admission,
+  non-ZK reporting.
 - SDK errors map to `VerifyError` without panics.
 
 ### RISC Zero

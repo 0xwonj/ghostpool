@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use alloy_primitives::{B256, U256};
-use ghostpool_chain::{BlockInfo, MockChainProvider, NewBlockEvent};
+use ghostpool_chain::{BlockInfo, ChainEvent, MockChainProvider, NewBlockEvent};
 use ghostpool_mempool::{PoolStats, TransactionOrigin, TransactionPool};
 use ghostpool_primitives::{
     CommitmentSuiteId, ConfirmedNullifierArtifact, DomainBinding, NullifierH2cSuiteId,
@@ -64,6 +64,17 @@ fn confirmed_artifact(nullifier: NullifierIndex) -> ConfirmedNullifierArtifact {
     )
 }
 
+fn build_node(config: NodeConfig, chain: Arc<MockChainProvider>) -> Node<MockChainProvider> {
+    let event_source = Box::new(chain.chain_event_source());
+    Node::new(
+        config,
+        chain,
+        event_source,
+        Arc::new(InsecureFixtureVerifier::new()),
+    )
+    .unwrap()
+}
+
 #[tokio::test]
 async fn rpc_health_check() {
     let port = free_port().await;
@@ -73,12 +84,7 @@ async fn rpc_health_check() {
         max_connections: 10,
     };
 
-    let mut node = Node::new(
-        config,
-        mock_chain(),
-        Arc::new(InsecureFixtureVerifier::new()),
-    )
-    .unwrap();
+    let mut node = build_node(config, mock_chain());
     let shutdown = CancellationToken::new();
     let cancel = shutdown.clone();
 
@@ -112,12 +118,7 @@ async fn rpc_submit_and_stats() {
         max_connections: 10,
     };
 
-    let mut node = Node::new(
-        config,
-        mock_chain(),
-        Arc::new(InsecureFixtureVerifier::new()),
-    )
-    .unwrap();
+    let mut node = build_node(config, mock_chain());
 
     let shutdown = CancellationToken::new();
     let cancel = shutdown.clone();
@@ -167,12 +168,7 @@ async fn rpc_block_event_confirms_and_removes() {
     };
 
     let chain = mock_chain();
-    let mut node = Node::new(
-        config,
-        chain.clone(),
-        Arc::new(InsecureFixtureVerifier::new()),
-    )
-    .unwrap();
+    let mut node = build_node(config, chain.clone());
     let pool = Arc::clone(node.pool());
 
     let envelope = build_envelope(&domain, 0x01, 500);
@@ -191,7 +187,7 @@ async fn rpc_block_event_confirms_and_removes() {
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(100)).await;
 
-        chain_ref.emit_block(NewBlockEvent {
+        chain_ref.emit_event(ChainEvent::NewBlock(NewBlockEvent {
             block: BlockInfo::new(
                 101,
                 B256::repeat_byte(0x01),
@@ -203,7 +199,7 @@ async fn rpc_block_event_confirms_and_removes() {
             confirmed_nullifier_artifacts: vec![confirmed_artifact(NullifierIndex::from_raw(
                 nullifier_bytes,
             ))],
-        });
+        }));
 
         tokio::time::sleep(Duration::from_millis(100)).await;
         cancel.cancel();

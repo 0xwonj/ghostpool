@@ -6,6 +6,9 @@
 pub mod artifacts;
 mod error;
 
+#[cfg(feature = "insecure")]
+pub mod insecure;
+
 #[cfg(feature = "sp1")]
 pub mod sp1;
 

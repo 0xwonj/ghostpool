@@ -15,6 +15,22 @@ ethereum-plaintext = [
     "dep:ghostpool-commitments",
     "dep:ghostpool-crypto",
 ]
+local-synthetic = [
+    "dep:alloy-rlp",
+    "dep:alloy-trie",
+    "dep:parking_lot",
+    "dep:tokio",
+]
+json-rpc = [
+    "dep:alloy-rlp",
+    "dep:alloy-trie",
+    "dep:reqwest",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:parking_lot",
+    "reqwest/json",
+    "reqwest/rustls",
+]
 test-utils = ["dep:parking_lot", "dep:tokio"]
 reth = [
     "dep:reth-db",
@@ -28,13 +44,20 @@ reth = [
 [dependencies]
 alloy-consensus = { workspace = true, optional = true }
 alloy-eips = { workspace = true, optional = true }
+alloy-rlp = { workspace = true, optional = true }
 alloy-primitives.workspace = true
+alloy-trie = { workspace = true, optional = true }
+async-trait.workspace = true
 bytes = { workspace = true, optional = true }
 ghostpool-commitments = { workspace = true, optional = true }
 ghostpool-crypto = { workspace = true, optional = true }
 ghostpool-primitives.workspace = true
+ghostpool-statement.workspace = true
 thiserror.workspace = true
 parking_lot = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 tokio-util = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }

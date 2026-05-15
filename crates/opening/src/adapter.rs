@@ -3,6 +3,10 @@
 use async_trait::async_trait;
 use bytes::Bytes;
 use ghostpool_commitments::CommitmentSuite;
+use ghostpool_crypto::{
+    SECP256K1_ECIES_CHACHA20POLY1305_SHA256_SCHEME_ID, SigningScalar, ecies_decrypt,
+};
+use ghostpool_primitives::EncryptionBindingContext;
 
 use crate::{
     DecryptionTranscript, LifecycleStamp, OpenedPayload, OpeningContext, OpeningError, OpeningState,
@@ -20,6 +24,47 @@ pub trait OpeningAdapter: Send + Sync {
         context: &OpeningContext,
         transcript: &DecryptionTranscript,
     ) -> Result<Bytes, OpeningError>;
+}
+
+/// Opening adapter for the secp256k1 ECIES binding used by encrypted envelopes.
+#[derive(Debug, Clone)]
+pub struct Secp256k1EciesOpeningAdapter {
+    recipient_secret: SigningScalar,
+}
+
+impl Secp256k1EciesOpeningAdapter {
+    /// Create an adapter from the local recipient or committee secret.
+    pub fn new(recipient_secret: SigningScalar) -> Self {
+        Self { recipient_secret }
+    }
+}
+
+#[async_trait]
+impl OpeningAdapter for Secp256k1EciesOpeningAdapter {
+    async fn decrypt(
+        &self,
+        context: &OpeningContext,
+        transcript: &DecryptionTranscript,
+    ) -> Result<Bytes, OpeningError> {
+        if transcript.scheme_id != SECP256K1_ECIES_CHACHA20POLY1305_SHA256_SCHEME_ID {
+            return Err(OpeningError::UnsupportedScheme(transcript.scheme_id));
+        }
+        if transcript.bytes != context.encryption_header.public_encryption_transcript {
+            return Err(OpeningError::InvalidCiphertext);
+        }
+
+        let binding_context = EncryptionBindingContext {
+            chain_id: context.chain_id,
+            protocol_version: context.protocol_version,
+            encryption_header: &context.encryption_header,
+            anchor: &context.anchor,
+            public_meta_commitment: context.public_meta_commitment,
+            nullifier: context.nullifier,
+            payload_commitment: context.payload_commitment,
+        };
+        ecies_decrypt(binding_context, &context.ciphertext, &self.recipient_secret)
+            .map_err(|_| OpeningError::InvalidCiphertext)
+    }
 }
 
 /// Decrypt a ciphertext and centrally verify the admitted payload commitment.
@@ -89,9 +134,13 @@ mod tests {
     use crate::OpeningFailureKind;
     use alloy_primitives::{B256, U256};
     use ghostpool_commitments::{CiphertextCommitmentInput, CommitmentSuite, Keccak256WireV1};
+    use ghostpool_crypto::{
+        ECIES_NONCE_LEN, SECP256K1_ECIES_CHACHA20POLY1305_SHA256_SCHEME_ID, SigningScalar,
+        ecies_encrypt, ecies_key_provider_id, ecies_transcript,
+    };
     use ghostpool_primitives::{
-        ChainAnchor, DomainBinding, EncryptionHeader, LeafProof, NullifierIndex, PublicMeta,
-        TxCommit, TxEnvelope, TxEnvelopeBuilder,
+        ChainAnchor, DomainBinding, EncryptionBindingContext, EncryptionHeader, LeafProof,
+        NullifierIndex, PublicMeta, TxCommit, TxEnvelope, TxEnvelopeBuilder,
     };
 
     fn envelope_for_payload(payload: &[u8]) -> TxEnvelope {
@@ -193,6 +242,129 @@ mod tests {
                 reason: OpeningFailureKind::UnsupportedScheme,
                 ..
             }
+        ));
+    }
+
+    fn ecies_context(
+        payload: &[u8],
+        recipient: ghostpool_crypto::CompressedSec1Point,
+        recipient_secret: &SigningScalar,
+    ) -> (OpeningContext, DecryptionTranscript) {
+        let domain = DomainBinding::local();
+        let nullifier = NullifierIndex::from_raw(B256::repeat_byte(0x11));
+        let anchor = ChainAnchor::new(
+            B256::repeat_byte(0x22),
+            100,
+            B256::repeat_byte(0x33),
+            U256::from(10),
+        );
+        let meta = PublicMeta::new(21_000, U256::from(100), U256::from(2));
+        let suite = Keccak256WireV1;
+        let payload_commitment = suite.payload_commitment(domain.chain_id, domain.version, payload);
+        let public_meta_commitment = suite.public_meta_commitment(&meta);
+        let ephemeral = SigningScalar::from_bytes([9u8; 32]).unwrap();
+        let nonce = [3u8; ECIES_NONCE_LEN];
+        let transcript = ecies_transcript(recipient, &ephemeral, nonce);
+        let header = EncryptionHeader::new(
+            SECP256K1_ECIES_CHACHA20POLY1305_SHA256_SCHEME_ID,
+            ecies_key_provider_id(&recipient),
+            Bytes::from_static(b"epoch-1"),
+            transcript.encode(),
+        );
+        assert_eq!(recipient_secret.public_key(), recipient);
+        let binding_context = EncryptionBindingContext {
+            chain_id: domain.chain_id,
+            protocol_version: domain.version,
+            encryption_header: &header,
+            anchor: &anchor,
+            public_meta_commitment,
+            nullifier,
+            payload_commitment,
+        };
+        let ciphertext =
+            ecies_encrypt(binding_context, payload, recipient, &ephemeral, nonce).unwrap();
+        let ciphertext_commitment = suite.ciphertext_commitment(CiphertextCommitmentInput {
+            chain_id: domain.chain_id,
+            protocol_version: domain.version,
+            encryption_header: &header,
+            anchor: &anchor,
+            public_meta_commitment,
+            nullifier,
+            payload_commitment,
+            ciphertext: &ciphertext,
+        });
+
+        (
+            OpeningContext {
+                chain_id: domain.chain_id,
+                protocol_version: domain.version,
+                encryption_header: header.clone(),
+                anchor,
+                public_meta_commitment,
+                nullifier,
+                payload_commitment,
+                ciphertext_commitment,
+                ciphertext,
+            },
+            DecryptionTranscript::new(
+                SECP256K1_ECIES_CHACHA20POLY1305_SHA256_SCHEME_ID,
+                header.public_encryption_transcript,
+            ),
+        )
+    }
+
+    #[tokio::test]
+    async fn ecies_opening_adapter_round_trips() {
+        let recipient_secret = SigningScalar::from_bytes([11u8; 32]).unwrap();
+        let recipient = recipient_secret.public_key();
+        let (context, transcript) =
+            ecies_context(b"signed eip1559 tx", recipient, &recipient_secret);
+        let suite = Keccak256WireV1;
+        let state = open_and_authenticate(
+            &Secp256k1EciesOpeningAdapter::new(recipient_secret),
+            &suite,
+            &context,
+            &transcript,
+            LifecycleStamp::at_block(100),
+        )
+        .await;
+
+        assert!(matches!(state, OpeningState::OpenedValid { .. }));
+    }
+
+    #[tokio::test]
+    async fn ecies_opening_adapter_rejects_wrong_recipient() {
+        let recipient_secret = SigningScalar::from_bytes([11u8; 32]).unwrap();
+        let recipient = recipient_secret.public_key();
+        let (context, transcript) =
+            ecies_context(b"signed eip1559 tx", recipient, &recipient_secret);
+        let wrong_secret = SigningScalar::from_bytes([12u8; 32]).unwrap();
+
+        assert!(matches!(
+            Secp256k1EciesOpeningAdapter::new(wrong_secret)
+                .decrypt(&context, &transcript)
+                .await,
+            Err(OpeningError::InvalidCiphertext)
+        ));
+    }
+
+    #[tokio::test]
+    async fn ecies_opening_adapter_rejects_malformed_transcript() {
+        let recipient_secret = SigningScalar::from_bytes([11u8; 32]).unwrap();
+        let recipient = recipient_secret.public_key();
+        let (context, _) = ecies_context(b"signed eip1559 tx", recipient, &recipient_secret);
+
+        assert!(matches!(
+            Secp256k1EciesOpeningAdapter::new(recipient_secret)
+                .decrypt(
+                    &context,
+                    &DecryptionTranscript::new(
+                        SECP256K1_ECIES_CHACHA20POLY1305_SHA256_SCHEME_ID,
+                        Bytes::from_static(b"malformed")
+                    )
+                )
+                .await,
+            Err(OpeningError::InvalidCiphertext)
         ));
     }
 }

@@ -1,0 +1,166 @@
+//! RethChainProvider — reads chain data from reth's MDBX database.
+//!
+//! Uses `reth-db` / `reth-db-api` to open the MDBX database read-only
+//! and query header tables directly (`CanonicalHeaders`, `Headers`).
+
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use alloy_primitives::{Address, B256, U256};
+use reth_db::DatabaseEnv;
+use reth_db_api::database::Database;
+use reth_db_api::tables;
+use reth_db_api::transaction::DbTx;
+
+use crate::error::{Error, Result};
+use crate::traits::{ChainProvider, StateProvider};
+use crate::types::{AccountState, BlockId, BlockInfo};
+
+/// Chain provider backed by reth's MDBX database (read-only).
+pub struct RethChainProvider {
+    db: Arc<DatabaseEnv>,
+    height: AtomicU64,
+}
+
+impl RethChainProvider {
+    /// Open a read-only connection to the reth MDBX database.
+    pub fn open(db_path: &Path) -> Result<Arc<Self>> {
+        let db = reth_db::open_db_read_only(db_path, Default::default())
+            .map_err(|e| Error::Database(format!("failed to open reth db: {e}")))?;
+
+        let tx = db
+            .tx()
+            .map_err(|e| Error::Database(format!("failed to open read tx: {e}")))?;
+
+        // Find the current tip by scanning CanonicalHeaders backwards
+        let height = Self::find_tip_height(&tx)?;
+
+        Ok(Arc::new(Self {
+            db: Arc::new(db),
+            height: AtomicU64::new(height),
+        }))
+    }
+
+    /// Find the highest block number in CanonicalHeaders.
+    fn find_tip_height(tx: &impl DbTx) -> Result<u64> {
+        use reth_db_api::cursor::DbCursorRO;
+
+        let mut cursor = tx
+            .cursor_read::<tables::CanonicalHeaders>()
+            .map_err(|e| Error::Database(format!("cursor error: {e}")))?;
+
+        // Seek to last entry
+        match cursor
+            .last()
+            .map_err(|e| Error::Database(format!("cursor last error: {e}")))?
+        {
+            Some((number, _)) => Ok(number),
+            None => Ok(0),
+        }
+    }
+
+    /// Read a single block's info from the database.
+    fn read_block_info_from_tx(tx: &impl DbTx, number: u64) -> Result<Option<BlockInfo>> {
+        let Some(hash) = tx
+            .get::<tables::CanonicalHeaders>(number)
+            .map_err(|e| Error::Database(format!("read CanonicalHeaders: {e}")))?
+        else {
+            return Ok(None);
+        };
+
+        let Some(header) = tx
+            .get::<tables::Headers>(number)
+            .map_err(|e| Error::Database(format!("read Headers: {e}")))?
+        else {
+            return Ok(None);
+        };
+
+        Ok(Some(BlockInfo::new(
+            number,
+            hash,
+            header.state_root,
+            header.parent_hash,
+            header.timestamp,
+            header
+                .base_fee_per_gas
+                .map(U256::from)
+                .unwrap_or(U256::ZERO),
+        )))
+    }
+
+    /// Resolve a hash only if it is the canonical hash for its block number.
+    fn canonical_number_for_hash(tx: &impl DbTx, hash: B256) -> Result<Option<u64>> {
+        let Some(number) = tx
+            .get::<tables::HeaderNumbers>(hash)
+            .map_err(|e| Error::Database(format!("read HeaderNumbers: {e}")))?
+        else {
+            return Ok(None);
+        };
+
+        let canonical_hash = tx
+            .get::<tables::CanonicalHeaders>(number)
+            .map_err(|e| Error::Database(format!("read CanonicalHeaders: {e}")))?;
+        if canonical_hash == Some(hash) {
+            Ok(Some(number))
+        } else {
+            Ok(None)
+        }
+    }
+}
+
+impl ChainProvider for RethChainProvider {
+    fn current_height(&self) -> u64 {
+        self.height.load(Ordering::Acquire)
+    }
+
+    fn block_info(&self, id: BlockId) -> Result<Option<BlockInfo>> {
+        let tx = self
+            .db
+            .tx()
+            .map_err(|e| Error::Database(format!("tx error: {e}")))?;
+
+        match id {
+            BlockId::Number(num) => Self::read_block_info_from_tx(&tx, num),
+            BlockId::Hash(hash) => {
+                let Some(number) = Self::canonical_number_for_hash(&tx, hash)? else {
+                    return Ok(None);
+                };
+                Self::read_block_info_from_tx(&tx, number)
+            }
+        }
+    }
+
+    fn finalized_height(&self) -> Result<Option<u64>> {
+        let height = self.height.load(Ordering::Acquire);
+        // Approximate: finalized ≈ latest - 64 (2 epochs)
+        Ok(if height > 64 { Some(height - 64) } else { None })
+    }
+}
+
+impl StateProvider for RethChainProvider {
+    fn account_state(&self, _address: Address, _at_block: BlockId) -> Result<Option<AccountState>> {
+        Err(Error::ProviderUnavailable(
+            "RethChainProvider does not expose account witnesses on the validator-facing path"
+                .into(),
+        ))
+    }
+
+    fn has_state(&self, at_block: BlockId) -> Result<bool> {
+        let tx = self
+            .db
+            .tx()
+            .map_err(|e| Error::Database(format!("tx error: {e}")))?;
+
+        match at_block {
+            BlockId::Number(n) => Ok(tx
+                .get::<tables::CanonicalHeaders>(n)
+                .map_err(|e| Error::Database(format!("read error: {e}")))?
+                .is_some()),
+            BlockId::Hash(hash) => Self::canonical_number_for_hash(&tx, hash).map(|n| n.is_some()),
+        }
+    }
+}
+
+// Reth DB access is anchor-only until a canonical `ChainEventSource` can be
+// backed by a chain-specific confirmed-nullifier extractor and reorg metadata.

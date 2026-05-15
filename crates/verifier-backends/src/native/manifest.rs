@@ -9,13 +9,10 @@ use ghostpool_proof_types::{
     ProgramIdentity, ProofBackendKind, ProofBackendManifest, ProofMode, SecurityProfile,
     VerifierIdentity,
 };
-use ghostpool_statement::StatementConfig;
+use ghostpool_statement::{StatementConfig, encode_statement_limits, statement_limits_hash};
 use ghostpool_verifier::VerifyResult;
 
 use super::NATIVE_WITNESS_ENCODING_ID;
-use crate::statement_limits::{
-    ProofStatementLimits, encode_statement_limits, statement_limits_hash,
-};
 
 pub(super) fn native_manifest_from_config(
     config: &StatementConfig,
@@ -47,7 +44,7 @@ pub(super) fn native_manifest_from_config(
             env!("CARGO_PKG_VERSION"),
         ),
         proof_serialization_id: ManifestBytes::from_static(NATIVE_WITNESS_ENCODING_ID),
-        statement_limits_hash: statement_limits_hash(proof_statement_limits(config)),
+        statement_limits_hash: statement_limits_hash(config.limits),
         security: SecurityProfile::native_reference(true),
         notes: Some("native reference backend; private witness is verifier-visible".into()),
     })
@@ -64,7 +61,7 @@ fn statement_config_hash(config: &StatementConfig) -> B256 {
         &mut out,
         u8::from(config.allow_insecure_fixture_encryption_binding),
     );
-    encode_statement_limits(&mut out, proof_statement_limits(config));
+    encode_statement_limits(&mut out, config.limits);
     keccak256(out)
 }
 
@@ -92,20 +89,4 @@ fn encode_protocol_binding_without_backend_hash(out: &mut Vec<u8>, binding: &Pro
     encode_bytes(out, binding.encryption_binding_suite_id.as_bytes());
     encode_bytes(out, fork_ruleset_id);
     encode_b256(out, binding.admission_domain_id.into_inner());
-}
-
-fn proof_statement_limits(config: &StatementConfig) -> ProofStatementLimits {
-    let limits = config.limits;
-    ProofStatementLimits::from_usize_values(
-        limits.max_signed_tx_bytes,
-        limits.max_calldata_bytes,
-        limits.max_access_list_addresses,
-        limits.max_access_list_storage_keys,
-        limits.max_account_proof_nodes,
-        limits.max_account_proof_node_bytes,
-        limits.max_account_proof_total_bytes,
-        limits.max_ciphertext_bytes,
-        limits.max_encryption_header_component_bytes,
-        limits.max_encryption_scheme_witness_bytes,
-    )
 }

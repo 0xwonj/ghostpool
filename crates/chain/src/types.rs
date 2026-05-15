@@ -1,7 +1,7 @@
 //! Types for chain and state data.
 
 use alloy_primitives::{B256, U256};
-use ghostpool_primitives::{ConfirmedNullifierArtifact, NullifierIndex};
+use ghostpool_primitives::{ChainAnchor, ConfirmedNullifierArtifact, NullifierIndex};
 
 /// Account state at a specific block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +63,16 @@ impl BlockInfo {
             base_fee_per_gas,
         }
     }
+
+    /// Derive the compact chain anchor represented by this canonical block.
+    pub fn anchor(&self) -> ChainAnchor {
+        ChainAnchor::new(
+            self.hash,
+            self.number,
+            self.state_root,
+            self.base_fee_per_gas,
+        )
+    }
 }
 
 /// Event emitted when a new block is added to the canonical chain.
@@ -112,6 +122,28 @@ pub struct ReorgEvent {
     pub removed: Vec<NewBlockEvent>,
     /// Blocks that were added (new chain), with newly confirmed nullifiers.
     pub added: Vec<NewBlockEvent>,
+}
+
+/// Ordered canonical chain event emitted by a backend.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChainEvent {
+    /// A new block became canonical.
+    NewBlock(NewBlockEvent),
+    /// The canonical chain reorganized.
+    Reorg(ReorgEvent),
+}
+
+/// Policy for choosing an anchor from an observed canonical chain view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AnchorPolicy {
+    /// Number of blocks to step back from the current canonical head.
+    pub confirmations: u64,
+}
+
+impl Default for AnchorPolicy {
+    fn default() -> Self {
+        Self { confirmations: 0 }
+    }
 }
 
 /// Block identifier - by hash or number.

@@ -9,7 +9,7 @@ use clap::Parser;
 #[cfg(feature = "mock")]
 use ghostpool_chain::MockChainProvider;
 #[cfg(feature = "mock")]
-use ghostpool_chain::{ChainNotifier, ChainProvider};
+use ghostpool_chain::{ChainEventSource, ChainProvider};
 #[cfg(feature = "mock")]
 use ghostpool_validator::Node;
 use ghostpool_validator::NodeConfig;
@@ -88,7 +88,8 @@ async fn main() -> eyre::Result<()> {
     {
         let backend = build_leaf_verifier(&config.proof)?;
         let chain = MockChainProvider::new(cli.initial_height);
-        run_node(config, chain, backend, shutdown).await?;
+        let event_source = Box::new(chain.chain_event_source());
+        run_node(config, chain, event_source, backend, shutdown).await?;
         info!("ghostpool node stopped");
         return Ok(());
     }
@@ -104,13 +105,14 @@ async fn main() -> eyre::Result<()> {
 async fn run_node<C>(
     config: NodeConfig,
     chain: Arc<C>,
+    event_source: Box<dyn ChainEventSource>,
     backend: Arc<dyn LeafVerifier>,
     shutdown: CancellationToken,
 ) -> eyre::Result<()>
 where
-    C: ChainProvider + ChainNotifier,
+    C: ChainProvider,
 {
-    let mut node = Node::new(config, chain, backend)?;
+    let mut node = Node::new(config, chain, event_source, backend)?;
     node.run(shutdown).await?;
     Ok(())
 }

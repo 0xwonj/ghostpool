@@ -8,14 +8,40 @@ license.workspace = true
 
 [features]
 default = []
-sp1 = []
+insecure = [
+    "dep:async-trait",
+    "dep:ghostpool-statement",
+    "dep:ghostpool-verifier-backends",
+    "ghostpool-verifier-backends/insecure",
+]
+sp1 = [
+    "dep:async-trait",
+    "dep:bincode",
+    "dep:ghostpool-sp1-leaf-types",
+    "dep:ghostpool-statement",
+    "dep:ghostpool-verifier-backends",
+    "dep:sp1-sdk",
+    "ghostpool-verifier-backends/sp1",
+]
+sp1-native-gnark = ["sp1", "sp1-sdk/native-gnark"]
 test-utils = []
 
 [dependencies]
 alloy-primitives.workspace = true
+async-trait = { workspace = true, optional = true }
+bincode = { workspace = true, optional = true }
 bytes.workspace = true
 ghostpool-primitives.workspace = true
 ghostpool-proof-types.workspace = true
 ghostpool-prover.workspace = true
+ghostpool-sp1-leaf-types = { workspace = true, optional = true }
+ghostpool-statement = { workspace = true, optional = true }
+ghostpool-verifier-backends = { workspace = true, optional = true }
 serde.workspace = true
+sp1-sdk = { workspace = true, optional = true }
 thiserror.workspace = true
+
+[dev-dependencies]
+ghostpool-verifier.workspace = true
+ghostpool-statement = { workspace = true, features = ["test-utils"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

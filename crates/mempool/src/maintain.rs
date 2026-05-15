@@ -19,8 +19,6 @@ use crate::traits::TransactionPool;
 /// Commands that can be sent to the maintenance task.
 #[derive(Debug)]
 pub enum MaintainCommand {
-    /// Update the block height.
-    SetBlockHeight(u64),
     /// Log current pool stats.
     LogStats,
 }
@@ -83,10 +81,6 @@ pub fn spawn_maintainer<P: TransactionPool>(
                 }
                 cmd = rx.recv() => {
                     match cmd {
-                        Some(MaintainCommand::SetBlockHeight(h)) => {
-                            pool.set_block_height(h);
-                            debug!(height = h, "height update applied");
-                        }
                         Some(MaintainCommand::LogStats) => {
                             let stats = pool.stats();
                             info!(
@@ -155,8 +149,6 @@ mod tests {
                 current_height: 100,
             }
         }
-
-        fn set_block_height(&self, _height: u64) {}
     }
 
     #[tokio::test]
@@ -173,11 +165,6 @@ mod tests {
         let handle = spawn_maintainer(Arc::new(MockPool), cancel, Duration::from_secs(60));
 
         handle.send(MaintainCommand::LogStats).await.unwrap();
-        handle
-            .send(MaintainCommand::SetBlockHeight(200))
-            .await
-            .unwrap();
-
         handle.shutdown(Duration::from_secs(2)).await;
     }
 }

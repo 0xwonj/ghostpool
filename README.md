@@ -65,6 +65,8 @@ flowchart LR
   application, and builder-safe handoff
 - `crates/validator`: sidecar node assembly, config, verifier backend
   selection, and HTTP RPC server
+- `crates/harness`: provider-injected production-like integration harness and
+  artifact generator
 
 ## Features
 
@@ -89,3 +91,30 @@ cargo check --workspace --all-targets
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-targets
 ```
+
+## Harness Artifacts
+
+Local deterministic production-like harness:
+
+```bash
+bash scripts/harness_local.sh
+```
+
+Or directly:
+
+```bash
+cargo run -p ghostpool-harness -- \
+  --backend local-synthetic \
+  --scenario encrypted-tx \
+  --workload single-tx \
+  --prover insecure-native \
+  --out target/harness/local-production-like
+```
+
+The generated bundle contains `manifest.json`, `summary.json`, `steps.jsonl`,
+`claims.json`, lifecycle JSONL files, and builder output records. The local
+backend uses deterministic in-process chain data and deterministic local ECIES
+randomness, but the scenario itself runs the real client preparation path, proof
+boundary, mempool admission, opening, builder handoff, and
+confirmed-nullifier filtering. Recorded, JSON-RPC, and Reth harness modes fail
+fast until their complete event/witness/opening lifecycles are implemented.

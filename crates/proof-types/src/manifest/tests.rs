@@ -15,6 +15,11 @@ fn default_encoding_hash() -> B256 {
 }
 
 fn test_sp1_manifest(mode: ProofMode, circuit_vk_hash: Option<B256>) -> ProofBackendManifest {
+    let trusted_setup = match mode {
+        ProofMode::Sp1Groth16 => TrustedSetupKind::CircuitSpecific,
+        ProofMode::Sp1Plonk => TrustedSetupKind::Universal,
+        _ => TrustedSetupKind::None,
+    };
     ProofBackendManifest {
         schema_version: PROOF_BACKEND_MANIFEST_SCHEMA_VERSION,
         backend_kind: ProofBackendKind::Sp1,
@@ -41,7 +46,7 @@ fn test_sp1_manifest(mode: ProofMode, circuit_vk_hash: Option<B256>) -> ProofBac
             admission_eligible: false,
             zero_knowledge: true,
             private_witness_to_validator: false,
-            trusted_setup: TrustedSetupKind::None,
+            trusted_setup,
             remote_prover: RemoteProverProfile::Unknown,
             dev_or_fake_modes_disabled: true,
             assumptions: "test".into(),
@@ -237,6 +242,41 @@ fn admission_eligible_manifests_reject_unsupported_encryption_binding_suite() {
 
     let err = manifest.validate_common_invariants().unwrap_err();
     assert!(err.contains("production encryption binding suite"));
+}
+
+#[test]
+fn admission_eligible_sp1_manifest_requires_declared_prover_profile() {
+    let mut manifest = test_sp1_manifest(ProofMode::Sp1Plonk, Some(B256::repeat_byte(0x44)));
+    manifest.security.admission_eligible = true;
+    manifest.encryption_binding_suite_id =
+        EncryptionBindingSuiteId::secp256k1_ecies_chacha20poly1305_sha256_v1();
+
+    let err = manifest.validate_common_invariants().unwrap_err();
+    assert!(err.contains("prover profile"));
+
+    manifest.security.remote_prover = RemoteProverProfile::LocalOnly;
+    manifest.validate_common_invariants().unwrap();
+}
+
+#[test]
+fn sp1_snark_modes_require_correct_trusted_setup_disclosure() {
+    let mut plonk = test_sp1_manifest(ProofMode::Sp1Plonk, Some(B256::repeat_byte(0x44)));
+    plonk.security.trusted_setup = TrustedSetupKind::CircuitSpecific;
+    assert!(
+        plonk
+            .validate_common_invariants()
+            .unwrap_err()
+            .contains("PLONK")
+    );
+
+    let mut groth16 = test_sp1_manifest(ProofMode::Sp1Groth16, Some(B256::repeat_byte(0x44)));
+    groth16.security.trusted_setup = TrustedSetupKind::Universal;
+    assert!(
+        groth16
+            .validate_common_invariants()
+            .unwrap_err()
+            .contains("Groth16")
+    );
 }
 
 #[test]

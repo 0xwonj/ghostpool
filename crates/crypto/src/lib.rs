@@ -5,6 +5,7 @@
 //! public input containers remain in `ghostpool-primitives`.
 
 mod dleq;
+mod encryption_binding;
 mod error;
 mod nullifier;
 
@@ -14,6 +15,11 @@ pub use dleq::prove_dleq_with_nonce;
 pub use dleq::{
     DleqProof, DleqStatement, PlaintextNullifierCertificate, dleq_statement, prove_dleq,
     verify_dleq,
+};
+pub use encryption_binding::{
+    ECIES_NONCE_LEN, ECIES_TRANSCRIPT_LEN, EciesTranscript,
+    SECP256K1_ECIES_CHACHA20POLY1305_SHA256_SCHEME_ID, ecies_decrypt, ecies_encrypt,
+    ecies_key_provider_id, ecies_transcript, parse_ecies_transcript, verify_ecies_binding,
 };
 pub use error::CryptoError;
 pub use nullifier::{

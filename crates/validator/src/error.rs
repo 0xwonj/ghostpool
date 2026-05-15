@@ -142,6 +142,10 @@ pub enum Error {
     #[error("node already running")]
     AlreadyRunning,
 
+    /// The configured chain event source ended unexpectedly.
+    #[error("chain event source exhausted")]
+    ChainEventSourceExhausted,
+
     /// Shutdown timed out.
     #[error("shutdown timed out")]
     ShutdownTimeout,

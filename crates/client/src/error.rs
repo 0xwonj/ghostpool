@@ -29,6 +29,22 @@ pub enum ClientError {
     #[error("encryption error: {0}")]
     Encryption(String),
 
+    /// Local transaction signing failed.
+    #[error("signing error: {0}")]
+    Signing(String),
+
+    /// Commitment-suite operation failed.
+    #[error(transparent)]
+    Commitment(#[from] ghostpool_commitments::CommitmentError),
+
+    /// Local cryptographic operation failed.
+    #[error(transparent)]
+    Crypto(#[from] ghostpool_crypto::CryptoError),
+
+    /// Native statement precheck failed.
+    #[error(transparent)]
+    Statement(#[from] ghostpool_statement::StatementError),
+
     /// Prover failed.
     #[error(transparent)]
     Prover(#[from] ghostpool_prover::ProverError),

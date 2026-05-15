@@ -25,6 +25,14 @@ pub enum Error {
     #[error("database error: {0}")]
     Database(String),
 
+    /// Invalid provider request or configuration.
+    #[error("invalid request: {0}")]
+    InvalidRequest(String),
+
+    /// External provider error.
+    #[error("provider error: {0}")]
+    Provider(String),
+
     /// Provider not initialized or unavailable.
     #[error("provider unavailable: {0}")]
     ProviderUnavailable(String),

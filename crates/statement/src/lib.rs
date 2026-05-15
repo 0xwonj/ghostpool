@@ -8,12 +8,17 @@ mod config;
 mod error;
 mod native;
 mod report;
+#[cfg(any(test, feature = "test-utils"))]
+pub mod test_utils;
 #[cfg(test)]
 mod tests;
 mod tx;
 mod witness;
 
-pub use config::{StatementConfig, StatementLimits};
+pub use config::{
+    DOMAIN_STATEMENT_LIMITS_HASH, StatementConfig, StatementLimits, encode_statement_limits,
+    statement_limits_hash,
+};
 pub use error::StatementError;
 pub use native::{NativeChecker, NativeStatementChecker};
 pub use report::StatementReport;

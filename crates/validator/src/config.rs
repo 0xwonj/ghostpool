@@ -510,6 +510,30 @@ max_connections = 50
     }
 
     #[test]
+    #[cfg(feature = "verifier-sp1")]
+    fn mainnet_config_accepts_domain_matched_sp1_manifest_shape() {
+        use bytes::Bytes;
+        use ghostpool_primitives::EncryptionBindingSuiteId;
+        use ghostpool_proof_types::ProofMode;
+
+        let cfg = NodeConfig::mainnet();
+        // Synthetic artifact hashes exercise domain/config policy only. This
+        // is not valid-proof or generated-artifact evidence.
+        let manifest = ghostpool_verifier_backends::sp1_production_admission_manifest_for_domain(
+            ProofMode::Sp1Plonk,
+            B256::repeat_byte(0x11),
+            B256::repeat_byte(0x22),
+            Bytes::copy_from_slice(cfg.domain.fork_ruleset_id.as_bytes()),
+            AdmissionDomainId::from_raw(cfg.domain.admission_domain_id),
+            EncryptionBindingSuiteId::secp256k1_ecies_chacha20poly1305_sha256_v1(),
+        )
+        .unwrap();
+
+        cfg.validate_proof_manifest(&manifest).unwrap();
+        cfg.pool.validate_proof_backend(&manifest).unwrap();
+    }
+
+    #[test]
     fn save_and_reload() {
         let cfg = NodeConfig {
             domain: DomainConfig {

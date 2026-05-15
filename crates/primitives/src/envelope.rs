@@ -6,11 +6,11 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::encoding::{
-    CanonicalEncode, encode_b256, encode_bytes, encode_u16, encode_u64, encode_u256,
+    CanonicalEncode, encode_b256, encode_bytes, encode_u8, encode_u16, encode_u64, encode_u256,
 };
 use crate::{
     CiphertextCommitment, LeafProof, NullifierIndex, PROTOCOL_VERSION, PayloadCommitment,
-    PublicMeta, TxCommit,
+    PublicMeta, PublicMetaCommitment, TxCommit,
 };
 
 /// Public encryption metadata needed to bind ciphertexts at admission time.
@@ -57,6 +57,40 @@ impl CanonicalEncode for EncryptionHeader {
         encode_b256(out, self.key_provider_id);
         encode_bytes(out, &self.key_id_or_epoch);
         encode_bytes(out, &self.public_encryption_transcript);
+    }
+}
+
+/// Public context that a verifiable encryption binding must authenticate.
+#[derive(Debug, Clone, Copy)]
+pub struct EncryptionBindingContext<'a> {
+    /// EVM chain ID.
+    pub chain_id: u64,
+    /// GhostPool protocol version.
+    pub protocol_version: u8,
+    /// Public encryption header.
+    pub encryption_header: &'a EncryptionHeader,
+    /// Public chain anchor.
+    pub anchor: &'a ChainAnchor,
+    /// Public metadata commitment.
+    pub public_meta_commitment: PublicMetaCommitment,
+    /// Slot nullifier index.
+    pub nullifier: NullifierIndex,
+    /// Hidden payload commitment.
+    pub payload_commitment: PayloadCommitment,
+}
+
+impl CanonicalEncode for EncryptionBindingContext<'_> {
+    fn encode(&self, out: &mut Vec<u8>) {
+        encode_u64(out, self.chain_id);
+        encode_u8(out, self.protocol_version);
+        encode_u16(out, self.encryption_header.scheme_id);
+        encode_b256(out, self.encryption_header.key_provider_id);
+        encode_bytes(out, &self.encryption_header.key_id_or_epoch);
+        encode_b256(out, self.anchor.block_hash);
+        encode_b256(out, self.anchor.state_root);
+        self.public_meta_commitment.encode(out);
+        self.nullifier.encode(out);
+        self.payload_commitment.encode(out);
     }
 }
 

@@ -15,6 +15,7 @@ alloy-primitives.workspace = true
 async-trait.workspace = true
 bytes.workspace = true
 ghostpool-commitments.workspace = true
+ghostpool-crypto.workspace = true
 ghostpool-primitives.workspace = true
 serde.workspace = true
 thiserror.workspace = true

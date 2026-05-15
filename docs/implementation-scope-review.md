@@ -303,9 +303,10 @@ Revised recommendation:
 
 ```text
 native checker first
--> SP1 PLONK/Groth16 implementation
+-> SP1 compressed integration as the first real zkVM artifact
+-> custom-circuit/Plonky3-style admission ZK backend for production claims
 -> RISC Zero comparison before paper evaluation
--> OpenVM or Plonky3 only after the statement stabilizes
+-> OpenVM only after the statement stabilizes
 ```
 
 ### Findings
@@ -325,8 +326,12 @@ Spec and evaluation should record:
 - verifier cost;
 - verifier implementation version.
 
-Default paper claim should use `SP1 PLONK` or clearly disclose Groth16 setup
-assumptions. `SP1 Groth16` can be reported as Ethereum gas optimized.
+Default Milestone 4 paper claim should use the real compressed SP1 artifact
+only as zkVM integration evidence. It must not claim zero-knowledge privacy or
+production admission. Admission-grade paper claims should move to the later
+custom-circuit/Plonky3-style backend, or to `SP1 PLONK`/`SP1 Groth16` only if
+those wrapped modes later produce valid local artifacts with their setup and
+performance assumptions disclosed.
 
 #### High: prover privacy is underspecified
 

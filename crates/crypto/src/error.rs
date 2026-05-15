@@ -41,4 +41,16 @@ pub enum CryptoError {
     /// Sender address derived from the public key does not match the slot address.
     #[error("DLEQ public key address does not match slot address")]
     AddressMismatch,
+
+    /// Encrypted-envelope binding transcript is malformed.
+    #[error("invalid encryption binding transcript")]
+    InvalidEncryptionTranscript,
+
+    /// Encrypted-envelope binding witness is malformed.
+    #[error("invalid encryption binding witness")]
+    InvalidEncryptionWitness,
+
+    /// Encrypted-envelope binding verification failed.
+    #[error("encryption binding verification failed")]
+    EncryptionBindingFailed,
 }

@@ -9,10 +9,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ghostpool_chain::{
-    BlockEventReceiver, BlockId, ChainAnchorProvider, ChainNotifier, ChainProvider,
-    ReorgEventReceiver,
-};
+use ghostpool_chain::{BlockId, ChainAnchorProvider, ChainEvent, ChainEventSource, ChainProvider};
 use ghostpool_mempool::GhostPool;
 use ghostpool_mempool::maintain::{MaintainHandle, spawn_maintainer};
 use ghostpool_verifier::LeafVerifier;
@@ -29,6 +26,7 @@ use crate::rpc;
 pub struct Node<C: ChainProvider> {
     pool: Arc<GhostPool>,
     chain: Arc<C>,
+    event_source: Box<dyn ChainEventSource>,
     config: NodeConfig,
     maintain: Option<MaintainHandle>,
 }
@@ -38,6 +36,7 @@ impl<C: ChainProvider> Node<C> {
     pub fn new(
         config: NodeConfig,
         chain: Arc<C>,
+        event_source: Box<dyn ChainEventSource>,
         leaf_verifier: Arc<dyn LeafVerifier>,
     ) -> crate::Result<Self> {
         let domain = config.domain_binding();
@@ -50,12 +49,10 @@ impl<C: ChainProvider> Node<C> {
             leaf_verifier,
         )?);
 
-        // Set initial height from chain
-        pool.set_block_height(chain.current_height());
-
         Ok(Self {
             pool,
             chain,
+            event_source,
             config,
             maintain: None,
         })
@@ -77,10 +74,10 @@ impl<C: ChainProvider> Node<C> {
     }
 }
 
-impl<C: ChainProvider + ChainNotifier> Node<C> {
+impl<C: ChainProvider> Node<C> {
     /// Start the node: spawn maintenance, RPC server, and enter the main loop.
     ///
-    /// Subscribes to chain events (new blocks, reorgs) and reacts accordingly.
+    /// Consumes ordered canonical chain events and reacts accordingly.
     /// Blocks until `shutdown` is cancelled or a fatal error occurs.
     /// All spawned tasks are joined on shutdown with a 5-second timeout.
     ///
@@ -111,29 +108,19 @@ impl<C: ChainProvider + ChainNotifier> Node<C> {
             shutdown.child_token(),
         );
 
-        // Subscribe to chain events
-        let mut block_rx = self.chain.subscribe_new_blocks();
-        let mut reorg_rx = self.chain.subscribe_reorgs();
         let mut run_error = None;
 
         // Main event loop
         loop {
             tokio::select! {
                 _ = shutdown.cancelled() => break,
-                event = block_rx.recv() => {
+                event = self.event_source.next_event() => {
                     match event {
-                        Ok(Some(event)) => self.handle_new_block(&event),
-                        Ok(None) => {}
-                        Err(err) => {
-                            run_error = Some(Error::from(err));
+                        Ok(Some(event)) => self.handle_chain_event(&event),
+                        Ok(None) => {
+                            run_error = Some(Error::ChainEventSourceExhausted);
                             break;
                         }
-                    }
-                }
-                event = reorg_rx.recv() => {
-                    match event {
-                        Ok(Some(event)) => self.handle_reorg(&event),
-                        Ok(None) => {}
                         Err(err) => {
                             run_error = Some(Error::from(err));
                             break;
@@ -161,44 +148,54 @@ impl<C: ChainProvider + ChainNotifier> Node<C> {
         Ok(())
     }
 
-    /// Handle a new canonical block event.
-    fn handle_new_block(&self, event: &ghostpool_chain::NewBlockEvent) {
-        let block = &event.block;
-        info!(
-            number = block.number,
-            hash = %block.hash,
-            confirmed = event.confirmed_nullifier_artifacts.len(),
-            "new block"
-        );
+    /// Handle one ordered canonical chain event.
+    fn handle_chain_event(&self, event: &ChainEvent) {
+        match event {
+            ChainEvent::NewBlock(block_event) => {
+                let block = &block_event.block;
+                info!(
+                    number = block.number,
+                    hash = %block.hash,
+                    confirmed = block_event.confirmed_nullifier_artifacts.len(),
+                    "new block"
+                );
 
-        if self.is_stale_new_block_event(event) {
-            warn!(
-                number = block.number,
-                hash = %block.hash,
-                "ignoring stale new-block event"
-            );
-            return;
+                if self.is_stale_new_block_event(block_event) {
+                    warn!(
+                        number = block.number,
+                        hash = %block.hash,
+                        "ignoring stale new-block event"
+                    );
+                    return;
+                }
+            }
+            ChainEvent::Reorg(reorg_event) => {
+                warn!(
+                    split_block = reorg_event.split_block,
+                    removed = reorg_event.removed.len(),
+                    added = reorg_event.added.len(),
+                    "chain reorg"
+                );
+            }
         }
 
-        if let Err(err) = self
-            .pool
-            .apply_new_block(&event.block, &event.confirmed_nullifier_artifacts)
-        {
-            warn!(error = %err, number = block.number, "failed to apply new block to pool");
-        }
-    }
-
-    /// Handle a chain reorganization event.
-    fn handle_reorg(&self, event: &ghostpool_chain::ReorgEvent) {
-        warn!(
-            split_block = event.split_block,
-            removed = event.removed.len(),
-            added = event.added.len(),
-            "chain reorg"
-        );
-
-        if let Err(err) = self.pool.apply_reorg(event) {
-            warn!(error = %err, split_block = event.split_block, "failed to apply reorg to pool");
+        if let Err(err) = self.pool.apply_chain_event(event) {
+            match event {
+                ChainEvent::NewBlock(event) => {
+                    warn!(
+                        error = %err,
+                        number = event.block.number,
+                        "failed to apply chain event to pool"
+                    );
+                }
+                ChainEvent::Reorg(event) => {
+                    warn!(
+                        error = %err,
+                        split_block = event.split_block,
+                        "failed to apply chain event to pool"
+                    );
+                }
+            }
         }
     }
 
@@ -233,13 +230,21 @@ mod tests {
         )
     }
 
+    fn new_test_node(chain: Arc<MockChainProvider>) -> Node<MockChainProvider> {
+        let event_source = Box::new(chain.chain_event_source());
+        Node::new(
+            NodeConfig::local(),
+            chain,
+            event_source,
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap()
+    }
+
     #[test]
     fn node_creation() {
         let chain = MockChainProvider::new(100);
-        let backend = Arc::new(InsecureFixtureVerifier::new());
-        let config = NodeConfig::local();
-
-        let node = Node::new(config, chain, backend).unwrap();
+        let node = new_test_node(chain);
 
         assert_eq!(node.pool().stats().current_height, 100);
     }
@@ -247,10 +252,7 @@ mod tests {
     #[tokio::test]
     async fn node_shutdown() {
         let chain = MockChainProvider::new(50);
-        let backend = Arc::new(InsecureFixtureVerifier::new());
-        let config = NodeConfig::local();
-
-        let mut node = Node::new(config, chain, backend).unwrap();
+        let mut node = new_test_node(chain);
         let shutdown = CancellationToken::new();
 
         let cancel = shutdown.clone();
@@ -265,10 +267,7 @@ mod tests {
     #[tokio::test]
     async fn double_start_rejected() {
         let chain = MockChainProvider::new(50);
-        let backend = Arc::new(InsecureFixtureVerifier::new());
-        let config = NodeConfig::local();
-
-        let mut node = Node::new(config, chain, backend).unwrap();
+        let mut node = new_test_node(chain);
         let shutdown = CancellationToken::new();
 
         let cancel = shutdown.clone();
@@ -306,10 +305,7 @@ mod tests {
     #[tokio::test]
     async fn node_handles_new_block() {
         let chain = MockChainProvider::new(100);
-        let backend = Arc::new(InsecureFixtureVerifier::new());
-        let config = NodeConfig::local();
-
-        let mut node = Node::new(config, chain.clone(), backend).unwrap();
+        let mut node = new_test_node(chain.clone());
         let shutdown = CancellationToken::new();
 
         let chain_ref = chain.clone();
@@ -319,7 +315,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(30)).await;
 
             // Emit a new block
-            chain_ref.emit_block(NewBlockEvent {
+            chain_ref.emit_event(ChainEvent::NewBlock(NewBlockEvent {
                 block: BlockInfo::new(
                     101,
                     B256::repeat_byte(0x01),
@@ -329,7 +325,7 @@ mod tests {
                     alloy_primitives::U256::from(10),
                 ),
                 confirmed_nullifier_artifacts: vec![],
-            });
+            }));
 
             tokio::time::sleep(Duration::from_millis(30)).await;
             cancel.cancel();
@@ -342,10 +338,7 @@ mod tests {
     #[tokio::test]
     async fn node_handles_block_with_confirmations() {
         let chain = MockChainProvider::new(100);
-        let backend = Arc::new(InsecureFixtureVerifier::new());
-        let config = NodeConfig::local();
-
-        let mut node = Node::new(config, chain.clone(), backend).unwrap();
+        let mut node = new_test_node(chain.clone());
         let shutdown = CancellationToken::new();
 
         let nullifier_bytes = B256::repeat_byte(0xAA);
@@ -355,7 +348,7 @@ mod tests {
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(30)).await;
 
-            chain_ref.emit_block(NewBlockEvent {
+            chain_ref.emit_event(ChainEvent::NewBlock(NewBlockEvent {
                 block: BlockInfo::new(
                     101,
                     B256::repeat_byte(0x01),
@@ -367,7 +360,7 @@ mod tests {
                 confirmed_nullifier_artifacts: vec![confirmed_artifact(NullifierIndex::from_raw(
                     nullifier_bytes,
                 ))],
-            });
+            }));
 
             tokio::time::sleep(Duration::from_millis(30)).await;
             cancel.cancel();
@@ -383,10 +376,7 @@ mod tests {
     #[tokio::test]
     async fn node_handles_reorg() {
         let chain = MockChainProvider::new(100);
-        let backend = Arc::new(InsecureFixtureVerifier::new());
-        let config = NodeConfig::local();
-
-        let mut node = Node::new(config, chain.clone(), backend).unwrap();
+        let mut node = new_test_node(chain.clone());
         let pool = Arc::clone(node.pool());
 
         // Pre-mark a nullifier as confirmed
@@ -402,11 +392,8 @@ mod tests {
             ),
             confirmed_nullifier_artifacts: vec![confirmed_artifact(confirmed_nullifier)],
         };
-        pool.apply_new_block(
-            &removed_block.block,
-            &removed_block.confirmed_nullifier_artifacts,
-        )
-        .unwrap();
+        pool.apply_chain_event(&ChainEvent::NewBlock(removed_block.clone()))
+            .unwrap();
         assert!(pool.is_confirmed(&confirmed_nullifier));
 
         let shutdown = CancellationToken::new();
@@ -416,7 +403,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(30)).await;
 
             // Emit a reorg that unconfirms the nullifier
-            chain_ref.emit_reorg(ReorgEvent {
+            chain_ref.emit_event(ChainEvent::Reorg(ReorgEvent {
                 split_block: 98,
                 removed: vec![
                     NewBlockEvent {
@@ -443,7 +430,7 @@ mod tests {
                     ),
                     confirmed_nullifier_artifacts: vec![],
                 }],
-            });
+            }));
 
             tokio::time::sleep(Duration::from_millis(30)).await;
             cancel.cancel();
@@ -460,10 +447,7 @@ mod tests {
     #[test]
     fn stale_block_event_after_reorg_is_ignored() {
         let chain = MockChainProvider::new(100);
-        let backend = Arc::new(InsecureFixtureVerifier::new());
-        let config = NodeConfig::local();
-
-        let node = Node::new(config, chain.clone(), backend).unwrap();
+        let node = new_test_node(chain.clone());
         let old_nullifier = NullifierIndex::from_raw(B256::repeat_byte(0xAA));
         let new_nullifier = NullifierIndex::from_raw(B256::repeat_byte(0xBB));
         let old_block = NewBlockEvent {
@@ -489,13 +473,13 @@ mod tests {
             confirmed_nullifier_artifacts: vec![confirmed_artifact(new_nullifier)],
         };
 
-        chain.emit_block(old_block.clone());
-        chain.emit_reorg(ReorgEvent {
+        chain.emit_event(ChainEvent::NewBlock(old_block.clone()));
+        chain.emit_event(ChainEvent::Reorg(ReorgEvent {
             split_block: 100,
             removed: vec![old_block.clone()],
             added: vec![new_block],
-        });
-        node.handle_reorg(&ReorgEvent {
+        }));
+        node.handle_chain_event(&ChainEvent::Reorg(ReorgEvent {
             split_block: 100,
             removed: vec![old_block.clone()],
             added: vec![NewBlockEvent {
@@ -509,11 +493,11 @@ mod tests {
                 ),
                 confirmed_nullifier_artifacts: vec![confirmed_artifact(new_nullifier)],
             }],
-        });
+        }));
         assert!(node.pool().is_confirmed(&new_nullifier));
         assert!(!node.pool().is_confirmed(&old_nullifier));
 
-        node.handle_new_block(&old_block);
+        node.handle_chain_event(&ChainEvent::NewBlock(old_block));
 
         assert!(node.pool().is_confirmed(&new_nullifier));
         assert!(!node.pool().is_confirmed(&old_nullifier));

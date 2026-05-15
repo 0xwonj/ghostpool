@@ -29,6 +29,6 @@ ghostpool-opening = { workspace = true, features = ["test-utils"] }
 ghostpool-primitives = { workspace = true, features = ["test-utils"] }
 ghostpool-commitments = { workspace = true, features = ["test-utils"] }
 ghostpool-chain = { workspace = true, features = ["test-utils"] }
-ghostpool-verifier-backends = { workspace = true, features = ["test-utils"] }
+ghostpool-verifier-backends = { workspace = true, features = ["sp1", "test-utils"] }
 tokio = { workspace = true, features = ["test-util", "macros"] }
 proptest.workspace = true

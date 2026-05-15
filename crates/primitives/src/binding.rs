@@ -29,6 +29,9 @@ pub const DEFAULT_ENCRYPTION_BINDING_SUITE_ID: &[u8] =
 /// Explicit fixture-only encryption binding suite identifier.
 pub const FIXTURE_ENCRYPTION_BINDING_SUITE_ID: &[u8] =
     b"ghostpool/encryption-binding/insecure-fixture-test-only/v1";
+/// Production secp256k1 ECIES encrypted-envelope binding suite.
+pub const SECP256K1_ECIES_CHACHA20POLY1305_SHA256_ENCRYPTION_BINDING_SUITE_ID: &[u8] =
+    b"ghostpool/encryption-binding/secp256k1-ecies-chacha20poly1305-sha256/v1";
 
 /// Configured GhostPool admission-domain identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -219,6 +222,13 @@ impl EncryptionBindingSuiteId {
         Self(Bytes::from_static(FIXTURE_ENCRYPTION_BINDING_SUITE_ID))
     }
 
+    /// Production secp256k1 ECIES encrypted-envelope binding suite.
+    pub fn secp256k1_ecies_chacha20poly1305_sha256_v1() -> Self {
+        Self(Bytes::from_static(
+            SECP256K1_ECIES_CHACHA20POLY1305_SHA256_ENCRYPTION_BINDING_SUITE_ID,
+        ))
+    }
+
     /// Create an identifier from bytes.
     pub fn from_bytes(bytes: impl Into<Bytes>) -> Self {
         Self(bytes.into())
@@ -249,9 +259,14 @@ impl EncryptionBindingSuiteId {
         self.as_bytes() == FIXTURE_ENCRYPTION_BINDING_SUITE_ID
     }
 
+    /// Whether this is the production secp256k1 ECIES suite.
+    pub fn is_secp256k1_ecies_chacha20poly1305_sha256_v1(&self) -> bool {
+        self.as_bytes() == SECP256K1_ECIES_CHACHA20POLY1305_SHA256_ENCRYPTION_BINDING_SUITE_ID
+    }
+
     /// Whether this suite is supported for production admission.
     pub fn is_admission_supported(&self) -> bool {
-        false
+        self.is_secp256k1_ecies_chacha20poly1305_sha256_v1()
     }
 }
 

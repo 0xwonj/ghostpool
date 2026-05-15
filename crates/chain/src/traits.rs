@@ -10,12 +10,68 @@
 //! # Implementations
 //!
 //! - `MockChainProvider` (test-utils feature): In-memory mock for testing
-//! - `RethDbProvider` (reth-db feature): Reads from reth's MDBX database
+//! - `ethereum::LocalSyntheticChainProvider` (local-synthetic feature): synthetic state
+//!   with Ethereum account trie rules
+//! - `ethereum::JsonRpcChainProvider` (json-rpc feature): exact-block RPC anchors and
+//!   account proofs
+//! - `ethereum::RethChainProvider` (reth feature): Reads from reth's MDBX database
 
 use alloy_primitives::{Address, B256};
+use async_trait::async_trait;
+use ghostpool_primitives::ChainAnchor;
+use ghostpool_statement::AccountProofWitness;
 
 use crate::error::Result;
-use crate::types::{AccountState, BlockId, BlockInfo, NewBlockEvent, ReorgEvent};
+use crate::types::{AccountState, BlockId, BlockInfo, ChainEvent};
+
+/// Request for an exact-block Ethereum account proof.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountProofAtRequest {
+    /// Expected EVM chain ID.
+    pub chain_id: u64,
+    /// Account address to prove.
+    pub address: Address,
+    /// Exact block anchor. Providers must use `anchor.block_hash`.
+    pub anchor: ChainAnchor,
+}
+
+impl AccountProofAtRequest {
+    /// Validate exact-block account proof requirements.
+    pub fn validate_exact_block(&self) -> Result<()> {
+        if self.chain_id == 0 {
+            return Err(crate::Error::InvalidRequest(
+                "chain_id must be nonzero".into(),
+            ));
+        }
+        if self.anchor.block_hash == B256::ZERO {
+            return Err(crate::Error::InvalidRequest(
+                "anchor block_hash must be nonzero".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Provider for exact-block Ethereum account proofs.
+///
+/// This is chain-owned because the proof must come from the same state trie as
+/// the selected block anchor. Client code may wrap this trait to satisfy its
+/// private witness provider boundary.
+#[async_trait]
+pub trait AccountProofProvider: Send + Sync + 'static {
+    /// Fetch or generate an account proof for the exact anchor block.
+    async fn account_proof_at(
+        &self,
+        request: &AccountProofAtRequest,
+    ) -> Result<AccountProofWitness>;
+}
+
+/// Object-safe ordered source of canonical chain events.
+#[async_trait]
+pub trait ChainEventSource: Send {
+    /// Return the next canonical event, or `None` when a finite replay stream is exhausted.
+    async fn next_event(&mut self) -> Result<Option<ChainEvent>>;
+}
 
 /// Read-only provider for chain/block data.
 ///
@@ -149,55 +205,6 @@ pub trait StateProvider: Send + Sync + 'static {
     /// - Block is not in the canonical chain
     fn has_state(&self, at_block: BlockId) -> Result<bool>;
 }
-
-/// Notifier for chain events.
-///
-/// Provides subscriptions to chain events (new blocks, reorgs).
-/// The pool uses these to:
-/// - Update block height
-/// - Process confirmed nullifiers by canonical block identity
-/// - Handle reorgs by rolling back removed block confirmations
-pub trait ChainNotifier: Send + Sync + 'static {
-    /// The receiver type for new block events.
-    type BlockReceiver: BlockEventReceiver;
-
-    /// The receiver type for reorg events.
-    type ReorgReceiver: ReorgEventReceiver;
-
-    /// Subscribe to new canonical blocks.
-    ///
-    /// The receiver will get events for each new block added to the canonical chain.
-    fn subscribe_new_blocks(&self) -> Self::BlockReceiver;
-
-    /// Subscribe to chain reorganizations.
-    ///
-    /// The receiver will get events when the canonical chain changes due to a reorg.
-    fn subscribe_reorgs(&self) -> Self::ReorgReceiver;
-}
-
-/// Receiver for new block events.
-pub trait BlockEventReceiver: Send + 'static {
-    /// Receive the next block event.
-    ///
-    /// Returns `None` if the channel is closed.
-    fn recv(&mut self) -> impl std::future::Future<Output = Result<Option<NewBlockEvent>>> + Send;
-}
-
-/// Receiver for reorg events.
-pub trait ReorgEventReceiver: Send + 'static {
-    /// Receive the next reorg event.
-    ///
-    /// Returns `None` if the channel is closed.
-    fn recv(&mut self) -> impl std::future::Future<Output = Result<Option<ReorgEvent>>> + Send;
-}
-
-/// Combined trait for chain access (provider + state + notifier).
-///
-/// Most components that need chain access will use this combined trait.
-pub trait ChainAccess: ChainProvider + StateProvider + ChainNotifier {}
-
-// Blanket implementation
-impl<T> ChainAccess for T where T: ChainProvider + StateProvider + ChainNotifier {}
 
 /// Extension trait for synchronous chain operations.
 ///

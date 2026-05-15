@@ -7,7 +7,7 @@ use ghostpool_primitives::{
 
 use super::{
     PROOF_BACKEND_MANIFEST_SCHEMA_VERSION, ProgramIdentity, ProofBackendKind, ProofBackendManifest,
-    ProofMode, SecurityProfile, TrustedSetupKind,
+    ProofMode, RemoteProverProfile, SecurityProfile, TrustedSetupKind,
 };
 use crate::journal::{RISC0_JOURNAL_DOMAIN, backend_journal_schema_hash};
 use crate::proof_data::{RISC0_RECEIPT_ENVELOPE_ID, SP1_PROOF_ENVELOPE_ID};
@@ -254,7 +254,26 @@ fn ensure_sp1_mode_security(mode: &ProofMode, security: &SecurityProfile) -> Res
             ensure_security(security, false, false, false, true, "SP1 compressed")
         }
         ProofMode::Sp1Groth16 | ProofMode::Sp1Plonk => {
-            ensure_zk_backend_security(security, "SP1 SNARK")
+            ensure_zk_backend_security(security, "SP1 SNARK")?;
+            match (mode, &security.trusted_setup) {
+                (ProofMode::Sp1Groth16, TrustedSetupKind::CircuitSpecific)
+                | (ProofMode::Sp1Plonk, TrustedSetupKind::Universal) => {}
+                (ProofMode::Sp1Groth16, _) => {
+                    return Err("SP1 Groth16 must declare circuit-specific trusted setup".into());
+                }
+                (ProofMode::Sp1Plonk, _) => {
+                    return Err("SP1 PLONK must declare universal trusted setup".into());
+                }
+                _ => unreachable!("matched SP1 SNARK modes above"),
+            }
+            if security.admission_eligible
+                && matches!(security.remote_prover, RemoteProverProfile::Unknown)
+            {
+                return Err(
+                    "SP1 admission manifests must disclose local or remote prover profile".into(),
+                );
+            }
+            Ok(())
         }
         _ => Err("invalid SP1 proof mode".into()),
     }

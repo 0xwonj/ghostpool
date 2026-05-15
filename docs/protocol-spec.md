@@ -680,8 +680,10 @@ The encrypted-envelope binding relation takes `encryption_header`,
 `ciphertext`, scheme witness bytes, anchor, nullifier index, payload commitment,
 and public metadata commitment, then recomputes or verifies
 `ciphertext_commitment` under the configured suite. Unsupported production
-binding suites fail closed. The current repository has only an explicit
-fixture/test binding path; it is not production encryption evidence.
+binding suites fail closed. Milestone 4 targets
+`ghostpool/encryption-binding/secp256k1-ecies-chacha20poly1305-sha256/v1` as the
+first production-admission suite; fixture/test binding remains development-only
+and is not production encryption evidence.
 
 ## 10. Encrypted Opening Adapter
 
@@ -700,9 +702,8 @@ ciphertext_commitment ==
 This binds ciphertext bytes, the public encryption transcript, and the public
 GhostPool context. This public check alone does not prove that the ciphertext
 decrypts to the payload committed inside the leaf proof; the leaf statement must
-also enforce the configured encryption binding suite. Until a production suite
-exists, production binding remains fail-closed and fixture bindings are
-test-only.
+also enforce the configured encryption binding suite. Production admission
+requires a supported production suite; fixture bindings are test-only.
 
 ### 10.2 Decryption-Time Opening
 

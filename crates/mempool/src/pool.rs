@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
-use ghostpool_chain::{BlockInfo, ChainAnchorProvider, ReorgEvent};
+use ghostpool_chain::{BlockInfo, ChainAnchorProvider, ChainEvent, ReorgEvent};
 use ghostpool_commitments::CommitmentSuite;
 use ghostpool_opening::{
     DecryptionTranscript, LifecycleStamp, OpeningAdapter, OpeningState, open_and_authenticate,
@@ -262,15 +262,17 @@ impl GhostPool {
         }
     }
 
-    /// Update the current block height.
-    ///
-    /// Called by the validator when a new block arrives.
-    pub fn set_block_height(&self, height: u64) {
-        self.current_height.store(height, Ordering::Release);
+    /// Apply an ordered canonical chain event to pool lifecycle state.
+    pub fn apply_chain_event(&self, event: &ChainEvent) -> Result<()> {
+        match event {
+            ChainEvent::NewBlock(event) => {
+                self.record_canonical_block(&event.block, &event.confirmed_nullifier_artifacts)
+            }
+            ChainEvent::Reorg(event) => self.record_canonical_reorg(event),
+        }
     }
 
-    /// Apply a canonical block event to pool lifecycle state.
-    pub fn apply_new_block(
+    fn record_canonical_block(
         &self,
         block: &BlockInfo,
         confirmed_artifacts: &[ConfirmedNullifierArtifact],
@@ -295,8 +297,7 @@ impl GhostPool {
         Ok(())
     }
 
-    /// Apply a canonical reorg event to pool lifecycle state.
-    pub fn apply_reorg(&self, event: &ReorgEvent) -> Result<()> {
+    fn record_canonical_reorg(&self, event: &ReorgEvent) -> Result<()> {
         let mut confirmed = self.confirmed.write();
         let mut next_confirmed = confirmed.clone();
         let removed_blocks: Vec<BlockInfo> = event
@@ -439,10 +440,6 @@ impl TransactionPool for GhostPool {
     fn stats(&self) -> PoolStats {
         self.stats()
     }
-
-    fn set_block_height(&self, height: u64) {
-        self.set_block_height(height)
-    }
 }
 
 #[cfg(test)]
@@ -450,7 +447,7 @@ mod tests {
     use super::*;
     use alloy_primitives::{B256, U256};
     use ghostpool_chain::{
-        BlockInfo, ChainAnchorProvider, MockChainProvider, NewBlockEvent, ReorgEvent,
+        BlockInfo, ChainAnchorProvider, ChainEvent, MockChainProvider, NewBlockEvent, ReorgEvent,
     };
     use ghostpool_commitments::{CiphertextCommitmentInput, Keccak256WireV1, TxCommitInput};
     use ghostpool_opening::{DecryptionTranscript, EchoOpeningAdapter, OpeningState};
@@ -560,6 +557,21 @@ mod tests {
         )
     }
 
+    fn apply_block_event(
+        pool: &GhostPool,
+        block: BlockInfo,
+        confirmed_artifacts: &[ConfirmedNullifierArtifact],
+    ) -> Result<()> {
+        pool.apply_chain_event(&ChainEvent::NewBlock(NewBlockEvent::new(
+            block,
+            confirmed_artifacts.to_vec(),
+        )))
+    }
+
+    fn apply_chain_reorg(pool: &GhostPool, event: ReorgEvent) -> Result<()> {
+        pool.apply_chain_event(&ChainEvent::Reorg(event))
+    }
+
     fn plaintext_confirmed_artifact(
         domain: &DomainBinding,
         nullifier: NullifierIndex,
@@ -651,7 +663,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn apply_new_block_confirms_nullifier() {
+    async fn chain_event_confirms_nullifier() {
         let domain = test_domain();
         let pool = GhostPool::new(
             test_config(),
@@ -668,8 +680,9 @@ mod tests {
             .unwrap();
         assert_eq!(pool.stats().verified_count, 1);
 
-        pool.apply_new_block(
-            &BlockInfo::new(
+        apply_block_event(
+            &pool,
+            BlockInfo::new(
                 101,
                 B256::repeat_byte(0x01),
                 B256::ZERO,
@@ -709,8 +722,9 @@ mod tests {
             .await
             .unwrap();
 
-        pool.apply_new_block(
-            &BlockInfo::new(
+        apply_block_event(
+            &pool,
+            BlockInfo::new(
                 101,
                 B256::repeat_byte(0x01),
                 B256::ZERO,
@@ -741,8 +755,8 @@ mod tests {
         artifact.chain_id = 1;
 
         let err = pool
-            .apply_new_block(
-                &BlockInfo::new(
+            .apply_chain_event(&ChainEvent::NewBlock(NewBlockEvent::new(
+                BlockInfo::new(
                     101,
                     B256::repeat_byte(0x01),
                     B256::ZERO,
@@ -750,8 +764,8 @@ mod tests {
                     1_001,
                     U256::from(10),
                 ),
-                &[artifact],
-            )
+                vec![artifact],
+            )))
             .unwrap_err();
 
         assert!(matches!(
@@ -779,8 +793,8 @@ mod tests {
         artifact.source_kind = ConfirmedNullifierSourceKind::ExternalDomainArtifact;
 
         let err = pool
-            .apply_new_block(
-                &BlockInfo::new(
+            .apply_chain_event(&ChainEvent::NewBlock(NewBlockEvent::new(
+                BlockInfo::new(
                     101,
                     B256::repeat_byte(0x01),
                     B256::ZERO,
@@ -788,8 +802,8 @@ mod tests {
                     1_001,
                     U256::from(10),
                 ),
-                &[artifact],
-            )
+                vec![artifact],
+            )))
             .unwrap_err();
 
         assert!(matches!(
@@ -816,8 +830,9 @@ mod tests {
         let nullifier = envelope.nullifier();
         pool.admission.process(&envelope, &pool).await.unwrap();
 
-        pool.apply_new_block(
-            &BlockInfo::new(
+        apply_block_event(
+            &pool,
+            BlockInfo::new(
                 101,
                 B256::repeat_byte(0x01),
                 B256::ZERO,
@@ -1010,8 +1025,9 @@ mod tests {
         )
         .await
         .unwrap();
-        pool.apply_new_block(
-            &BlockInfo::new(
+        apply_block_event(
+            &pool,
+            BlockInfo::new(
                 101,
                 B256::repeat_byte(0x01),
                 B256::ZERO,
@@ -1115,7 +1131,6 @@ mod tests {
             Arc::new(InsecureFixtureVerifier::new()),
         )
         .unwrap();
-        pool.set_block_height(100);
 
         let envelope = make_valid_envelope(&domain, 0x01, 100);
         let nullifier = envelope.nullifier();
@@ -1172,15 +1187,22 @@ mod tests {
             confirmed_nullifier_artifacts: vec![confirmed_artifact(&domain, new_nullifier)],
         };
 
-        pool.apply_new_block(&old_block.block, &old_block.confirmed_nullifier_artifacts)
-            .unwrap();
+        apply_block_event(
+            &pool,
+            old_block.block.clone(),
+            &old_block.confirmed_nullifier_artifacts,
+        )
+        .unwrap();
         assert!(pool.is_confirmed(&old_nullifier));
 
-        pool.apply_reorg(&ReorgEvent {
-            split_block: 100,
-            removed: vec![old_block],
-            added: vec![new_block],
-        })
+        apply_chain_reorg(
+            &pool,
+            ReorgEvent {
+                split_block: 100,
+                removed: vec![old_block],
+                added: vec![new_block],
+            },
+        )
         .unwrap();
 
         assert!(!pool.is_confirmed(&old_nullifier));
@@ -1219,19 +1241,21 @@ mod tests {
             1_001,
             U256::from(10),
         );
-        pool.apply_new_block(
-            &removed_block.block,
+        apply_block_event(
+            &pool,
+            removed_block.block.clone(),
             &removed_block.confirmed_nullifier_artifacts,
         )
         .unwrap();
-        pool.apply_new_block(
-            &existing_conflict_block,
+        apply_block_event(
+            &pool,
+            existing_conflict_block,
             &[confirmed_artifact(&domain, conflicting_nullifier)],
         )
         .unwrap();
 
         let err = pool
-            .apply_reorg(&ReorgEvent {
+            .apply_chain_event(&ChainEvent::Reorg(ReorgEvent {
                 split_block: 99,
                 removed: vec![removed_block],
                 added: vec![NewBlockEvent {
@@ -1248,7 +1272,7 @@ mod tests {
                         conflicting_nullifier,
                     )],
                 }],
-            })
+            }))
             .unwrap_err();
 
         assert!(matches!(
@@ -1271,8 +1295,9 @@ mod tests {
         )
         .unwrap();
         let nullifier = NullifierIndex::from_raw(B256::repeat_byte(0x01));
-        pool.apply_new_block(
-            &BlockInfo::new(
+        apply_block_event(
+            &pool,
+            BlockInfo::new(
                 101,
                 B256::repeat_byte(0x11),
                 B256::ZERO,
@@ -1285,8 +1310,8 @@ mod tests {
         .unwrap();
 
         let err = pool
-            .apply_new_block(
-                &BlockInfo::new(
+            .apply_chain_event(&ChainEvent::NewBlock(NewBlockEvent::new(
+                BlockInfo::new(
                     102,
                     B256::repeat_byte(0x12),
                     B256::ZERO,
@@ -1294,8 +1319,8 @@ mod tests {
                     1_002,
                     U256::from(10),
                 ),
-                &[confirmed_artifact(&domain, nullifier)],
-            )
+                vec![confirmed_artifact(&domain, nullifier)],
+            )))
             .unwrap_err();
 
         assert!(matches!(
@@ -1324,8 +1349,9 @@ mod tests {
         let old = NullifierIndex::from_raw(B256::repeat_byte(0x01));
         let retained = NullifierIndex::from_raw(B256::repeat_byte(0x02));
 
-        pool.apply_new_block(
-            &BlockInfo::new(
+        apply_block_event(
+            &pool,
+            BlockInfo::new(
                 100,
                 B256::repeat_byte(0x10),
                 B256::ZERO,
@@ -1336,8 +1362,9 @@ mod tests {
             &[confirmed_artifact(&domain, old)],
         )
         .unwrap();
-        pool.apply_new_block(
-            &BlockInfo::new(
+        apply_block_event(
+            &pool,
+            BlockInfo::new(
                 104,
                 B256::repeat_byte(0x14),
                 B256::ZERO,
@@ -1350,8 +1377,9 @@ mod tests {
         .unwrap();
         assert!(pool.is_confirmed(&old));
 
-        pool.apply_new_block(
-            &BlockInfo::new(
+        apply_block_event(
+            &pool,
+            BlockInfo::new(
                 105,
                 B256::repeat_byte(0x15),
                 B256::ZERO,
@@ -1434,22 +1462,6 @@ mod tests {
             .unwrap_err();
 
         assert!(matches!(err, crate::Error::StaleOpening { .. }));
-    }
-
-    #[tokio::test]
-    async fn set_block_height() {
-        let domain = test_domain();
-        let pool = GhostPool::new(
-            test_config(),
-            domain,
-            mock_chain(B256::repeat_byte(0xFF)),
-            Arc::new(InsecureFixtureVerifier::new()),
-        )
-        .unwrap();
-
-        assert_eq!(pool.stats().current_height, 100);
-        pool.set_block_height(100);
-        assert_eq!(pool.stats().current_height, 100);
     }
 
     #[tokio::test]

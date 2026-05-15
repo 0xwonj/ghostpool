@@ -30,10 +30,10 @@ Not implemented here:
 - real encrypted proving or client witness flow.
 
 The selected Milestone 3 event boundary is a deterministic sidecar artifact
-stream represented by `ChainNotifier` events carrying
-`ConfirmedNullifierArtifact` values. Reth DB polling remains anchor-only and
-does not implement `ChainNotifier` until a real extractor and total-order event
-stream exist.
+stream represented by ordered `ChainEvent` values carrying
+`ConfirmedNullifierArtifact` values. Reth DB access remains anchor-only and
+does not expose a `ChainEventSource` until a real extractor and total-order
+event stream exist.
 
 ## Artifact Types
 

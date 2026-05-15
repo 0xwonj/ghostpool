@@ -11,10 +11,12 @@ members = [
     "crates/verifier-backends",
     "crates/prover",
     "crates/prover-backends",
+    "crates/prover-backends/sp1-leaf-types",
     "crates/client",
     "crates/chain",
     "crates/mempool",
     "crates/validator",
+    "crates/harness",
     "crates/prover-backends/guests/sp1-leaf",
 ]
 
@@ -34,6 +36,7 @@ ghostpool-commitments = { path = "crates/commitments" }
 ghostpool-crypto = { path = "crates/crypto" }
 ghostpool-statement = { path = "crates/statement" }
 ghostpool-proof-types = { path = "crates/proof-types" }
+ghostpool-sp1-leaf-types = { path = "crates/prover-backends/sp1-leaf-types" }
 ghostpool-opening = { path = "crates/opening" }
 ghostpool-verifier = { path = "crates/verifier" }
 ghostpool-verifier-backends = { path = "crates/verifier-backends" }
@@ -43,6 +46,7 @@ ghostpool-client = { path = "crates/client" }
 ghostpool-chain = { path = "crates/chain" }
 ghostpool-mempool = { path = "crates/mempool" }
 ghostpool-validator = { path = "crates/validator" }
+ghostpool-harness = { path = "crates/harness" }
 
 # Alloy - Ethereum Primitives
 alloy-primitives = { version = "1", default-features = false, features = [
@@ -68,6 +72,8 @@ dashmap = "6"
 
 # Cryptography
 sha2 = "0.10"
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
+hkdf = "0.12"
 k256 = { version = "0.13", features = ["arithmetic", "ecdsa", "hash2curve"] }
 elliptic-curve = { version = "0.13", features = ["hash2curve"] }
 rand = "0.10"
@@ -81,12 +87,17 @@ risc0-zkvm = { version = "=3.0.5", default-features = false, features = [
     "disable-dev-mode",
 ] }
 sp1-verifier = { version = "=6.2.0", default-features = false }
+sp1-sdk = { version = "=6.2.0", default-features = false }
+sp1-zkvm = { version = "=6.2.0" }
+sp1-primitives = { version = "=6.2.0", default-features = false }
+slop-algebra = "6.2.0"
 
 # Serialization
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 bytes = "1"
 rmp-serde = "1"
+bincode = "1"
 
 # Error Handling
 thiserror = "2"
