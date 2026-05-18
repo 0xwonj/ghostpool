@@ -10,6 +10,15 @@ The contract is intentionally conservative. A claim is not paper-usable unless
 it maps to a concrete test, benchmark, manifest, artifact, or explicit
 limitation.
 
+Paper-facing experiment definitions live in
+[`paper-experiment-plan.md`](./paper-experiment-plan.md). That document defines
+which experiments should be run, how harness results should be labeled, and
+which limitations must appear with each result.
+
+The ideal harness control, measurement, artifact, and claim-audit surface for
+those experiments is defined in
+[`paper-experiment-harness-design.md`](./paper-experiment-harness-design.md).
+
 ## Status Labels
 
 | Status | Meaning |
@@ -26,7 +35,7 @@ limitation.
 | Claim or capability | Status | Current evidence | Paper use | Next owner |
 | --- | --- | --- | --- | --- |
 | Production-shaped encrypted admission pipeline | Implemented and tested | `ghostpool-mempool` admission checks domain, commitments, nullifier state, freshness, and proof reports. Tests are fixture-backed. | Architecture claim only; not ZK performance evidence. | Milestone 2 |
-| Builder-safe opened-payload handoff API | Benchmark-backed | `BuilderReadyPayload` path rechecks opening state, current head, base fee, replacement state, payload commitment, and confirmed nullifier state. `ghostpool-harness` runs the real client-prepare -> mempool -> opening -> handoff path under the `local-deterministic-production-like` label. | Local sidecar handoff claim only. Not direct Reth txpool or payload-builder integration. | Closed in Milestone 5 |
+| Builder-visible encrypted inclusion candidate API | Implemented and tested | `ghostpool-mempool` exposes `EncryptedInclusionCandidate` values after anchor, base-fee, replacement, expiry, and confirmed-nullifier revalidation. The default `ghostpool-harness local-stream` path selects only this encrypted surface and does not require opening/decryption. | Local protocol-flow simulation claim only. Not direct Reth txpool or payload-builder integration. Not opened-payload builder handoff. | Closed in local stream slice |
 | Block-indexed confirmed-nullifier retention | Implemented and tested | `ghostpool-mempool` stores confirmed nullifier artifacts by block identity and supports reorg rollback in mock tests. | Internal lifecycle claim. Not real-chain extraction evidence yet. | Closed in Milestone 3 |
 | Reth-backed canonical anchor lookup | Implemented and tested | Reth provider can support public anchor access. | Anchor lookup claim only. Not txpool, builder, or nullifier-event integration. | Milestone 5 |
 | Reth confirmed-nullifier extraction | Scaffolded but not evidence | `ChainEvent` carries typed artifacts, but Reth remains anchor-only and does not expose a `ChainEventSource`. | Do not claim real-chain shared namespace. | Milestone 5 |
@@ -45,7 +54,7 @@ limitation.
 | Remote prover privacy | Implemented and tested | Milestone 4 production config is local-prover only; client preparation rejects remote witness disclosure for this path and reports local witness handling. | Local-prover privacy claim only. Remote proving remains unsafe/out of scope. | Milestone 4 |
 | Poseidon2 commitment suite | Research-only | Suite abstraction exists; only Keccak v1 resolves. | Do not claim Poseidon2 support. | Milestone 6 |
 | zk-native ablation | Research-only | No separate statement, suite, or artifact exists. | Future ablation only. | Milestone 6 |
-| Production-like harness | Benchmark-backed | `ghostpool-harness` writes `manifest.json`, `summary.json`, `steps.jsonl`, and `claims.json`. `target/harness/local-production-like/` completed a local deterministic production-like run using the real client preparation path, fixture-native proof boundary, mempool admission, opening, builder handoff, and synthetic confirmed-nullifier filtering. | Paper harness claims may cite only backend labels and claim boundaries present in the artifact bundle. Fixture-native proof is not ZK or production-admission evidence. | Closed in Milestone 5 |
+| Local synthetic stream harness | Implemented and tested | `ghostpool-harness` writes `manifest.json`, `summary.json`, privacy-classed JSONL stream artifacts, and `claims.json`. Local stream runs use the real client preparation path, exact-anchor account witnesses, fixture-native proof boundary, mempool admission, encrypted candidate selection, nonce-only synthetic projection, and canonical confirmed-nullifier filtering. | Paper harness claims may cite only backend labels and claim boundaries present in the artifact bundle. Fixture-native proof is not ZK or production-admission evidence. Local synthetic chain data is not real-chain performance evidence. | Closed in local stream slice |
 | Ethereum compatibility tax measurement | Research-only | Hash/crypto boundaries allow measurement design; no benchmarks exist. | Future ablation/evaluation claim only. | Milestone 6 |
 | Private future transactions | Out of scope | Explicit non-goal in the protocol spec. | Do not claim. | None |
 | Fee/gas privacy | Out of scope | Public metadata is deliberately visible. | Do not claim. | None |

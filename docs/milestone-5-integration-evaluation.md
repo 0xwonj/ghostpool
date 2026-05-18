@@ -20,9 +20,10 @@ chain backend
   -> ghostpool-client prepare_encrypted_transaction
   -> prover boundary
   -> GhostPool mempool admission
-  -> opening transcript
-  -> builder_ready_payloads
-  -> confirmed-nullifier application
+  -> encrypted inclusion candidates
+  -> local builder selection over commitments and public metadata
+  -> local synthetic nonce-only projection
+  -> confirmed-nullifier application through ChainEvent
 ```
 
 The local backend is synthetic and in-process, but it follows Ethereum account
@@ -82,10 +83,12 @@ Direct equivalent:
 ```bash
 cargo run -p ghostpool-harness -- \
   --backend local-synthetic \
-  --scenario encrypted-tx \
-  --workload single-tx \
+  --scenario local-stream \
+  --blocks 3 \
+  --users generated:2 \
+  --txs-per-block 1 \
   --prover insecure-native \
-  --out target/harness/local-synthetic
+  --out target/harness/local-stream
 ```
 
 ## Fresh Evidence
@@ -93,27 +96,32 @@ cargo run -p ghostpool-harness -- \
 Generated on the current host:
 
 ```text
-target/harness/local-synthetic/
+target/harness/local-stream/
 ```
 
 Result:
 
-- 1 local synthetic harness run completed;
+- local synthetic stream run completed over multiple blocks;
 - chain backend: `local-synthetic`;
-- transaction source: `generated-eip1559-local`;
+- transaction source: `generated-eip1559`;
 - prover: `insecure-native`;
 - integration label: `local-synthetic`;
 - confirmation label: `local-synthetic`;
-- builder-ready payload count before confirmation: 1;
-- confirmed-nullifier filtering removed the payload: true.
+- builder-visible selection used encrypted inclusion candidates only;
+- projected blocks advanced nonce snapshots and emitted confirmed-nullifier
+  artifacts;
+- confirmed-nullifier filtering removed included candidates through canonical
+  `ChainEvent` handling.
 
 ## Paper Claim Boundary
 
 Allowed after this milestone:
 
 - local synthetic harness execution claim;
-- client prepare -> proof -> mempool -> opening -> handoff control-flow claim;
-- builder-safe handoff claim under the local harness label;
+- client prepare -> proof -> mempool -> encrypted candidate -> local synthetic
+  projection control-flow claim;
+- builder-visible encrypted candidate selection claim under the local harness
+  label;
 - confirmed-nullifier filtering claim under the synthetic confirmation label.
 
 Still not allowed:
@@ -129,5 +137,5 @@ Still not allowed:
 ```bash
 cargo check -p ghostpool-harness
 cargo test -p ghostpool-harness
-cargo run -p ghostpool-harness -- --backend local-synthetic --out target/harness/local-synthetic
+cargo run -p ghostpool-harness -- --backend local-synthetic --scenario local-stream --blocks 3 --users generated:2 --txs-per-block 1 --out target/harness/local-stream
 ```

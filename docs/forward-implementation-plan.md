@@ -33,7 +33,8 @@ The guiding target is still narrow:
 private head-of-line admission for encrypted Ethereum transactions
 -> manifest-bound leaf proof verification
 -> shared nullifier namespace
--> authenticated opening and builder-safe handoff
+-> encrypted inclusion-candidate selection by the local builder surface
+-> nonce-only local synthetic projection and confirmed-nullifier filtering
 -> reproducible evidence for the paper
 ```
 
@@ -572,31 +573,37 @@ Decide the integration boundary measured by the paper and produce reproducible
 system measurements.
 
 Closure record: [`milestone-5-integration-evaluation.md`](./milestone-5-integration-evaluation.md).
-Milestone 5 is closed for the emulated sidecar-handoff evaluation scope. Direct
-Reth txpool/payload-builder integration and live Reth confirmed-nullifier
-extraction remain future work.
+Milestone 5 is closed for the local synthetic stream evaluation scope. Direct
+Reth txpool/payload-builder integration, opened-payload builder handoff, and
+live Reth confirmed-nullifier extraction remain future work.
 
 ### Execution Slices
 
 **Reth And Builder Handoff Integration**
 
-- Choose one evidence label: `emulated handoff` or `real Reth-sidecar handoff`.
-- For real Reth-sidecar handoff, define the integration point: txpool
-  insertion, payload-builder input, sidecar export consumed by a builder, or
-  another explicit adapter.
-- Ensure `BuilderReadyPayload` remains the only release type for opened
-  payloads.
+- Choose one future evidence label: `real Reth txpool integration`,
+  `payload-builder input`, `sidecar export consumed by a builder`, or another
+  explicit adapter.
+- Keep that future opened-payload handoff separate from the default local
+  synthetic stream, whose builder surface is encrypted inclusion candidates
+  only.
 - Add workload tests for valid opened payloads, invalid ciphertext opening,
   payload commitment mismatch, stale anchor after proof, base-fee failure after
-  admission, replacement before opening, and confirmed nullifier before release.
+  admission, replacement before opening, and confirmed nullifier before release
+  only under an explicitly named opening-focused scenario.
 
 **Evaluation Harness**
 
+- Use [`paper-experiment-plan.md`](./paper-experiment-plan.md) as the
+  paper-facing experiment definition. The bullets below are implementation
+  groups; the experiment plan owns claim labels, limitations, and required
+  metrics.
 - Add benchmark groups for native statement checking, SP1 proof generation and
   verification, RISC Zero proof generation and verification, admission latency
   by rejection class, public pre-proof rejection cost, nullifier insert and
-  reorg costs, opening and handoff latency, RPC/load workload, memory footprint,
-  bad-ciphertext/bad-opening workload, and hot-account replacement workload.
+  reorg costs, encrypted candidate selection latency, RPC/load workload, memory
+  footprint, bad-ciphertext/bad-opening workload, and hot-account replacement
+  workload.
 - Every benchmark artifact must record code revision, command line, feature
   flags, backend manifest hash, proof mode, commitment suite ID, nullifier H2C
   suite ID, hardware/OS metadata, workload configuration, and real vs emulated
@@ -614,11 +621,11 @@ Closure evidence:
 bash scripts/harness_local.sh
 ```
 
-The local production-like artifact at `target/harness/local-production-like/`
-completed the real client-prepare -> proof -> mempool-admission -> opening ->
-builder-handoff -> confirmed-nullifier-filter path with the
-`local-deterministic-production-like` integration label. The proof path is
-`fixture-native`, so it remains explicit local harness evidence rather than ZK
+The local stream artifact at `target/harness/local-stream/` completes the
+client-prepare -> proof -> mempool-admission -> encrypted-candidate-selection
+-> nonce-only-synthetic-projection -> confirmed-nullifier-filter path with the
+`local-synthetic` integration label. The default proof path is
+`insecure-native`, so it remains explicit local harness evidence rather than ZK
 or production-admission proof evidence.
 
 ## 10. Milestone: Compatibility Tax And Research Ablations

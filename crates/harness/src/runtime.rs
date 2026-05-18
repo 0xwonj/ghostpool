@@ -2,7 +2,10 @@
 
 use std::sync::Arc;
 
-use ghostpool_chain::{AnchorPolicy, ChainEvent, ChainEventSource, ChainView};
+use ghostpool_chain::{
+    AnchorPolicy, BlockId, ChainEvent, ChainEventSource, ChainView,
+    ethereum::{LocalSyntheticBlockProjection, LocalSyntheticProjectionReceipt},
+};
 use ghostpool_mempool::{GhostPool, PoolConfig};
 use ghostpool_opening::{DecryptionTranscript, OpeningAdapter, OpeningState};
 use ghostpool_primitives::{DomainBinding, NullifierIndex, TxCommit};
@@ -122,18 +125,35 @@ impl HarnessRuntime {
             .map_err(Into::into)
     }
 
-    /// Return payloads ready for builder handoff after pool revalidation.
-    pub fn builder_ready_payloads(
+    /// Return opened payload diagnostics after explicit opening-path revalidation.
+    pub fn opened_payload_diagnostics(
         &self,
-    ) -> HarnessResult<Vec<ghostpool_mempool::BuilderReadyPayload>> {
-        self.pool.builder_ready_payloads().map_err(Into::into)
+    ) -> HarnessResult<Vec<ghostpool_mempool::OpenedPayloadDiagnostic>> {
+        self.pool.opened_payload_diagnostics().map_err(Into::into)
     }
 
-    /// Publish a local-only confirmation block when supported by the backend.
-    pub async fn publish_local_confirmation(
+    /// Return encrypted candidates eligible for local builder selection.
+    pub fn encrypted_inclusion_candidates(
+        &self,
+    ) -> HarnessResult<Vec<ghostpool_mempool::EncryptedInclusionCandidate>> {
+        self.pool
+            .encrypted_inclusion_candidates()
+            .map_err(Into::into)
+    }
+
+    /// Remove pool entries whose anchors have aged out of the current chain window.
+    pub fn remove_stale_candidates(&self) -> HarnessResult<usize> {
+        self.pool.remove_stale_candidates().map_err(Into::into)
+    }
+
+    /// Append a local synthetic projected block when supported by the backend.
+    pub async fn append_local_projection(
         &mut self,
-        artifacts: Vec<ghostpool_primitives::ConfirmedNullifierArtifact>,
-    ) -> HarnessResult<ghostpool_chain::BlockInfo> {
-        self.backend.publish_confirmation_block(artifacts).await
+        parent: BlockId,
+        projection: LocalSyntheticBlockProjection,
+    ) -> HarnessResult<LocalSyntheticProjectionReceipt> {
+        self.backend
+            .append_projected_block(parent, projection)
+            .await
     }
 }

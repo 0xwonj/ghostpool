@@ -29,6 +29,10 @@ pub enum Error {
     #[error("invalid request: {0}")]
     InvalidRequest(String),
 
+    /// Local synthetic projection was rejected before block append.
+    #[error("local synthetic projection rejected: {0}")]
+    ProjectionRejected(String),
+
     /// External provider error.
     #[error("provider error: {0}")]
     Provider(String),

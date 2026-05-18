@@ -242,35 +242,18 @@ These references define the current replacement surface:
   account shape.
 - `crates/chain/src/ethereum/local_synthetic.rs:68` defines per-account
   snapshot state and proof witnesses.
-- `crates/chain/src/ethereum/local_synthetic.rs:77` defines one block snapshot.
-- `crates/chain/src/ethereum/local_synthetic.rs:213` defines the current local
-  chain provider.
-- `crates/chain/src/ethereum/local_synthetic.rs:270` currently publishes a
-  confirmation block using the parent state root, which must be replaced.
-- `crates/chain/src/ethereum/local_synthetic.rs:375` exposes account state by
-  block.
-- `crates/chain/src/ethereum/local_synthetic.rs:397` exposes exact-block account
-  proofs.
-- `crates/mempool/src/entry.rs:93` defines the current opened
-  `BuilderReadyPayload`, which is not the target default builder surface.
-- `crates/mempool/src/pool.rs:143` exposes current opened-payload handoff,
-  including decryption-dependent filtering.
-- `crates/harness/src/runtime.rs:36` owns runtime assembly.
-- `crates/harness/src/runtime.rs:91` applies chain events to `ChainView` and
-  `GhostPool`.
-- `crates/harness/src/runtime.rs:125` exposes current builder-ready payloads.
-- `crates/harness/src/backend/mod.rs:120` defines the backend boundary.
-- `crates/harness/src/scenario.rs:111` defines the current encrypted-tx
-  scenario.
-- `crates/harness/src/scenario.rs:268` opens every submitted envelope.
-- `crates/harness/src/scenario.rs:307` asserts opened builder-ready payloads.
-- `crates/harness/src/scenario.rs:325` creates confirmed artifacts for all
-  submitted envelopes directly.
-- `crates/harness/src/tx_source.rs:49` defines generated signed tx source.
-- `crates/harness/src/tx_source.rs:109` currently uses an internal next nonce,
-  which must stop being authoritative.
-- `crates/harness/src/artifact.rs:44` owns current artifact recording.
-- `crates/harness/src/artifact.rs:137` records current builder-ready outputs.
+The original baseline conflicts were:
+
+- one-block local synthetic snapshots with a parent-root confirmation block;
+- opened `BuilderReadyPayload` handoff as the local builder surface;
+- an `encrypted-tx` one-shot scenario that opened every submitted envelope;
+- confirmed artifacts created for all submitted envelopes directly;
+- generated signed transaction sources using an internal next-nonce counter;
+- artifact outputs that described builder-ready opened payloads.
+
+The implemented local stream replaces those with multi-block synthetic
+snapshots, encrypted inclusion candidates, exact-anchor account nonce signing,
+builder-selected confirmed artifacts, and privacy-classed stream artifacts.
 
 ## Execution Model
 
@@ -329,10 +312,10 @@ cargo test -p ghostpool-chain --features local-synthetic,json-rpc,test-utils
 cargo test -p ghostpool-harness
 ```
 
-Optional current smoke:
+Current local stream smoke:
 
 ```text
-cargo run -p ghostpool-harness -- --backend local-synthetic --workload batch-n --users generated:2 --out /tmp/ghostpool-harness-baseline
+cargo run -p ghostpool-harness -- --backend local-synthetic --scenario local-stream --blocks 3 --users generated:2 --txs-per-block 1 --out /tmp/ghostpool-local-stream-smoke
 ```
 
 ### Agent Review
@@ -853,6 +836,12 @@ out = path
 
 Conservative balance debit may remain hidden or experimental until nonce-only
 mode is fully verified.
+
+Implementation note: the delivered default `local-stream` CLI accepts
+`opening_policy = none` and `state_projection = nonce-only`. Opening-focused
+policies are not compatibility aliases on the default path; they require a
+future explicitly named diagnostic workload so the builder path remains
+encrypted-candidate-only.
 
 ### Tests
 

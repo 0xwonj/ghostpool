@@ -21,9 +21,10 @@ pub use json_rpc::JsonRpcChainProvider;
 
 #[cfg(feature = "local-synthetic")]
 pub use local_synthetic::{
-    LocalSyntheticAccount, LocalSyntheticAccountSnapshot, LocalSyntheticBlockSnapshot,
-    LocalSyntheticChainProvider, LocalSyntheticChainState, LocalSyntheticEventSource,
-    LocalSyntheticSnapshotBuilder,
+    LocalSyntheticAccount, LocalSyntheticAccountSnapshot, LocalSyntheticAccountTransition,
+    LocalSyntheticBlockProjection, LocalSyntheticBlockSnapshot, LocalSyntheticChainProvider,
+    LocalSyntheticChainState, LocalSyntheticEventSource, LocalSyntheticIncludedCandidate,
+    LocalSyntheticProjectionMode, LocalSyntheticProjectionReceipt, LocalSyntheticSnapshotBuilder,
 };
 
 #[cfg(feature = "ethereum-plaintext")]

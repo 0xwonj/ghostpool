@@ -2,13 +2,17 @@
 
 use std::sync::Arc;
 
+use alloy_primitives::Address;
 use async_trait::async_trait;
-use ghostpool_chain::{BlockInfo, ChainEventSource};
+use ghostpool_chain::{
+    AccountState, BlockId, ChainEventSource,
+    ethereum::{LocalSyntheticBlockProjection, LocalSyntheticProjectionReceipt},
+};
 use ghostpool_client::{
     AccountProofRequest, AccountProofResponse, PrivateWitnessProvider, SigningWitnessRequest,
     SigningWitnessResponse,
 };
-use ghostpool_primitives::{ConfirmedNullifierArtifact, DomainBinding};
+use ghostpool_primitives::{ChainAnchor, DomainBinding};
 
 use crate::{HarnessError, HarnessResult};
 
@@ -47,8 +51,8 @@ pub struct BackendCapabilities {
     pub chain_events: bool,
     /// Backend provides exact-block account witnesses for client preparation.
     pub exact_block_witnesses: bool,
-    /// Backend can publish local-only confirmation blocks for lifecycle tests.
-    pub local_confirmation_publisher: bool,
+    /// Backend can append local synthetic projection blocks.
+    pub local_projection_appender: bool,
     /// Backend extracts confirmed nullifiers from canonical events.
     pub confirmed_nullifier_events: bool,
 }
@@ -59,7 +63,7 @@ impl BackendCapabilities {
         Self {
             chain_events: true,
             exact_block_witnesses: true,
-            local_confirmation_publisher: true,
+            local_projection_appender: true,
             confirmed_nullifier_events: true,
         }
     }
@@ -69,7 +73,7 @@ impl BackendCapabilities {
         Self {
             chain_events: false,
             exact_block_witnesses: false,
-            local_confirmation_publisher: false,
+            local_projection_appender: false,
             confirmed_nullifier_events: false,
         }
     }
@@ -141,13 +145,26 @@ pub trait HarnessBackend: Send + Sync {
     /// Client/prover-side exact-block account witness provider.
     fn witness_provider(&self) -> SharedWitnessProvider;
 
-    /// Publish or synthesize the next canonical block for confirmation tests.
-    async fn publish_confirmation_block(
+    /// Read account state for an address at the exact selected anchor.
+    async fn account_state_at_anchor(
         &self,
-        _confirmed_artifacts: Vec<ConfirmedNullifierArtifact>,
-    ) -> HarnessResult<BlockInfo> {
+        _address: Address,
+        _anchor: ChainAnchor,
+    ) -> HarnessResult<AccountState> {
         Err(HarnessError::Unsupported(format!(
-            "{} backend does not publish confirmation blocks",
+            "{} backend does not expose exact-anchor account state",
+            self.label()
+        )))
+    }
+
+    /// Append a projected synthetic block when supported by the backend.
+    async fn append_projected_block(
+        &self,
+        _parent: BlockId,
+        _projection: LocalSyntheticBlockProjection,
+    ) -> HarnessResult<LocalSyntheticProjectionReceipt> {
+        Err(HarnessError::Unsupported(format!(
+            "{} backend does not append local synthetic projected blocks",
             self.label()
         )))
     }

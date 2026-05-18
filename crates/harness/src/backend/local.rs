@@ -5,13 +5,14 @@ use std::sync::Arc;
 use alloy_primitives::{Address, U256};
 use async_trait::async_trait;
 use ghostpool_chain::ethereum::{
-    LocalSyntheticAccount, LocalSyntheticBlockSnapshot, LocalSyntheticChainProvider,
-    LocalSyntheticChainState, LocalSyntheticSnapshotBuilder,
+    LocalSyntheticAccount, LocalSyntheticBlockProjection, LocalSyntheticBlockSnapshot,
+    LocalSyntheticChainProvider, LocalSyntheticChainState, LocalSyntheticProjectionReceipt,
+    LocalSyntheticSnapshotBuilder,
 };
-use ghostpool_chain::{BlockInfo, ChainEventSource};
+use ghostpool_chain::{AccountState, BlockId, ChainEventSource, ChainProvider, StateProvider};
 use ghostpool_client::{ChainAccountWitnessProvider, InMemorySignerWitnessProvider};
 use ghostpool_crypto::SigningScalar;
-use ghostpool_primitives::{ConfirmedNullifierArtifact, DomainBinding};
+use ghostpool_primitives::{ChainAnchor, DomainBinding};
 
 use crate::{
     BackendCapabilities, ChainBackendKind, GeneratedEip1559TxSource, HarnessBackend, HarnessError,
@@ -72,7 +73,7 @@ impl LocalBackend {
     }
 
     /// Current local synthetic snapshot.
-    pub fn snapshot(&self) -> &LocalSyntheticBlockSnapshot {
+    pub fn snapshot(&self) -> LocalSyntheticBlockSnapshot {
         self.chain.current_snapshot()
     }
 }
@@ -107,12 +108,42 @@ impl HarnessBackend for LocalBackend {
         self.witness_provider.clone()
     }
 
-    async fn publish_confirmation_block(
+    async fn account_state_at_anchor(
         &self,
-        confirmed_artifacts: Vec<ConfirmedNullifierArtifact>,
-    ) -> HarnessResult<BlockInfo> {
+        address: Address,
+        anchor: ChainAnchor,
+    ) -> HarnessResult<AccountState> {
+        let block = self
+            .chain
+            .block_info(BlockId::Hash(anchor.block_hash))?
+            .ok_or_else(|| {
+                HarnessError::ScenarioAssertion(format!(
+                    "local synthetic anchor {} is not canonical",
+                    anchor.block_hash
+                ))
+            })?;
+        if block.anchor() != anchor {
+            return Err(HarnessError::ScenarioAssertion(
+                "local synthetic anchor fields do not match canonical block".into(),
+            ));
+        }
         self.chain
-            .publish_confirmation_block(confirmed_artifacts)
+            .account_state(address, BlockId::Hash(anchor.block_hash))?
+            .ok_or_else(|| {
+                HarnessError::ScenarioAssertion(format!(
+                    "local synthetic account {address} missing at anchor {}",
+                    anchor.block_hash
+                ))
+            })
+    }
+
+    async fn append_projected_block(
+        &self,
+        parent: BlockId,
+        projection: LocalSyntheticBlockProjection,
+    ) -> HarnessResult<LocalSyntheticProjectionReceipt> {
+        self.chain
+            .append_projected_block(parent, projection)
             .map_err(HarnessError::from)
     }
 }
@@ -128,6 +159,25 @@ pub struct LocalEnv {
 impl LocalEnv {
     /// Create a generated local environment with `user_count` independent users.
     pub fn with_generated_users(domain: DomainBinding, user_count: usize) -> HarnessResult<Self> {
+        Self::with_generated_users_and_txs(domain, user_count, 1)
+    }
+
+    /// Create a generated local environment with a per-user transaction budget.
+    pub fn with_generated_users_and_txs(
+        domain: DomainBinding,
+        user_count: usize,
+        txs_per_user: usize,
+    ) -> HarnessResult<Self> {
+        Self::with_generated_users_txs_and_history(domain, user_count, txs_per_user, 0)
+    }
+
+    /// Create a generated local environment with parent snapshot history.
+    pub fn with_generated_users_txs_and_history(
+        domain: DomainBinding,
+        user_count: usize,
+        txs_per_user: usize,
+        history_depth: u64,
+    ) -> HarnessResult<Self> {
         if user_count == 0 {
             return Err(HarnessError::InvalidConfig(
                 "local environment requires at least one user".into(),
@@ -147,7 +197,8 @@ impl LocalEnv {
             ));
         }
 
-        let mut builder = LocalSyntheticSnapshotBuilder::new(domain.chain_id);
+        let mut builder =
+            LocalSyntheticSnapshotBuilder::new(domain.chain_id).history_depth(history_depth);
         for spec in specs.iter().cloned() {
             builder = builder.add_account(LocalSyntheticAccount::eoa(
                 spec.address(),
@@ -168,8 +219,7 @@ impl LocalEnv {
                     address,
                     Box::new(GeneratedEip1559TxSource::for_user(
                         spec.secret.clone(),
-                        spec.nonce,
-                        1,
+                        txs_per_user,
                     )),
                     SharedSignerWitnessProvider::new(Arc::new(InMemorySignerWitnessProvider::new(
                         domain.chain_id,

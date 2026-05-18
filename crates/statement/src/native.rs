@@ -50,11 +50,10 @@ impl NativeChecker {
 
     fn check_encryption_suite(&self) -> Result<(), StatementError> {
         let suite_id = &self.config.protocol_binding.encryption_binding_suite_id;
-        if suite_id.is_insecure_fixture_test_only_v1()
-            && self.config.allow_insecure_fixture_encryption_binding
+        if suite_id.is_admission_supported()
+            || (suite_id.is_insecure_fixture_test_only_v1()
+                && self.config.allow_insecure_fixture_encryption_binding)
         {
-            Ok(())
-        } else if suite_id.is_admission_supported() {
             Ok(())
         } else {
             Err(StatementError::UnsupportedEncryptionBindingSuite)

@@ -13,7 +13,7 @@ use ghostpool_primitives::{NullifierIndex, PublicMeta, TxCommit, TxEnvelope};
 use parking_lot::Mutex;
 
 use crate::config::PoolConfig;
-use crate::entry::{BuilderReadyPayload, VerifiedEntry};
+use crate::entry::{EncryptedInclusionCandidate, OpenedPayloadDiagnostic, VerifiedEntry};
 use crate::error::{Error, ReplacementRejection, Result};
 
 /// Outcome of an insert-or-replace operation.
@@ -51,6 +51,20 @@ impl VerifiedPool {
         admitted_at: LifecycleStamp,
     ) -> Result<InsertOutcome> {
         self.insert_entry_or_replace(VerifiedEntry::new(tx, admitted_at))
+    }
+
+    /// Insert a new transaction with an encrypted-candidate sequence, or replace atomically.
+    pub fn insert_or_replace_with_sequence(
+        &self,
+        tx: TxEnvelope,
+        admitted_at: LifecycleStamp,
+        candidate_sequence: u64,
+    ) -> Result<InsertOutcome> {
+        self.insert_entry_or_replace(VerifiedEntry::new_with_sequence(
+            tx,
+            admitted_at,
+            candidate_sequence,
+        ))
     }
 
     /// Insert a lifecycle entry, or replace an existing one atomically.
@@ -110,6 +124,21 @@ impl VerifiedPool {
             self.size_bytes.fetch_sub(entry.size(), Ordering::Relaxed);
             entry
         })
+    }
+
+    /// Remove a lifecycle entry only if the current transaction commitment matches.
+    pub fn remove_entry_if_current(
+        &self,
+        id: &NullifierIndex,
+        tx_commit: TxCommit,
+    ) -> Option<VerifiedEntry> {
+        let _insert_guard = self.insert_lock.lock();
+        let current = self.entries.get(id)?;
+        if current.tx_commit() != tx_commit {
+            return None;
+        }
+        drop(current);
+        self.remove_entry(id)
     }
 
     /// Remove a raw transaction envelope by nullifier.
@@ -179,14 +208,37 @@ impl VerifiedPool {
         Ok(state)
     }
 
-    /// Mark the current opened-valid entry as revalidated and return a payload
+    /// Mark the current encrypted entry as revalidated and return a candidate
     /// snapshot while the entry guard is still held.
-    pub fn builder_ready_if_current(
+    pub fn encrypted_candidate_if_current(
         &self,
         id: &NullifierIndex,
         tx_commit: TxCommit,
         stamp: LifecycleStamp,
-    ) -> Result<Option<BuilderReadyPayload>> {
+    ) -> Result<Option<EncryptedInclusionCandidate>> {
+        let Some(mut entry) = self.entries.get_mut(id) else {
+            return Ok(None);
+        };
+        if entry.tx_commit() != tx_commit {
+            return Ok(None);
+        }
+        if matches!(entry.opening_state(), OpeningState::ExpiredUnopened { .. }) {
+            return Ok(None);
+        }
+
+        let candidate = EncryptedInclusionCandidate::from_entry(&entry);
+        entry.set_last_revalidated_at(stamp);
+        Ok(Some(candidate))
+    }
+
+    /// Mark the current opened-valid entry as revalidated and return a diagnostic
+    /// snapshot while the entry guard is still held.
+    pub fn opened_payload_diagnostic_if_current(
+        &self,
+        id: &NullifierIndex,
+        tx_commit: TxCommit,
+        stamp: LifecycleStamp,
+    ) -> Result<Option<OpenedPayloadDiagnostic>> {
         let mut entry = self
             .entries
             .get_mut(id)
@@ -205,7 +257,7 @@ impl VerifiedPool {
         else {
             return Ok(None);
         };
-        let ready = BuilderReadyPayload::from_entry(&entry, payload, *opened_at);
+        let ready = OpenedPayloadDiagnostic::from_entry(&entry, payload, *opened_at);
         entry.set_last_revalidated_at(stamp);
         Ok(Some(ready))
     }
@@ -423,6 +475,31 @@ mod tests {
             found.opening_state(),
             OpeningState::AdmittedPreDecryption
         ));
+    }
+
+    #[test]
+    fn remove_entry_if_current_preserves_replacement() {
+        let pool = VerifiedPool::new(test_config());
+        let first = make_tx(0x01, 100);
+        let first_commit = first.tx_commit();
+        pool.insert_or_replace(first, stamp()).unwrap();
+        let replacement = make_tx(0x01, 120);
+        let replacement_commit = replacement.tx_commit();
+        pool.insert_or_replace(replacement, stamp()).unwrap();
+
+        assert!(
+            pool.remove_entry_if_current(
+                &NullifierIndex::from_raw(B256::repeat_byte(0x01)),
+                first_commit,
+            )
+            .is_none()
+        );
+
+        let found = pool
+            .get_entry(&NullifierIndex::from_raw(B256::repeat_byte(0x01)))
+            .unwrap();
+        assert_eq!(found.tx_commit(), replacement_commit);
+        assert_eq!(found.envelope().replacement_fee_cap(), U256::from(120));
     }
 
     #[test]

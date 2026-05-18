@@ -816,6 +816,12 @@ anchor_confirmations = 0
 base_fee_policy = constant
 ```
 
+The delivered default stream exposes `opening_policy = none` and
+`state_projection = nonce-only` on the main CLI. Opening-focused policies and
+conservative balance debit remain separate future workload surfaces because the
+default builder path must not depend on opened payloads or synthetic balance
+debits.
+
 ## Artifact Contract
 
 Stream artifacts must be stable enough for paper evidence, regression testing,
@@ -1120,6 +1126,11 @@ must rollback both:
 
 Reorg experiments are separate scenarios or workload modes. They must not be
 implicitly enabled in ordinary stream runs.
+
+The current default `local-stream` delivery records reorg handling as
+`out-of-scope` in `claims.json`. Mempool and validator reorg behavior remains
+covered by their focused tests, but the local synthetic stream does not inject
+reorg events as part of its default scenario.
 
 ### Replay
 

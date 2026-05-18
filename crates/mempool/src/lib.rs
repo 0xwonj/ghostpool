@@ -17,7 +17,7 @@ pub mod traits;
 pub mod verified;
 
 pub use config::PoolConfig;
-pub use entry::BuilderReadyPayload;
+pub use entry::{EncryptedInclusionCandidate, OpenedPayloadDiagnostic};
 pub use error::{Error, RejectionCode, Result};
 pub use pool::GhostPool;
 pub use traits::{NullifierChecker, PoolStats, SubmitResult, TransactionOrigin, TransactionPool};

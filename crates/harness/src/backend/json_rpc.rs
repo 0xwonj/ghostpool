@@ -55,7 +55,7 @@ impl HarnessBackend for JsonRpcHarnessBackend {
         BackendCapabilities {
             chain_events: false,
             exact_block_witnesses: true,
-            local_confirmation_publisher: false,
+            local_projection_appender: false,
             confirmed_nullifier_events: false,
         }
     }

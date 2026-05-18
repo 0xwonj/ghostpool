@@ -40,8 +40,8 @@ The top-level concepts are intentionally separate:
 
 | Concept | Role | Examples |
 | --- | --- | --- |
-| Scenario | Protocol situation or path being exercised. | `encrypted-tx`, `plaintext-tx`, `reorg` |
-| Workload | Input scale, distribution, and repetition for a scenario. | `single-tx`, `batch-n`, `stream-duration`, `replay-range`, `invalid-opening-mix` |
+| Scenario | Protocol situation or path being exercised. | `local-stream`, `plaintext-tx`, `reorg` |
+| Workload | Input scale, distribution, and repetition for a scenario. | `stream-duration`, `replay-range`, `invalid-opening-mix`, `replacement-mix` |
 | User | One user-side GhostPool client boundary. | generated user, static-key user, recorded user |
 | Event source | Ordered canonical chain events. | `local-synthetic`, `json-rpc-live`, `reth-live`, `replay-jsonl` |
 | Chain backend | Public anchor provider plus private witness provider. | local synthetic, JSON-RPC exact-block, Reth-backed |
@@ -115,22 +115,24 @@ model.
 
 ## Required Main Path
 
-The first scenario should be `encrypted-tx`. It covers the encrypted
-transaction path:
+The implemented default scenario is `local-stream`. It covers the encrypted
+transaction stream path:
 
 ```text
 ChainEventSource
   -> ChainView update
   -> exact ChainAnchor selection
-  -> workload selects one or more users
+  -> stream scheduler selects one or more users
   -> each selected user's SignedTxSource
   -> selected user's GhostPoolClient::prepare_encrypted_transaction
        -> shared PrivateWitnessProvider
        -> user-local LocalSignerWitnessProvider
        -> LeafProver
   -> GhostPool::submit
-  -> OpeningSource / OpeningAdapter
-  -> GhostPool::builder_ready_payloads
+  -> GhostPool::encrypted_inclusion_candidates
+  -> local builder policy selects encrypted candidates only
+  -> restricted projection materializer
+  -> local synthetic nonce-only block projection
   -> confirmed-nullifier application
   -> artifact bundle
 ```
@@ -389,44 +391,61 @@ trait Scenario {
 The scenario owns protocol-flow invariants. It should not know whether the
 event source is live, replayed, or local.
 
-## First Scenario: `encrypted-tx`
+## Implemented Scenario: `local-stream`
 
-`encrypted-tx` is the first scenario to implement. It checks one or more
-encrypted transactions through the full admission and confirmation path:
+`local-stream` is the default local synthetic scenario. It checks encrypted
+candidate admission, builder-visible encrypted candidate selection, synthetic
+nonce projection, and confirmed-nullifier filtering across multiple local
+blocks:
 
 ```text
-1. Wait until ChainView has a valid anchor candidate.
+1. Observe local synthetic ChainEvent blocks into ChainView and GhostPool.
 2. Select exact ChainAnchor from ChainView using AnchorPolicy.
-3. Select one or more users according to the workload.
-4. Ask each selected user's SignedTxSource for a signed EIP-1559 transaction.
-5. Run that user's GhostPoolClient::prepare_encrypted_transaction.
-6. Inside client preparation, request exact-block account witness from the
+3. Read account state/proof for the selected anchor from the chain backend.
+4. Select users according to blocks, txs_per_block, and pending limits.
+5. Ask each selected user's SignedTxSource for a signed EIP-1559 transaction
+   using the exact anchor account nonce.
+6. Run that user's GhostPoolClient::prepare_encrypted_transaction.
+7. Inside client preparation, request exact-block account witness from the
    shared PrivateWitnessProvider.
-7. Inside client preparation, request signing witness from the user-local
+8. Inside client preparation, request signing witness from the user-local
    LocalSignerWitnessProvider.
-8. Submit each prepared envelope to GhostPool.
-9. Apply opening transcripts.
-10. Assert builder_ready_payloads contains the opened payloads.
-11. Apply a later block event containing the matching confirmed nullifiers.
-12. Assert confirmed payloads are no longer builder-ready.
-13. Write run report and step timings.
+9. Submit each prepared envelope to GhostPool.
+10. Ask GhostPool for encrypted inclusion candidates. This surface contains
+    commitments, public metadata, anchor fields, and candidate sequence only.
+11. Select candidates with the local builder policy without opening or
+    decryption.
+12. Materialize selected candidates into restricted private projection records.
+13. Append a local synthetic nonce-only projected block with confirmed
+    nullifier artifacts.
+14. Observe the emitted ChainEvent through ChainView and GhostPool.
+15. Write privacy-classed stream artifacts and claim boundaries.
 ```
 
-Supported workloads for this scenario:
+The local-stream command surface sizes the stream directly:
 
-- `single-tx`: one transaction through the full lifecycle;
-- `batch-n`: N transactions across one or more users over the same or rolling
-  anchors;
-- `stream-duration`: transaction arrivals and block events over time;
-- `replay-range`: replay recorded tx and block events over a block/time range;
-- `invalid-opening-mix`: some openings are incorrect or missing;
-- `replacement-mix`: replacement candidates and same-slot conflicts.
+```text
+scenario = local-stream
+backend = local-synthetic
+blocks = u64
+users = generated:N
+txs_per_block = usize
+builder_capacity = usize
+max_in_flight_per_user = usize
+inclusion_policy = fifo | fee-desc | none
+clock = virtual | realtime
+block_time_ms = u64
+opening_policy = none
+state_projection = nonce-only
+anchor_confirmations = u64
+base_fee_policy = constant | schedule
+seed = u64
+```
 
 The current native statement requires the proved account nonce to match the
-signed transaction nonce. Therefore, the safe default for one anchor block is
-many users with at most one transaction per user. Same-user sequences require
-rolling block snapshots whose account nonce advances, or a future statement rule
-that explicitly supports nonce ranges/sequences.
+signed transaction nonce. Therefore, same-user sequences advance only through
+canonical projected blocks whose exact account snapshots are then used as later
+anchors. The harness does not maintain a user-local nonce counter.
 
 ## Future Scenarios
 
@@ -740,14 +759,22 @@ target/harness/<run-id>/
   summary.json
   claims.json
   events.jsonl
+  blocks.jsonl
+  scheduler.jsonl
   users.jsonl
   steps.jsonl
   txs.jsonl
   witnesses.jsonl
   openings.jsonl
+  errors.jsonl
+  inclusions.jsonl
+  projection_links.jsonl
+  account_state.jsonl
+  pool_metrics.jsonl
+  filtering.jsonl
   outputs/
-    builder_payloads.jsonl
-    rejected.jsonl
+    inclusion_candidates.jsonl
+    opened_payload_diagnostics.jsonl
 ```
 
 `manifest.json` must include:
@@ -786,18 +813,19 @@ target/harness/<run-id>/
 
 ## CLI Shape
 
-The CLI should expose scenario, workload, and sources separately:
+The local synthetic stream CLI exposes stream sizing directly rather than the
+old one-shot workload aliases:
 
 ```bash
 cargo run -p ghostpool-harness -- \
-  --scenario encrypted-tx \
-  --workload single-tx \
   --backend local-synthetic \
-  --users generated:1 \
-  --event-source local-synthetic \
-  --tx-source generated \
+  --scenario local-stream \
+  --blocks 5 \
+  --users generated:3 \
+  --txs-per-block 2 \
+  --builder-capacity 1 \
   --prover insecure-native \
-  --out target/harness/encrypted-tx-local
+  --out target/harness/local-stream
 ```
 
 Recorded, JSON-RPC, and Reth modes are intentionally fail-fast until they can
@@ -806,13 +834,13 @@ commands for those gates are:
 
 ```bash
 cargo run -p ghostpool-harness -- \
-  --scenario encrypted-tx \
+  --scenario local-stream \
   --backend recorded \
   --prover insecure-native \
   --out target/harness/recorded-fail-fast
 
 cargo run -p ghostpool-harness --features json-rpc -- \
-  --scenario encrypted-tx \
+  --scenario local-stream \
   --backend json-rpc \
   --prover insecure-native \
   --out target/harness/json-rpc-fail-fast
@@ -822,27 +850,27 @@ SP1 compressed:
 
 ```bash
 cargo run -p ghostpool-harness --features sp1 -- \
-  --scenario encrypted-tx \
-  --workload single-tx \
+  --scenario local-stream \
   --backend local-synthetic \
   --users generated:1 \
-  --event-source local-synthetic \
-  --tx-source generated \
   --prover sp1-compressed \
   --sp1-elf target/sp1/ghostpool-sp1-leaf \
-  --out target/harness/encrypted-tx-sp1-compressed
+  --out target/harness/local-stream-sp1-compressed
 ```
 
 ## Implementation Phases
 
-### Phase 1: Local synthetic encrypted-tx
+### Phase 1: Local synthetic stream
 
 - Implement `ChainEventSource` for local synthetic events.
 - Implement multi-account synthetic block snapshots in `ghostpool-chain`.
 - Implement chain-owned exact account proof provider keyed by `(block_hash, address)`.
 - Implement generated user set and per-user signed transaction sources.
-- Run `encrypted-tx + single-tx`.
-- Run `encrypted-tx + batch-n` with many users over one anchor.
+- Run multi-block `local-stream` with encrypted inclusion candidates.
+- Verify builder policy consumes only encrypted candidate commitments and public
+  metadata.
+- Verify projected synthetic blocks regenerate state roots and exact account
+  proofs.
 - Write full artifact bundle.
 - Verify that no scenario hand-builds envelopes.
 
@@ -878,8 +906,7 @@ cargo run -p ghostpool-harness --features sp1 -- \
 
 ### Phase 6: Experiment workloads
 
-- Add `batch-n`, `stream-duration`, `invalid-opening-mix`,
-  `replacement-mix`, and `replay-range`.
+- Add `invalid-opening-mix`, `replacement-mix`, and `replay-range`.
 - Add throughput and latency summaries derived from step/event data.
 - Keep claim labels tied to source/prover/backend labels.
 

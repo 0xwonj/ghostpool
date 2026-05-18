@@ -27,7 +27,7 @@ pub enum RejectionCode {
     CommitmentError,
     ChainProviderError,
     StaleLeafAnchor,
-    BuilderHandoffRejected,
+    CandidateRevalidationRejected,
     InvalidAnchorBlockNumber,
     InvalidAnchorStateRoot,
     InvalidAnchorBaseFee,
@@ -66,7 +66,7 @@ impl RejectionCode {
             Self::CommitmentError => "commitment_error",
             Self::ChainProviderError => "chain_provider_error",
             Self::StaleLeafAnchor => "stale_leaf_anchor",
-            Self::BuilderHandoffRejected => "builder_handoff_rejected",
+            Self::CandidateRevalidationRejected => "candidate_revalidation_rejected",
             Self::InvalidAnchorBlockNumber => "invalid_anchor_block_number",
             Self::InvalidAnchorStateRoot => "invalid_anchor_state_root",
             Self::InvalidAnchorBaseFee => "invalid_anchor_base_fee",
@@ -206,9 +206,9 @@ pub enum Error {
         window: u64,
     },
 
-    /// Opened payload is not builder-safe under current chain policy.
-    #[error("builder handoff rejected: {0}")]
-    BuilderHandoffRejected(String),
+    /// Candidate is no longer eligible under current chain policy.
+    #[error("candidate revalidation rejected: {0}")]
+    CandidateRevalidationRejected(String),
 
     /// Anchor block number does not match the canonical block.
     #[error("invalid anchor block number: expected {expected}, got {got}")]
@@ -372,7 +372,7 @@ impl Error {
             Self::Commitment(_) => RejectionCode::CommitmentError,
             Self::Chain(_) => RejectionCode::ChainProviderError,
             Self::StaleLeafAnchor { .. } => RejectionCode::StaleLeafAnchor,
-            Self::BuilderHandoffRejected(_) => RejectionCode::BuilderHandoffRejected,
+            Self::CandidateRevalidationRejected(_) => RejectionCode::CandidateRevalidationRejected,
             Self::InvalidAnchorBlockNumber { .. } => RejectionCode::InvalidAnchorBlockNumber,
             Self::InvalidAnchorStateRoot { .. } => RejectionCode::InvalidAnchorStateRoot,
             Self::InvalidAnchorBaseFee { .. } => RejectionCode::InvalidAnchorBaseFee,

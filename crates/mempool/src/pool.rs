@@ -28,7 +28,7 @@ use parking_lot::RwLock;
 use crate::admission::AdmissionPipeline;
 use crate::config::PoolConfig;
 use crate::confirmed::ConfirmedNullifierStore;
-use crate::entry::BuilderReadyPayload;
+use crate::entry::{EncryptedInclusionCandidate, OpenedPayloadDiagnostic};
 use crate::error::Result;
 use crate::traits::{
     NullifierChecker, PoolStats, SubmitResult, TransactionOrigin, TransactionPool,
@@ -42,6 +42,7 @@ pub struct GhostPool {
     admission: AdmissionPipeline,
     config: PoolConfig,
     current_height: AtomicU64,
+    candidate_sequence: AtomicU64,
 }
 
 impl GhostPool {
@@ -66,6 +67,7 @@ impl GhostPool {
             admission,
             config,
             current_height: AtomicU64::new(current_height),
+            candidate_sequence: AtomicU64::new(0),
         })
     }
 
@@ -92,7 +94,12 @@ impl GhostPool {
         }
 
         let admitted_at = LifecycleStamp::at_block(current_height);
-        match self.verified.insert_or_replace(envelope, admitted_at)? {
+        let candidate_sequence = self.candidate_sequence.fetch_add(1, Ordering::AcqRel);
+        match self.verified.insert_or_replace_with_sequence(
+            envelope,
+            admitted_at,
+            candidate_sequence,
+        )? {
             InsertOutcome::Inserted => Ok(SubmitResult::Verified),
             InsertOutcome::Replaced { old_nullifier } => {
                 Ok(SubmitResult::Replaced { old_nullifier })
@@ -108,6 +115,27 @@ impl GhostPool {
     /// Remove a raw admitted envelope by nullifier.
     pub fn remove_raw_envelope(&self, id: &NullifierIndex) -> Option<Arc<TxEnvelope>> {
         self.verified.remove_raw_envelope(id)
+    }
+
+    /// Remove entries whose anchors are outside the current chain window.
+    pub fn remove_stale_candidates(&self) -> Result<usize> {
+        let current_height = self.admission.chain().current_height();
+        self.current_height.store(current_height, Ordering::Release);
+        let min_height = current_height.saturating_sub(self.config.block_window);
+        let mut removed = 0usize;
+        for entry in self.verified.entries() {
+            if entry.envelope().anchor_block_number() >= min_height {
+                continue;
+            }
+            if self
+                .verified
+                .remove_entry_if_current(&entry.nullifier(), entry.tx_commit())
+                .is_some()
+            {
+                removed += 1;
+            }
+        }
+        Ok(removed)
     }
 
     /// Apply a ciphertext opening transcript to the current pool entry.
@@ -140,8 +168,53 @@ impl GhostPool {
             .apply_opening_state(&nullifier, tx_commit, state)
     }
 
-    /// Return opened payloads that are safe for downstream txpool/builder use.
-    pub fn builder_ready_payloads(&self) -> Result<Vec<BuilderReadyPayload>> {
+    /// Return encrypted candidates eligible for local builder selection.
+    pub fn encrypted_inclusion_candidates(&self) -> Result<Vec<EncryptedInclusionCandidate>> {
+        let current_height = self.admission.chain().current_height();
+        self.current_height.store(current_height, Ordering::Release);
+        let now = LifecycleStamp::at_block(current_height);
+        let confirmed = self.confirmed.read();
+        let mut candidates = Vec::new();
+        for entry in self.verified.entries() {
+            if matches!(
+                entry.opening_state(),
+                ghostpool_opening::OpeningState::ExpiredUnopened { .. }
+            ) {
+                continue;
+            }
+            if confirmed.contains(&entry.nullifier()) {
+                continue;
+            }
+            match self.recheck_anchor_for_candidate(entry.envelope(), current_height) {
+                Ok(()) => {}
+                Err(crate::Error::CandidateRevalidationRejected(_)) => continue,
+                Err(err) => return Err(err),
+            }
+            match self.recheck_current_base_fee(entry.envelope(), current_height) {
+                Ok(()) => {}
+                Err(crate::Error::CandidateRevalidationRejected(_)) => continue,
+                Err(err) => return Err(err),
+            }
+
+            match self.verified.encrypted_candidate_if_current(
+                &entry.nullifier(),
+                entry.tx_commit(),
+                now,
+            )? {
+                Some(candidate) => candidates.push(candidate),
+                None => continue,
+            }
+        }
+        candidates.sort_by(|a, b| {
+            a.candidate_sequence
+                .cmp(&b.candidate_sequence)
+                .then_with(|| a.nullifier.as_ref().cmp(b.nullifier.as_ref()))
+        });
+        Ok(candidates)
+    }
+
+    /// Return opened payload diagnostics after explicit opening-path revalidation.
+    pub fn opened_payload_diagnostics(&self) -> Result<Vec<OpenedPayloadDiagnostic>> {
         let current_height = self.admission.chain().current_height();
         self.current_height.store(current_height, Ordering::Release);
         let now = LifecycleStamp::at_block(current_height);
@@ -165,17 +238,15 @@ impl GhostPool {
                 continue;
             }
 
-            if self
-                .recheck_anchor_for_handoff(entry.envelope(), current_height)
-                .is_err()
-            {
-                continue;
+            match self.recheck_anchor_for_candidate(entry.envelope(), current_height) {
+                Ok(()) => {}
+                Err(crate::Error::CandidateRevalidationRejected(_)) => continue,
+                Err(err) => return Err(err),
             }
-            if self
-                .recheck_current_base_fee(entry.envelope(), current_height)
-                .is_err()
-            {
-                continue;
+            match self.recheck_current_base_fee(entry.envelope(), current_height) {
+                Ok(()) => {}
+                Err(crate::Error::CandidateRevalidationRejected(_)) => continue,
+                Err(err) => return Err(err),
             }
 
             let confirmed = self.confirmed.write();
@@ -183,10 +254,11 @@ impl GhostPool {
                 drop(confirmed);
                 continue;
             }
-            match self
-                .verified
-                .builder_ready_if_current(&entry.nullifier(), entry.tx_commit(), now)
-            {
+            match self.verified.opened_payload_diagnostic_if_current(
+                &entry.nullifier(),
+                entry.tx_commit(),
+                now,
+            ) {
                 Ok(Some(payload)) => ready.push(payload),
                 Ok(None)
                 | Err(crate::Error::StaleOpening { .. })
@@ -198,21 +270,25 @@ impl GhostPool {
         Ok(ready)
     }
 
-    fn recheck_anchor_for_handoff(&self, envelope: &TxEnvelope, current_height: u64) -> Result<()> {
+    fn recheck_anchor_for_candidate(
+        &self,
+        envelope: &TxEnvelope,
+        current_height: u64,
+    ) -> Result<()> {
         let anchor = envelope.anchor_block_hash();
         let Some(block) = self
             .admission
             .chain()
             .block_info(ghostpool_chain::BlockId::Hash(anchor))?
         else {
-            return Err(crate::Error::BuilderHandoffRejected(format!(
+            return Err(crate::Error::CandidateRevalidationRejected(format!(
                 "anchor {anchor} is no longer canonical"
             )));
         };
         let min_height = current_height.saturating_sub(self.config.block_window);
         if block.number < min_height || block.number > current_height {
-            return Err(crate::Error::BuilderHandoffRejected(format!(
-                "anchor {} at block {} is outside handoff window [{}, {}]",
+            return Err(crate::Error::CandidateRevalidationRejected(format!(
+                "anchor {} at block {} is outside candidate window [{}, {}]",
                 anchor, block.number, min_height, current_height
             )));
         }
@@ -221,7 +297,7 @@ impl GhostPool {
             || block.state_root != envelope.anchor_state_root()
             || block.base_fee_per_gas != envelope.anchor_base_fee_per_gas()
         {
-            return Err(crate::Error::BuilderHandoffRejected(format!(
+            return Err(crate::Error::CandidateRevalidationRejected(format!(
                 "anchor {anchor} no longer matches admitted anchor fields"
             )));
         }
@@ -234,12 +310,12 @@ impl GhostPool {
             .chain()
             .block_info(ghostpool_chain::BlockId::Number(current_height))?
         else {
-            return Err(crate::Error::BuilderHandoffRejected(format!(
+            return Err(crate::Error::CandidateRevalidationRejected(format!(
                 "current block {current_height} is unavailable"
             )));
         };
         if envelope.public_meta().max_fee_per_gas < block.base_fee_per_gas {
-            return Err(crate::Error::BuilderHandoffRejected(format!(
+            return Err(crate::Error::CandidateRevalidationRejected(format!(
                 "max fee {} is below current base fee {}",
                 envelope.public_meta().max_fee_per_gas,
                 block.base_fee_per_gas
@@ -612,6 +688,275 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn unopened_admitted_entries_are_encrypted_candidates() {
+        let domain = test_domain();
+        let pool = GhostPool::new(
+            test_config(),
+            domain.clone(),
+            mock_chain(B256::repeat_byte(0xFF)),
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
+
+        let envelope = make_valid_envelope(&domain, 0x01, 100);
+        let expected = envelope.clone();
+        pool.submit(TransactionOrigin::Local, envelope)
+            .await
+            .unwrap();
+
+        let candidates = pool.encrypted_inclusion_candidates().unwrap();
+        assert_eq!(candidates.len(), 1);
+        let candidate = &candidates[0];
+        assert_eq!(candidate.nullifier, expected.nullifier());
+        assert_eq!(candidate.tx_commit, expected.tx_commit());
+        assert_eq!(candidate.payload_commitment, expected.payload_commitment());
+        assert_eq!(
+            candidate.ciphertext_commitment,
+            expected.ciphertext_commitment()
+        );
+        assert_eq!(candidate.public_meta, expected.public_meta().clone());
+        assert_eq!(candidate.anchor, expected.anchor());
+        assert_eq!(candidate.admitted_at.block_number, 100);
+        assert_eq!(candidate.candidate_sequence, 0);
+        assert!(pool.opened_payload_diagnostics().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn encrypted_candidates_exclude_stale_anchors() {
+        let domain = test_domain();
+        let chain = MockChainProvider::new(100);
+        chain.add_block(BlockInfo::new(
+            100,
+            B256::repeat_byte(0xFF),
+            B256::ZERO,
+            B256::ZERO,
+            1_000,
+            U256::from(10),
+        ));
+        let pool = GhostPool::new(
+            test_config(),
+            domain.clone(),
+            chain.clone(),
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
+
+        pool.submit(
+            TransactionOrigin::Local,
+            make_valid_envelope(&domain, 0x01, 100),
+        )
+        .await
+        .unwrap();
+        chain.advance_height(200);
+
+        assert!(pool.encrypted_inclusion_candidates().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn encrypted_candidates_exclude_underpriced_entries() {
+        let domain = test_domain();
+        let chain = MockChainProvider::new(101);
+        chain.add_block(BlockInfo::new(
+            100,
+            B256::repeat_byte(0xFF),
+            B256::ZERO,
+            B256::ZERO,
+            1_000,
+            U256::from(10),
+        ));
+        chain.add_block(BlockInfo::new(
+            101,
+            B256::repeat_byte(0xAA),
+            B256::ZERO,
+            B256::ZERO,
+            1_001,
+            U256::from(1_000),
+        ));
+        let pool = GhostPool::new(
+            test_config(),
+            domain.clone(),
+            chain,
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
+
+        pool.submit(
+            TransactionOrigin::Local,
+            make_valid_envelope(&domain, 0x01, 100),
+        )
+        .await
+        .unwrap();
+
+        assert!(pool.encrypted_inclusion_candidates().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn encrypted_candidates_exclude_confirmed_nullifiers() {
+        let domain = test_domain();
+        let pool = GhostPool::new(
+            test_config(),
+            domain.clone(),
+            mock_chain(B256::repeat_byte(0xFF)),
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
+
+        let envelope = make_valid_envelope(&domain, 0x01, 100);
+        let nullifier = envelope.nullifier();
+        pool.submit(TransactionOrigin::Local, envelope)
+            .await
+            .unwrap();
+        apply_block_event(
+            &pool,
+            BlockInfo::new(
+                101,
+                B256::repeat_byte(0x01),
+                B256::ZERO,
+                B256::ZERO,
+                1_001,
+                U256::from(10),
+            ),
+            &[confirmed_artifact(&domain, nullifier)],
+        )
+        .unwrap();
+
+        assert!(pool.encrypted_inclusion_candidates().unwrap().is_empty());
+        assert!(pool.is_confirmed(&nullifier));
+    }
+
+    #[tokio::test]
+    async fn encrypted_candidates_expose_replacement_winner_only() {
+        let domain = test_domain();
+        let pool = GhostPool::new(
+            test_config(),
+            domain.clone(),
+            mock_chain(B256::repeat_byte(0xFF)),
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
+
+        let first = make_valid_envelope(&domain, 0x01, 100);
+        let first_commit = first.tx_commit();
+        pool.submit(TransactionOrigin::Local, first).await.unwrap();
+        let second = make_valid_envelope(&domain, 0x01, 120);
+        let second_commit = second.tx_commit();
+        pool.submit(TransactionOrigin::Local, second).await.unwrap();
+
+        let candidates = pool.encrypted_inclusion_candidates().unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].tx_commit, second_commit);
+        assert_ne!(candidates[0].tx_commit, first_commit);
+        assert_eq!(candidates[0].candidate_sequence, 1);
+    }
+
+    #[tokio::test]
+    async fn encrypted_candidates_exclude_expired_entries() {
+        let domain = test_domain();
+        let pool = GhostPool::new(
+            test_config(),
+            domain.clone(),
+            mock_chain(B256::repeat_byte(0xFF)),
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
+
+        pool.submit(
+            TransactionOrigin::Local,
+            make_valid_envelope(&domain, 0x01, 100),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            pool.verified
+                .expire_unopened_before(101, LifecycleStamp::at_block(101)),
+            1
+        );
+
+        assert!(pool.encrypted_inclusion_candidates().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn remove_stale_candidates_removes_entries_outside_chain_window() {
+        let domain = test_domain();
+        let config = PoolConfig {
+            block_window: 1,
+            ..test_config()
+        };
+        let chain = MockChainProvider::new(100);
+        chain.add_block(BlockInfo::new(
+            100,
+            B256::repeat_byte(0xFF),
+            B256::ZERO,
+            B256::ZERO,
+            1_000,
+            U256::from(10),
+        ));
+        let pool = GhostPool::new(
+            config,
+            domain.clone(),
+            chain.clone(),
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
+
+        let envelope = make_valid_envelope(&domain, 0x01, 100);
+        let nullifier = envelope.nullifier();
+        pool.submit(TransactionOrigin::Local, envelope)
+            .await
+            .unwrap();
+        chain.add_block(BlockInfo::new(
+            102,
+            B256::repeat_byte(0xEE),
+            B256::ZERO,
+            B256::ZERO,
+            1_024,
+            U256::from(10),
+        ));
+        chain.advance_height(102);
+
+        assert_eq!(pool.remove_stale_candidates().unwrap(), 1);
+        assert_eq!(pool.stats().verified_count, 0);
+        assert!(pool.raw_envelope(&nullifier).is_none());
+        assert!(pool.encrypted_inclusion_candidates().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn encrypted_candidates_ignore_opened_invalid_state() {
+        let domain = test_domain();
+        let pool = GhostPool::new(
+            test_config(),
+            domain.clone(),
+            mock_chain(B256::repeat_byte(0xFF)),
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
+
+        let envelope = make_valid_envelope(&domain, 0x01, 100);
+        let nullifier = envelope.nullifier();
+        let tx_commit = envelope.tx_commit();
+        pool.submit(TransactionOrigin::Local, envelope)
+            .await
+            .unwrap();
+        let state = pool
+            .apply_opening(
+                &EchoOpeningAdapter,
+                nullifier,
+                tx_commit,
+                &DecryptionTranscript::new(1, vec![0x02, 0x01, 101]),
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            state,
+            OpeningState::OpenedInvalidPayloadCommitment { .. }
+        ));
+
+        let candidates = pool.encrypted_inclusion_candidates().unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].nullifier, nullifier);
+    }
+
+    #[tokio::test]
     async fn submit_duplicate_attempts_replacement() {
         let domain = test_domain();
         let pool = GhostPool::new(
@@ -911,7 +1256,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn builder_ready_returns_only_opened_valid_payloads() {
+    async fn opened_payload_diagnostics_return_only_opened_valid_payloads() {
         let domain = test_domain();
         let chain = MockChainProvider::new(100);
         chain.add_block(BlockInfo::new(
@@ -936,7 +1281,7 @@ mod tests {
         pool.submit(TransactionOrigin::Local, envelope)
             .await
             .unwrap();
-        assert!(pool.builder_ready_payloads().unwrap().is_empty());
+        assert!(pool.opened_payload_diagnostics().unwrap().is_empty());
 
         pool.apply_opening(
             &EchoOpeningAdapter,
@@ -947,14 +1292,14 @@ mod tests {
         .await
         .unwrap();
 
-        let ready = pool.builder_ready_payloads().unwrap();
+        let ready = pool.opened_payload_diagnostics().unwrap();
         assert_eq!(ready.len(), 1);
         assert_eq!(ready[0].nullifier, nullifier);
         assert_eq!(ready[0].tx_commit, tx_commit);
     }
 
     #[tokio::test]
-    async fn builder_ready_refuses_current_base_fee_underpriced_entry() {
+    async fn opened_payload_diagnostics_refuse_current_base_fee_underpriced_entry() {
         let domain = test_domain();
         let chain = MockChainProvider::new(101);
         chain.add_block(BlockInfo::new(
@@ -996,12 +1341,12 @@ mod tests {
         .await
         .unwrap();
 
-        let ready = pool.builder_ready_payloads().unwrap();
+        let ready = pool.opened_payload_diagnostics().unwrap();
         assert!(ready.is_empty());
     }
 
     #[tokio::test]
-    async fn builder_ready_refuses_confirmed_nullifier() {
+    async fn opened_payload_diagnostics_refuse_confirmed_nullifier() {
         let domain = test_domain();
         let pool = GhostPool::new(
             test_config(),
@@ -1039,12 +1384,12 @@ mod tests {
         )
         .unwrap();
 
-        let ready = pool.builder_ready_payloads().unwrap();
+        let ready = pool.opened_payload_diagnostics().unwrap();
         assert!(ready.is_empty());
     }
 
     #[tokio::test]
-    async fn builder_ready_keeps_valid_entries_when_one_entry_is_underpriced() {
+    async fn opened_payload_diagnostics_keep_valid_entries_when_one_entry_is_underpriced() {
         let domain = test_domain();
         let chain = MockChainProvider::new(101);
         chain.add_block(BlockInfo::new(
@@ -1099,13 +1444,13 @@ mod tests {
         .await
         .unwrap();
 
-        let ready = pool.builder_ready_payloads().unwrap();
+        let ready = pool.opened_payload_diagnostics().unwrap();
         assert_eq!(ready.len(), 1);
         assert_eq!(ready[0].nullifier, valid_nullifier);
     }
 
     #[tokio::test]
-    async fn builder_ready_uses_chain_height_not_stale_pool_height() {
+    async fn opened_payload_diagnostics_use_chain_height_not_stale_pool_height() {
         let domain = test_domain();
         let chain = MockChainProvider::new(101);
         chain.add_block(BlockInfo::new(
@@ -1147,7 +1492,7 @@ mod tests {
         .await
         .unwrap();
 
-        let ready = pool.builder_ready_payloads().unwrap();
+        let ready = pool.opened_payload_diagnostics().unwrap();
         assert!(ready.is_empty());
         assert_eq!(pool.stats().current_height, 101);
     }

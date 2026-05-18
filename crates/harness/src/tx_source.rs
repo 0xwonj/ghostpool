@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use alloy_primitives::{Address, Bytes as AlloyBytes, U256, address};
 use async_trait::async_trait;
 use bytes::Bytes;
+use ghostpool_chain::AccountState;
 use ghostpool_client::SignedEip1559TxBuilder;
 use ghostpool_crypto::SigningScalar;
 use ghostpool_primitives::ChainAnchor;
@@ -18,6 +19,8 @@ pub struct TxSourceContext {
     pub chain_id: u64,
     /// Exact anchor selected for this scenario run.
     pub anchor: ChainAnchor,
+    /// Account state read from the exact selected anchor.
+    pub anchor_account_state: AccountState,
     /// Stable harness user label.
     pub user_label: String,
     /// Address expected for this user.
@@ -50,7 +53,6 @@ pub trait SignedTxSource: Send {
 #[derive(Debug, Clone)]
 pub struct GeneratedEip1559TxSource {
     secret: SigningScalar,
-    next_nonce: u64,
     remaining: usize,
     gas_limit: u64,
     max_fee_per_gas: u128,
@@ -62,10 +64,9 @@ pub struct GeneratedEip1559TxSource {
 
 impl GeneratedEip1559TxSource {
     /// Create a generated transaction source for one user.
-    pub fn for_user(secret: SigningScalar, start_nonce: u64, tx_count: usize) -> Self {
+    pub fn for_user(secret: SigningScalar, tx_count: usize) -> Self {
         Self {
             secret,
-            next_nonce: start_nonce,
             remaining: tx_count,
             gas_limit: 50_000,
             max_fee_per_gas: 100,
@@ -106,11 +107,7 @@ impl SignedTxSource for GeneratedEip1559TxSource {
                 context.user_label, context.user_address
             )));
         }
-        let nonce = self.next_nonce;
-        self.next_nonce = self
-            .next_nonce
-            .checked_add(1)
-            .ok_or_else(|| HarnessError::InvalidConfig("generated nonce overflow".into()))?;
+        let nonce = context.anchor_account_state.nonce;
         self.remaining -= 1;
         Ok(Some(TxSourceOutput {
             signed_tx: self.sign(context.chain_id, nonce)?,
@@ -146,6 +143,67 @@ impl SignedTxSource for StaticSignedTxSource {
                 tx.sender, context.user_label, context.user_address
             )));
         }
+        if tx.nonce != context.anchor_account_state.nonce {
+            return Err(HarnessError::InvalidConfig(format!(
+                "static tx nonce {} does not match anchor account nonce {} for harness user {}",
+                tx.nonce, context.anchor_account_state.nonce, context.user_label
+            )));
+        }
         Ok(Some(tx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloy_primitives::B256;
+
+    fn secret(byte: u8) -> SigningScalar {
+        let mut raw = [0u8; 32];
+        raw[31] = byte;
+        SigningScalar::from_bytes(raw).unwrap()
+    }
+
+    fn context(secret: &SigningScalar, nonce: u64) -> TxSourceContext {
+        TxSourceContext {
+            chain_id: 31337,
+            anchor: ChainAnchor::new(
+                B256::repeat_byte(0xAA),
+                100,
+                B256::repeat_byte(0xBB),
+                U256::from(10),
+            ),
+            anchor_account_state: AccountState::new(U256::from(1_000_000u64), nonce),
+            user_label: "user-0".into(),
+            user_address: secret.ethereum_address(),
+            workload_id: "test".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn generated_source_uses_requested_anchor_nonce() {
+        let secret = secret(7);
+        let mut source = GeneratedEip1559TxSource::for_user(secret.clone(), 2);
+
+        let first = source.next_tx(context(&secret, 7)).await.unwrap().unwrap();
+        let second = source.next_tx(context(&secret, 42)).await.unwrap().unwrap();
+
+        assert_eq!(first.nonce, 7);
+        assert_eq!(second.nonce, 42);
+    }
+
+    #[tokio::test]
+    async fn static_source_rejects_nonce_that_does_not_match_anchor_state() {
+        let secret = secret(8);
+        let sender = secret.ethereum_address();
+        let mut source = StaticSignedTxSource::new(VecDeque::from([TxSourceOutput {
+            signed_tx: Bytes::from_static(b"signed"),
+            sender,
+            nonce: 9,
+            label: "static".into(),
+        }]));
+
+        let err = source.next_tx(context(&secret, 7)).await.unwrap_err();
+        assert!(matches!(err, HarnessError::InvalidConfig(_)));
     }
 }

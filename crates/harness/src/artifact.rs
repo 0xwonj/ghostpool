@@ -1,6 +1,7 @@
 //! Harness artifact bundle types and writers.
 
 use std::{
+    collections::HashSet,
     fs::{self, File},
     io::{BufWriter, Write},
     path::Path,
@@ -9,10 +10,10 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use alloy_primitives::{Address, B256, keccak256};
+use alloy_primitives::{Address, B256, U256, keccak256};
 use ghostpool_chain::{BlockInfo, ChainEvent};
 use ghostpool_client::{PreparationReport, WitnessProviderReport};
-use ghostpool_mempool::BuilderReadyPayload;
+use ghostpool_mempool::{EncryptedInclusionCandidate, OpenedPayloadDiagnostic};
 use ghostpool_opening::OpeningState;
 use ghostpool_primitives::{
     AdmissionDomainId, ChainAnchor, CiphertextCommitment, CommitmentSuiteId,
@@ -134,19 +135,107 @@ impl LifecycleRecorder {
         self.inner.write().openings.push(record);
     }
 
-    /// Record builder-ready outputs observed at a lifecycle phase.
-    pub fn record_builder_payloads(&self, phase: &str, payloads: &[BuilderReadyPayload]) {
+    /// Record opened-payload diagnostics observed at a lifecycle phase.
+    pub fn record_opened_payload_diagnostics(
+        &self,
+        phase: &str,
+        payloads: &[OpenedPayloadDiagnostic],
+    ) {
         let mut inner = self.inner.write();
-        inner.outputs.extend(
+        inner.opened_payload_diagnostics.extend(
             payloads
                 .iter()
-                .map(|payload| BuilderPayloadRecord::from_payload(phase, payload)),
+                .map(|payload| OpenedPayloadDiagnosticRecord::from_payload(phase, payload)),
         );
+    }
+
+    /// Record a restricted lifecycle error or expected negative-path result.
+    pub fn record_error(&self, record: ErrorRecord) {
+        self.inner.write().errors.push(record);
     }
 
     /// Record a confirmation/filtering assertion.
     pub fn record_filtering(&self, record: FilteringRecord) {
         self.inner.write().filtering.push(record);
+    }
+
+    /// Record one projected block slot.
+    pub fn record_block(&self, record: BlockLifecycleRecord) {
+        self.inner.write().blocks.push(record);
+    }
+
+    /// Record one scheduler decision.
+    pub fn record_scheduler(&self, record: SchedulerDecisionRecord) {
+        self.inner.write().scheduler.push(record);
+    }
+
+    /// Record encrypted candidates exposed to builder policy.
+    pub fn record_inclusion_candidates(
+        &self,
+        block_number: u64,
+        candidates: &[EncryptedInclusionCandidate],
+    ) {
+        self.inner.write().inclusion_candidates.extend(
+            candidates
+                .iter()
+                .map(|candidate| InclusionCandidateRecord::from_candidate(block_number, candidate)),
+        );
+    }
+
+    /// Record encrypted candidate exposure with builder selection status.
+    pub fn record_inclusion_candidate_surface(
+        &self,
+        block_number: u64,
+        candidates: &[EncryptedInclusionCandidate],
+        selected: &[EncryptedInclusionCandidate],
+        deferral_reason: Option<&str>,
+    ) {
+        let selected_nullifiers = selected
+            .iter()
+            .map(|candidate| candidate.nullifier)
+            .collect::<HashSet<_>>();
+        let mut inner = self.inner.write();
+        inner
+            .inclusion_candidates
+            .extend(candidates.iter().map(|candidate| {
+                if selected_nullifiers.contains(&candidate.nullifier) {
+                    InclusionCandidateRecord::from_candidate_with_status(
+                        block_number,
+                        candidate,
+                        "selected",
+                        None,
+                    )
+                } else if let Some(reason) = deferral_reason {
+                    InclusionCandidateRecord::from_candidate_with_status(
+                        block_number,
+                        candidate,
+                        "deferred",
+                        Some(reason),
+                    )
+                } else {
+                    InclusionCandidateRecord::from_candidate(block_number, candidate)
+                }
+            }));
+    }
+
+    /// Record one builder inclusion.
+    pub fn record_inclusion(&self, record: InclusionRecord) {
+        self.inner.write().inclusions.push(record);
+    }
+
+    /// Record one restricted projection link.
+    pub fn record_projection_link(&self, record: ProjectionLinkRecord) {
+        self.inner.write().projection_links.push(record);
+    }
+
+    /// Record one restricted projected account-state change.
+    pub fn record_account_state(&self, record: AccountStateRecord) {
+        self.inner.write().account_state.push(record);
+    }
+
+    /// Record one pool metrics sample.
+    pub fn record_pool_metrics(&self, record: PoolMetricsRecord) {
+        self.inner.write().pool_metrics.push(record);
     }
 }
 
@@ -161,10 +250,26 @@ pub struct LifecycleRecords {
     pub witnesses: Vec<WitnessLifecycleRecord>,
     /// Opening records.
     pub openings: Vec<OpeningLifecycleRecord>,
-    /// Builder-ready output records.
-    pub outputs: Vec<BuilderPayloadRecord>,
+    /// Opened-payload diagnostic records.
+    pub opened_payload_diagnostics: Vec<OpenedPayloadDiagnosticRecord>,
+    /// Restricted lifecycle errors and expected negative-path records.
+    pub errors: Vec<ErrorRecord>,
     /// Confirmation/filtering records.
     pub filtering: Vec<FilteringRecord>,
+    /// Per-projected-block stream records.
+    pub blocks: Vec<BlockLifecycleRecord>,
+    /// Restricted scheduler diagnostics.
+    pub scheduler: Vec<SchedulerDecisionRecord>,
+    /// Builder-policy-safe encrypted candidate records.
+    pub inclusion_candidates: Vec<InclusionCandidateRecord>,
+    /// Builder-policy-safe inclusion records.
+    pub inclusions: Vec<InclusionRecord>,
+    /// Restricted projection registry links.
+    pub projection_links: Vec<ProjectionLinkRecord>,
+    /// Restricted projected account-state records.
+    pub account_state: Vec<AccountStateRecord>,
+    /// Per-block pool metrics.
+    pub pool_metrics: Vec<PoolMetricsRecord>,
 }
 
 /// JSONL record for one observed chain event.
@@ -221,6 +326,8 @@ impl ChainEventRecord {
 /// JSONL record for one transaction lifecycle transition.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TxLifecycleRecord {
+    /// Artifact privacy class.
+    pub privacy_class: String,
     /// Lifecycle stage.
     pub stage: String,
     /// Stage status.
@@ -270,6 +377,7 @@ impl TxLifecycleRecord {
         preparation: &PreparationReport,
     ) -> Self {
         Self {
+            privacy_class: "restricted-diagnostic".into(),
             stage: stage.into(),
             status: status.into(),
             user_label: user_label.into(),
@@ -293,6 +401,8 @@ impl TxLifecycleRecord {
 /// JSONL record tying exact witness and prover reports to one prepared tx.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WitnessLifecycleRecord {
+    /// Artifact privacy class.
+    pub privacy_class: String,
     /// User label.
     pub user_label: String,
     /// Nullifier.
@@ -306,6 +416,8 @@ pub struct WitnessLifecycleRecord {
 /// JSONL record for one opening attempt.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpeningLifecycleRecord {
+    /// Artifact privacy class.
+    pub privacy_class: String,
     /// User label.
     pub user_label: String,
     /// Nullifier.
@@ -344,6 +456,7 @@ impl OpeningLifecycleRecord {
             OpeningState::ExpiredUnopened { .. } => ("expired-unopened", None),
         };
         Self {
+            privacy_class: "restricted-diagnostic".into(),
             user_label: user_label.into(),
             nullifier,
             tx_commit,
@@ -355,9 +468,11 @@ impl OpeningLifecycleRecord {
     }
 }
 
-/// JSONL record for one builder-ready output.
+/// JSONL record for one restricted opened-payload diagnostic.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BuilderPayloadRecord {
+pub struct OpenedPayloadDiagnosticRecord {
+    /// Artifact privacy class.
+    pub privacy_class: String,
     /// Lifecycle phase.
     pub phase: String,
     /// Nullifier.
@@ -376,14 +491,15 @@ pub struct BuilderPayloadRecord {
     pub opened_block_number: u64,
 }
 
-impl BuilderPayloadRecord {
-    fn from_payload(phase: &str, payload: &BuilderReadyPayload) -> Self {
+impl OpenedPayloadDiagnosticRecord {
+    fn from_payload(phase: &str, payload: &OpenedPayloadDiagnostic) -> Self {
         Self {
+            privacy_class: "restricted-diagnostic".into(),
             phase: phase.into(),
             nullifier: payload.nullifier,
             tx_commit: payload.tx_commit,
-            payload_len: payload.payload.len(),
-            payload_hash: keccak256(&payload.payload),
+            payload_len: payload.payload_len,
+            payload_hash: payload.payload_hash,
             anchor: payload.anchor,
             admitted_block_number: payload.admitted_at.block_number,
             opened_block_number: payload.opened_at.block_number,
@@ -391,9 +507,52 @@ impl BuilderPayloadRecord {
     }
 }
 
+/// Restricted diagnostic record for lifecycle failures and negative-path checks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ErrorRecord {
+    /// Artifact privacy class.
+    pub privacy_class: String,
+    /// Target synthetic block number.
+    pub block_number: u64,
+    /// Stream slot index.
+    pub slot: u64,
+    /// Lifecycle phase.
+    pub phase: String,
+    /// Error status label.
+    pub status: String,
+    /// Optional user label.
+    pub user_label: Option<String>,
+    /// Coarse error or negative-path reason.
+    pub reason: String,
+}
+
+impl ErrorRecord {
+    /// Create a restricted lifecycle error record.
+    pub fn new(
+        block_number: u64,
+        slot: u64,
+        phase: impl Into<String>,
+        status: impl Into<String>,
+        user_label: Option<String>,
+        reason: impl Into<String>,
+    ) -> Self {
+        Self {
+            privacy_class: "restricted-diagnostic".into(),
+            block_number,
+            slot,
+            phase: phase.into(),
+            status: status.into(),
+            user_label,
+            reason: reason.into(),
+        }
+    }
+}
+
 /// JSONL record for confirmation-driven filtering.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FilteringRecord {
+    /// Artifact privacy class.
+    pub privacy_class: String,
     /// Filtering source label.
     pub source: String,
     /// Confirmation block number.
@@ -402,14 +561,227 @@ pub struct FilteringRecord {
     pub confirmation_block_hash: B256,
     /// Confirmed artifacts applied.
     pub confirmed_artifacts: Vec<ConfirmedNullifierArtifact>,
-    /// Builder-ready count before confirmation.
-    pub builder_ready_before: usize,
-    /// Builder-ready count after confirmation.
-    pub builder_ready_after: usize,
+    /// Encrypted candidate count before confirmation.
+    pub candidate_count_before: usize,
+    /// Encrypted candidate count after confirmation.
+    pub candidate_count_after: usize,
     /// Pool size before confirmation.
     pub pool_size_before: usize,
     /// Pool size after confirmation.
     pub pool_size_after: usize,
+}
+
+/// Builder-policy-safe record for one projected synthetic block slot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockLifecycleRecord {
+    /// Artifact privacy class.
+    pub privacy_class: String,
+    /// Synthetic block number.
+    pub block_number: u64,
+    /// Synthetic block hash.
+    pub block_hash: B256,
+    /// Parent block hash.
+    pub parent_hash: B256,
+    /// Account state root after projection.
+    pub state_root: B256,
+    /// Synthetic timestamp.
+    pub timestamp: u64,
+    /// Base fee used for the block.
+    pub base_fee_per_gas: U256,
+    /// Users selected by the scheduler for this slot.
+    pub scheduled_count: usize,
+    /// Transactions prepared by clients.
+    pub prepared_count: usize,
+    /// Envelopes submitted to the pool.
+    pub submitted_count: usize,
+    /// Openings applied in this slot.
+    pub opened_count: usize,
+    /// Candidates exposed before builder selection.
+    pub candidate_count: usize,
+    /// Candidates included by builder policy.
+    pub included_count: usize,
+    /// Confirmed artifacts emitted with the block.
+    pub confirmed_count: usize,
+    /// Verified pool size after canonical event processing.
+    pub pool_size_after: usize,
+    /// Projection mode label.
+    pub projection_mode: String,
+}
+
+/// Restricted diagnostic record for one scheduler decision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SchedulerDecisionRecord {
+    /// Artifact privacy class.
+    pub privacy_class: String,
+    /// Target synthetic block number.
+    pub block_number: u64,
+    /// Slot index from the run.
+    pub slot: u64,
+    /// User label.
+    pub user_label: String,
+    /// User address.
+    pub address: Address,
+    /// Scheduler decision.
+    pub decision: String,
+    /// Decision reason.
+    pub reason: String,
+    /// Selected anchor block number.
+    pub anchor_block_number: u64,
+    /// Selected anchor block hash.
+    pub anchor_block_hash: B256,
+    /// Exact-anchor nonce observed for this user.
+    pub anchor_nonce: u64,
+    /// User-owned pending reservation count before scheduling.
+    pub pending_count: usize,
+}
+
+/// Builder-policy-safe encrypted candidate record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InclusionCandidateRecord {
+    /// Artifact privacy class.
+    pub privacy_class: String,
+    /// Target synthetic block number.
+    pub block_number: u64,
+    /// Nullifier.
+    pub nullifier: NullifierIndex,
+    /// Transaction commitment.
+    pub tx_commit: TxCommit,
+    /// Ciphertext commitment.
+    pub ciphertext_commitment: CiphertextCommitment,
+    /// Payload commitment.
+    pub payload_commitment: PayloadCommitment,
+    /// Anchor block number.
+    pub anchor_block_number: u64,
+    /// Anchor block hash.
+    pub anchor_block_hash: B256,
+    /// Public gas limit.
+    pub gas_limit: u64,
+    /// Public max fee per gas.
+    pub max_fee_per_gas: U256,
+    /// Public max priority fee per gas.
+    pub max_priority_fee_per_gas: U256,
+    /// Stable candidate ordering sequence.
+    pub candidate_sequence: u64,
+    /// Candidate status on this surface.
+    pub candidate_status: String,
+    /// Filter reason if the candidate is filtered.
+    pub filter_reason: Option<String>,
+}
+
+impl InclusionCandidateRecord {
+    fn from_candidate(block_number: u64, candidate: &EncryptedInclusionCandidate) -> Self {
+        Self::from_candidate_with_status(block_number, candidate, "exposed", None)
+    }
+
+    fn from_candidate_with_status(
+        block_number: u64,
+        candidate: &EncryptedInclusionCandidate,
+        status: &str,
+        reason: Option<&str>,
+    ) -> Self {
+        Self {
+            privacy_class: "builder-visible-simulation".into(),
+            block_number,
+            nullifier: candidate.nullifier,
+            tx_commit: candidate.tx_commit,
+            ciphertext_commitment: candidate.ciphertext_commitment,
+            payload_commitment: candidate.payload_commitment,
+            anchor_block_number: candidate.anchor.block_number,
+            anchor_block_hash: candidate.anchor.block_hash,
+            gas_limit: candidate.public_meta.gas_limit,
+            max_fee_per_gas: candidate.public_meta.max_fee_per_gas,
+            max_priority_fee_per_gas: candidate.public_meta.max_priority_fee_per_gas,
+            candidate_sequence: candidate.candidate_sequence,
+            candidate_status: status.into(),
+            filter_reason: reason.map(Into::into),
+        }
+    }
+}
+
+/// Builder-policy-safe inclusion record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InclusionRecord {
+    /// Artifact privacy class.
+    pub privacy_class: String,
+    /// Synthetic block number.
+    pub block_number: u64,
+    /// Synthetic block hash.
+    pub block_hash: B256,
+    /// Nullifier.
+    pub nullifier: NullifierIndex,
+    /// Transaction commitment.
+    pub tx_commit: TxCommit,
+    /// Ciphertext commitment.
+    pub ciphertext_commitment: CiphertextCommitment,
+    /// Inclusion policy label.
+    pub inclusion_policy: String,
+    /// Confirmed artifact hash.
+    pub confirmation_artifact_hash: B256,
+}
+
+/// Restricted diagnostic link from inclusion to private projection state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectionLinkRecord {
+    /// Artifact privacy class.
+    pub privacy_class: String,
+    /// Synthetic block number.
+    pub block_number: u64,
+    /// Nullifier.
+    pub nullifier: NullifierIndex,
+    /// Transaction commitment.
+    pub tx_commit: TxCommit,
+    /// Ciphertext commitment.
+    pub ciphertext_commitment: CiphertextCommitment,
+    /// Private projection record identifier.
+    pub projection_record_id: B256,
+    /// Projection lifecycle status.
+    pub projection_status: String,
+}
+
+/// Restricted diagnostic projected account-state change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountStateRecord {
+    /// Artifact privacy class.
+    pub privacy_class: String,
+    /// Synthetic block number.
+    pub block_number: u64,
+    /// Account address.
+    pub address: Address,
+    /// Parent nonce.
+    pub previous_nonce: u64,
+    /// Child nonce.
+    pub next_nonce: u64,
+    /// Parent balance.
+    pub previous_balance: U256,
+    /// Child balance.
+    pub next_balance: U256,
+    /// Projection mode label.
+    pub projection_mode: String,
+    /// Projection reason label.
+    pub reason: String,
+}
+
+/// Per-block pool metrics record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PoolMetricsRecord {
+    /// Artifact privacy class.
+    pub privacy_class: String,
+    /// Synthetic block number.
+    pub block_number: u64,
+    /// Verified pool entry count after canonical event processing.
+    pub verified_count: usize,
+    /// Encrypted candidate count before builder selection.
+    pub candidate_count: usize,
+    /// Opened-valid entry count in this slot.
+    pub opened_valid_count: usize,
+    /// Confirmed artifacts applied through chain event processing.
+    pub confirmed_applied_count: usize,
+    /// Expected workload rejection count.
+    pub rejected_count: usize,
+    /// Ineligible/expired private projection records released in this slot.
+    pub expired_count: usize,
+    /// Replacement count in this slot.
+    pub replacement_count: usize,
 }
 
 impl StepMeasurement {
@@ -453,6 +825,8 @@ pub struct HarnessRunDescriptor {
     pub scenario: String,
     /// Workload label.
     pub workload: String,
+    /// Local stream configuration when the scenario is `local-stream`.
+    pub stream_config: Option<HarnessStreamConfigRecord>,
     /// Chain backend label.
     pub chain_backend: String,
     /// Chain backend kind.
@@ -489,6 +863,37 @@ pub struct HarnessRunDescriptor {
     pub encryption_binding_suite_id: EncryptionBindingSuiteId,
     /// Users participating in the run.
     pub users: Vec<HarnessUserManifest>,
+}
+
+/// Serializable local stream configuration captured in the manifest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HarnessStreamConfigRecord {
+    /// Number of synthetic stream blocks.
+    pub blocks: u64,
+    /// Maximum newly scheduled transactions per block.
+    pub txs_per_block: usize,
+    /// Maximum encrypted candidates included per block.
+    pub builder_capacity: usize,
+    /// Per-user pending reservation limit.
+    pub max_in_flight_per_user: usize,
+    /// Builder inclusion policy.
+    pub inclusion_policy: String,
+    /// Clock mode.
+    pub clock: String,
+    /// Logical block time increment in seconds.
+    pub block_time_secs: u64,
+    /// Logical block time increment in milliseconds as configured by CLI.
+    pub block_time_ms: u64,
+    /// Projection mode used by the default local stream.
+    pub state_projection: String,
+    /// Default opening policy.
+    pub opening_policy: String,
+    /// Anchor confirmation depth.
+    pub anchor_confirmations: u64,
+    /// Base-fee policy label.
+    pub base_fee_policy: String,
+    /// Determinism seed.
+    pub seed: u64,
 }
 
 /// Harness artifact manifest.
@@ -588,14 +993,30 @@ pub fn write_artifact_bundle(
         }
     }
     write_jsonl(out_dir.join("events.jsonl"), &records.events)?;
+    write_jsonl(out_dir.join("blocks.jsonl"), &records.blocks)?;
+    write_jsonl(out_dir.join("scheduler.jsonl"), &records.scheduler)?;
     write_jsonl(out_dir.join("txs.jsonl"), &records.txs)?;
     write_jsonl(out_dir.join("witnesses.jsonl"), &records.witnesses)?;
+    write_jsonl(out_dir.join("inclusions.jsonl"), &records.inclusions)?;
+    write_jsonl(
+        out_dir.join("projection_links.jsonl"),
+        &records.projection_links,
+    )?;
+    write_jsonl(out_dir.join("account_state.jsonl"), &records.account_state)?;
+    write_jsonl(out_dir.join("pool_metrics.jsonl"), &records.pool_metrics)?;
     write_jsonl(out_dir.join("openings.jsonl"), &records.openings)?;
+    write_jsonl(out_dir.join("errors.jsonl"), &records.errors)?;
     write_jsonl(out_dir.join("filtering.jsonl"), &records.filtering)?;
     fs::create_dir_all(out_dir.join("outputs"))?;
     write_jsonl(
-        out_dir.join("outputs").join("builder_payloads.jsonl"),
-        &records.outputs,
+        out_dir.join("outputs").join("inclusion_candidates.jsonl"),
+        &records.inclusion_candidates,
+    )?;
+    write_jsonl(
+        out_dir
+            .join("outputs")
+            .join("opened_payload_diagnostics.jsonl"),
+        &records.opened_payload_diagnostics,
     )?;
     Ok(())
 }
@@ -613,14 +1034,16 @@ fn observed_claims(run: &HarnessRunDescriptor, records: &LifecycleRecords) -> Ve
         .openings
         .iter()
         .any(|record| record.result == "opened-valid");
-    let builder_ready = records
-        .outputs
+    let opened_payload_diagnostic = records
+        .opened_payload_diagnostics
         .iter()
         .any(|record| record.phase == "before-confirmation");
-    let filtered = records
-        .filtering
-        .iter()
-        .any(|record| record.builder_ready_before > 0 && record.builder_ready_after == 0);
+    let filtered = records.filtering.iter().any(|record| {
+        !record.confirmed_artifacts.is_empty() && record.pool_size_after < record.pool_size_before
+    });
+    let encrypted_candidates = !records.inclusion_candidates.is_empty();
+    let inclusions = !records.inclusions.is_empty();
+    let projected_blocks = !records.blocks.is_empty() && !records.account_state.is_empty();
 
     vec![
         ClaimBoundary {
@@ -630,14 +1053,35 @@ fn observed_claims(run: &HarnessRunDescriptor, records: &LifecycleRecords) -> Ve
             } else {
                 format!("not-claimed:{}:{}", run.scenario, run.chain_backend)
             },
+            limitation: "claim is limited to restricted diagnostic lifecycle stages in txs.jsonl and witnesses.jsonl"
+                .into(),
+        },
+        ClaimBoundary {
+            claim: "Encrypted inclusion-candidate builder selection".into(),
+            evidence_label: if encrypted_candidates && inclusions {
+                format!("observed:{}:encrypted-candidates", run.scenario)
+            } else {
+                "not-claimed".into()
+            },
             limitation:
-                "claim is limited to recorded lifecycle stages in txs.jsonl and witnesses.jsonl"
+                "local builder policy consumes only builder-visible simulation artifacts and is not a real builder integration"
                     .into(),
         },
         ClaimBoundary {
-            claim: "ECIES opening to builder-ready payload".into(),
-            evidence_label: if opened && builder_ready {
-                "observed-local-ecies-opening".into()
+            claim: "Local synthetic nonce projection".into(),
+            evidence_label: if projected_blocks {
+                run.confirmation_source.clone()
+            } else {
+                "not-claimed".into()
+            },
+            limitation:
+                "local projection is nonce-only synthetic state update, not full EVM execution or exact gas accounting"
+                    .into(),
+        },
+        ClaimBoundary {
+            claim: "ECIES opening diagnostic payload".into(),
+            evidence_label: if opened && opened_payload_diagnostic {
+                "observed-local-ecies-opening-diagnostic".into()
             } else {
                 "not-claimed".into()
             },
@@ -654,6 +1098,13 @@ fn observed_claims(run: &HarnessRunDescriptor, records: &LifecycleRecords) -> Ve
             },
             limitation:
                 "local runs use synthetic confirmed-nullifier artifacts; real chain extraction must use a backend-specific extractor"
+                    .into(),
+        },
+        ClaimBoundary {
+            claim: "Local stream reorg handling".into(),
+            evidence_label: "out-of-scope".into(),
+            limitation:
+                "the default local-stream delivery does not model reorg experiments; reorg support requires a separate scenario"
                     .into(),
         },
         ClaimBoundary {

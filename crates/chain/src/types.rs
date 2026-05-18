@@ -134,16 +134,10 @@ pub enum ChainEvent {
 }
 
 /// Policy for choosing an anchor from an observed canonical chain view.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AnchorPolicy {
     /// Number of blocks to step back from the current canonical head.
     pub confirmations: u64,
-}
-
-impl Default for AnchorPolicy {
-    fn default() -> Self {
-        Self { confirmations: 0 }
-    }
 }
 
 /// Block identifier - by hash or number.

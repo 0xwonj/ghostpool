@@ -1,9 +1,10 @@
-//! Lifecycle-aware verified pool entries and handoff types.
+//! Lifecycle-aware verified pool entries and candidate/diagnostic surfaces.
 
-use bytes::Bytes;
+use alloy_primitives::{B256, keccak256};
 use ghostpool_opening::{LifecycleStamp, OpenedPayload, OpeningState};
 use ghostpool_primitives::{
-    ChainAnchor, NullifierIndex, PayloadCommitment, PublicMeta, TxCommit, TxEnvelope,
+    ChainAnchor, CiphertextCommitment, NullifierIndex, PayloadCommitment, PublicMeta, TxCommit,
+    TxEnvelope,
 };
 
 /// Proof-valid pool entry with post-admission lifecycle state.
@@ -14,6 +15,7 @@ pub struct VerifiedEntry {
     nullifier: NullifierIndex,
     admitted_at: LifecycleStamp,
     admitted_height: u64,
+    candidate_sequence: u64,
     opening_state: OpeningState,
     last_revalidated_at: Option<LifecycleStamp>,
 }
@@ -21,6 +23,15 @@ pub struct VerifiedEntry {
 impl VerifiedEntry {
     /// Create a newly admitted entry.
     pub fn new(envelope: TxEnvelope, admitted_at: LifecycleStamp) -> Self {
+        Self::new_with_sequence(envelope, admitted_at, 0)
+    }
+
+    /// Create a newly admitted entry with a stable encrypted-candidate sequence.
+    pub fn new_with_sequence(
+        envelope: TxEnvelope,
+        admitted_at: LifecycleStamp,
+        candidate_sequence: u64,
+    ) -> Self {
         let tx_commit = envelope.tx_commit();
         let nullifier = envelope.nullifier();
         Self {
@@ -29,6 +40,7 @@ impl VerifiedEntry {
             nullifier,
             admitted_at,
             admitted_height: admitted_at.block_number,
+            candidate_sequence,
             opening_state: OpeningState::AdmittedPreDecryption,
             last_revalidated_at: None,
         }
@@ -64,6 +76,11 @@ impl VerifiedEntry {
         self.admitted_height
     }
 
+    /// Stable ordering sequence assigned when the current entry was admitted.
+    pub fn candidate_sequence(&self) -> u64 {
+        self.candidate_sequence
+    }
+
     /// Opening state.
     pub fn opening_state(&self) -> &OpeningState {
         &self.opening_state
@@ -90,15 +107,54 @@ impl VerifiedEntry {
     }
 }
 
-/// Narrow payload returned to txpool or builder consumers after revalidation.
+/// Builder-policy-safe encrypted candidate exposed without opening/decryption.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BuilderReadyPayload {
+pub struct EncryptedInclusionCandidate {
     /// Slot nullifier.
     pub nullifier: NullifierIndex,
     /// Envelope transaction commitment.
     pub tx_commit: TxCommit,
-    /// Decrypted payload bytes.
-    pub payload: Bytes,
+    /// Encrypted payload commitment.
+    pub payload_commitment: PayloadCommitment,
+    /// Ciphertext commitment.
+    pub ciphertext_commitment: CiphertextCommitment,
+    /// Public fee/gas metadata.
+    pub public_meta: PublicMeta,
+    /// Admission anchor.
+    pub anchor: ChainAnchor,
+    /// Admission stamp.
+    pub admitted_at: LifecycleStamp,
+    /// Stable ordering sequence for deterministic local builder policies.
+    pub candidate_sequence: u64,
+}
+
+impl EncryptedInclusionCandidate {
+    /// Build an encrypted inclusion candidate from the current verified entry.
+    pub(crate) fn from_entry(entry: &VerifiedEntry) -> Self {
+        Self {
+            nullifier: entry.nullifier,
+            tx_commit: entry.tx_commit,
+            payload_commitment: entry.envelope.payload_commitment(),
+            ciphertext_commitment: entry.envelope.ciphertext_commitment(),
+            public_meta: entry.envelope.public_meta().clone(),
+            anchor: entry.envelope.anchor(),
+            admitted_at: entry.admitted_at,
+            candidate_sequence: entry.candidate_sequence,
+        }
+    }
+}
+
+/// Restricted diagnostic payload returned only after an explicit opening path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenedPayloadDiagnostic {
+    /// Slot nullifier.
+    pub nullifier: NullifierIndex,
+    /// Envelope transaction commitment.
+    pub tx_commit: TxCommit,
+    /// Decrypted payload length.
+    pub payload_len: usize,
+    /// Diagnostic hash of the decrypted payload.
+    pub payload_hash: B256,
     /// Public fee/gas metadata.
     pub public_meta: PublicMeta,
     /// Recomputed payload commitment.
@@ -111,8 +167,8 @@ pub struct BuilderReadyPayload {
     pub opened_at: LifecycleStamp,
 }
 
-impl BuilderReadyPayload {
-    /// Build a builder-ready payload from an opened and revalidated entry.
+impl OpenedPayloadDiagnostic {
+    /// Build an opened payload diagnostic from an opened and revalidated entry.
     pub(crate) fn from_entry(
         entry: &VerifiedEntry,
         payload: &OpenedPayload,
@@ -121,7 +177,8 @@ impl BuilderReadyPayload {
         Self {
             nullifier: entry.nullifier,
             tx_commit: entry.tx_commit,
-            payload: payload.payload.clone(),
+            payload_len: payload.payload.len(),
+            payload_hash: keccak256(&payload.payload),
             public_meta: entry.envelope.public_meta().clone(),
             payload_commitment: payload.payload_commitment,
             anchor: entry.envelope.anchor(),

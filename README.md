@@ -94,7 +94,7 @@ cargo test --workspace --all-targets
 
 ## Harness Artifacts
 
-Local deterministic production-like harness:
+Local synthetic stream harness:
 
 ```bash
 bash scripts/harness_local.sh
@@ -105,16 +105,21 @@ Or directly:
 ```bash
 cargo run -p ghostpool-harness -- \
   --backend local-synthetic \
-  --scenario encrypted-tx \
-  --workload single-tx \
+  --scenario local-stream \
+  --blocks 3 \
+  --users generated:2 \
+  --txs-per-block 1 \
   --prover insecure-native \
-  --out target/harness/local-production-like
+  --out target/harness/local-stream
 ```
 
-The generated bundle contains `manifest.json`, `summary.json`, `steps.jsonl`,
-`claims.json`, lifecycle JSONL files, and builder output records. The local
-backend uses deterministic in-process chain data and deterministic local ECIES
-randomness, but the scenario itself runs the real client preparation path, proof
-boundary, mempool admission, opening, builder handoff, and
-confirmed-nullifier filtering. Recorded, JSON-RPC, and Reth harness modes fail
-fast until their complete event/witness/opening lifecycles are implemented.
+The generated bundle contains `manifest.json`, `summary.json`, `claims.json`,
+privacy-classed lifecycle JSONL files, and builder-visible encrypted candidate
+records. The local backend uses deterministic in-process chain data and
+deterministic local ECIES randomness, but the scenario itself runs the real
+client preparation path, proof boundary, mempool admission, encrypted
+inclusion-candidate selection, nonce-only synthetic projection, and canonical
+confirmed-nullifier filtering. It does not claim live Ethereum performance, real
+builder or Reth txpool integration, full EVM execution, exact gas accounting, or
+opened-payload builder handoff. Recorded, JSON-RPC, and Reth harness modes fail
+fast until their complete event/witness/transaction lifecycles are implemented.

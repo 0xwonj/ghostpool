@@ -4,7 +4,7 @@
 //! proof nodes follow the same rules used by Ethereum account proofs.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet, VecDeque},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -14,6 +14,9 @@ use std::{
 use alloy_primitives::{Address, B256, U256, keccak256};
 use alloy_trie::{EMPTY_ROOT_HASH, HashBuilder, KECCAK_EMPTY, Nibbles, TrieAccount};
 use async_trait::async_trait;
+use ghostpool_primitives::{
+    CiphertextCommitment, ConfirmedNullifierArtifact, NullifierIndex, TxCommit,
+};
 use parking_lot::RwLock;
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -68,6 +71,8 @@ impl LocalSyntheticAccount {
 /// Synthetic per-account state and exact proof for one block snapshot.
 #[derive(Debug, Clone)]
 pub struct LocalSyntheticAccountSnapshot {
+    /// Complete synthetic account used to rebuild future trie snapshots.
+    pub account: LocalSyntheticAccount,
     /// Account state at the snapshot block.
     pub state: AccountState,
     /// Statement-compatible Ethereum account proof witness.
@@ -83,6 +88,12 @@ pub struct LocalSyntheticBlockSnapshot {
     pub anchor: ghostpool_primitives::ChainAnchor,
     /// Account witnesses keyed by address.
     pub accounts: HashMap<Address, LocalSyntheticAccountSnapshot>,
+    /// Included encrypted candidates that backed this local projection.
+    pub included_candidates: Vec<LocalSyntheticIncludedCandidate>,
+    /// Projection transitions applied to build this snapshot.
+    pub projection_journal: Vec<LocalSyntheticAccountTransition>,
+    /// Confirmed nullifier artifacts emitted by this block event.
+    pub confirmed_artifacts: Vec<ConfirmedNullifierArtifact>,
 }
 
 /// Synthetic local chain state keyed by block hash.
@@ -92,6 +103,10 @@ pub struct LocalSyntheticChainState {
     pub chain_id: u64,
     /// Current anchor block.
     pub anchor: ghostpool_primitives::ChainAnchor,
+    /// Canonical blocks keyed by block number.
+    pub blocks_by_number: HashMap<u64, BlockInfo>,
+    /// Canonical block numbers keyed by block hash.
+    pub blocks_by_hash: HashMap<B256, u64>,
     /// Snapshots keyed by block hash.
     pub snapshots: HashMap<B256, LocalSyntheticBlockSnapshot>,
 }
@@ -103,12 +118,115 @@ impl LocalSyntheticChainState {
             .get(&self.anchor.block_hash)
             .expect("local synthetic state is built with an anchor snapshot")
     }
+
+    fn current_height(&self) -> u64 {
+        self.anchor.block_number
+    }
+
+    fn block_info(&self, id: BlockId) -> Option<BlockInfo> {
+        match id {
+            BlockId::Number(number) => self.blocks_by_number.get(&number).cloned(),
+            BlockId::Hash(hash) => {
+                let number = self.blocks_by_hash.get(&hash)?;
+                let block = self.blocks_by_number.get(number)?;
+                (block.hash == hash).then(|| block.clone())
+            }
+        }
+    }
+}
+
+/// Public encrypted candidate identity included in a projected synthetic block.
+///
+/// This is intentionally limited to commitment/nullifier data. It does not carry
+/// sender, nonce, value, calldata, signed transaction bytes, decrypted payload
+/// bytes, or harness-private projection records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct LocalSyntheticIncludedCandidate {
+    /// Confirmed nullifier index for the encrypted envelope.
+    pub nullifier: NullifierIndex,
+    /// Encrypted envelope transaction commitment.
+    pub tx_commit: TxCommit,
+    /// Ciphertext commitment for the encrypted payload.
+    pub ciphertext_commitment: CiphertextCommitment,
+}
+
+/// Explicit account-state transition requested by the harness materializer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocalSyntheticAccountTransition {
+    /// Advance an existing account nonce by a positive delta.
+    NonceAdvance {
+        /// Included candidate that backs this projection.
+        candidate: LocalSyntheticIncludedCandidate,
+        /// Account whose nonce is advanced.
+        address: Address,
+        /// Nonce expected in the parent canonical snapshot.
+        expected_nonce: u64,
+        /// Positive nonce delta.
+        by: u64,
+    },
+    /// Optional stress-mode maximum debit. This is not exact EVM accounting.
+    ConservativeDebit {
+        /// Included candidate that backs this projection.
+        candidate: LocalSyntheticIncludedCandidate,
+        /// Account whose balance is debited.
+        address: Address,
+        /// Maximum amount to debit from the synthetic balance.
+        max_amount: U256,
+    },
+}
+
+impl LocalSyntheticAccountTransition {
+    fn candidate(&self) -> LocalSyntheticIncludedCandidate {
+        match self {
+            Self::NonceAdvance { candidate, .. } | Self::ConservativeDebit { candidate, .. } => {
+                *candidate
+            }
+        }
+    }
+}
+
+/// Explicit projection mode for local synthetic account updates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocalSyntheticProjectionMode {
+    /// Default model: included candidates can only advance nonces.
+    NonceOnly,
+    /// Stress model: conservative maximum balance debits are also permitted.
+    ConservativeBalanceDebit,
+}
+
+/// Projection input for appending one local synthetic block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalSyntheticBlockProjection {
+    /// Projection mode for this block.
+    pub mode: LocalSyntheticProjectionMode,
+    /// Child block timestamp.
+    pub timestamp: u64,
+    /// Child block base fee.
+    pub base_fee_per_gas: U256,
+    /// Builder-selected encrypted candidates in block order.
+    pub included_candidates: Vec<LocalSyntheticIncludedCandidate>,
+    /// Explicit account-state projection transitions.
+    pub account_transitions: Vec<LocalSyntheticAccountTransition>,
+    /// Confirmed nullifier artifacts emitted by the child block event.
+    pub confirmed_artifacts: Vec<ConfirmedNullifierArtifact>,
+}
+
+/// Result of a successful projected append.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalSyntheticProjectionReceipt {
+    /// Appended block.
+    pub block: BlockInfo,
+    /// Number of account transitions applied.
+    pub applied_transition_count: usize,
+    /// Confirmed artifact count emitted in the canonical event.
+    pub confirmed_artifact_count: usize,
 }
 
 /// Builder for deterministic synthetic local snapshots.
 pub struct LocalSyntheticSnapshotBuilder {
     chain_id: u64,
     block_number: u64,
+    history_depth: u64,
     timestamp: u64,
     base_fee_per_gas: U256,
     accounts: Vec<LocalSyntheticAccount>,
@@ -120,6 +238,7 @@ impl LocalSyntheticSnapshotBuilder {
         Self {
             chain_id,
             block_number: 100,
+            history_depth: 0,
             timestamp: 1_700_000_000,
             base_fee_per_gas: U256::from(10),
             accounts: Vec::new(),
@@ -129,6 +248,12 @@ impl LocalSyntheticSnapshotBuilder {
     /// Override the block number used for the snapshot.
     pub fn block_number(mut self, block_number: u64) -> Self {
         self.block_number = block_number;
+        self
+    }
+
+    /// Include parent snapshots before the anchor for confirmation-depth tests.
+    pub fn history_depth(mut self, history_depth: u64) -> Self {
+        self.history_depth = history_depth;
         self
     }
 
@@ -161,205 +286,234 @@ impl LocalSyntheticSnapshotBuilder {
             ));
         }
 
-        let trie_inputs = trie_inputs(&self.accounts);
-        let state_root = build_root(&trie_inputs, None);
-        let mut accounts = HashMap::with_capacity(self.accounts.len());
-
-        for account in &self.accounts {
-            let key = Nibbles::unpack(keccak256(account.address));
-            let proof_nodes = build_root(&trie_inputs, Some(key))
-                .proof_nodes
-                .expect("proof nodes are retained when a key is requested");
-            accounts.insert(
-                account.address,
-                LocalSyntheticAccountSnapshot {
-                    state: account.account_state(),
-                    witness: ghostpool_statement::AccountProofWitness {
-                        account_rlp: Some(alloy_rlp::encode(account.trie_account()).to_vec()),
-                        proof_nodes,
-                    },
-                },
-            );
-        }
-
-        let block_hash =
-            hash_label_number(b"ghostpool-chain/local-synthetic-anchor", self.block_number);
-        let parent_hash = hash_label_number(
-            b"ghostpool-chain/local-synthetic-parent",
-            self.block_number.saturating_sub(1),
-        );
-        let block = BlockInfo::new(
-            self.block_number,
-            block_hash,
-            state_root.root,
-            parent_hash,
-            self.timestamp,
-            self.base_fee_per_gas,
-        );
-        let anchor = block.anchor();
-        let snapshot = LocalSyntheticBlockSnapshot {
-            block,
-            anchor,
+        let BuiltAccounts {
+            state_root,
             accounts,
-        };
+        } = build_account_snapshots(&self.accounts);
+
+        let start_block = self.block_number.saturating_sub(self.history_depth);
+        let mut blocks_by_number = HashMap::new();
+        let mut blocks_by_hash = HashMap::new();
+        let mut snapshots = HashMap::new();
+        let mut anchor = None;
+        for block_number in start_block..=self.block_number {
+            let block_hash =
+                hash_label_number(b"ghostpool-chain/local-synthetic-anchor", block_number);
+            let parent_hash = if block_number > start_block {
+                hash_label_number(
+                    b"ghostpool-chain/local-synthetic-anchor",
+                    block_number.saturating_sub(1),
+                )
+            } else {
+                hash_label_number(
+                    b"ghostpool-chain/local-synthetic-parent",
+                    block_number.saturating_sub(1),
+                )
+            };
+            let timestamp = self
+                .timestamp
+                .saturating_sub(self.block_number.saturating_sub(block_number) * 12);
+            let block = BlockInfo::new(
+                block_number,
+                block_hash,
+                state_root,
+                parent_hash,
+                timestamp,
+                self.base_fee_per_gas,
+            );
+            let block_anchor = block.anchor();
+            let snapshot = LocalSyntheticBlockSnapshot {
+                block: block.clone(),
+                anchor: block_anchor,
+                accounts: accounts.clone(),
+                included_candidates: Vec::new(),
+                projection_journal: Vec::new(),
+                confirmed_artifacts: Vec::new(),
+            };
+            blocks_by_number.insert(block.number, block.clone());
+            blocks_by_hash.insert(block.hash, block.number);
+            snapshots.insert(block.hash, snapshot);
+            anchor = Some(block_anchor);
+        }
+        let anchor = anchor.ok_or_else(|| {
+            Error::InvalidRequest("local synthetic snapshot requires at least one block".into())
+        })?;
         Ok(LocalSyntheticChainState {
             chain_id: self.chain_id,
             anchor,
-            snapshots: HashMap::from([(anchor.block_hash, snapshot)]),
+            blocks_by_number,
+            blocks_by_hash,
+            snapshots,
         })
     }
 }
 
 /// In-process chain provider backed by synthetic state.
 pub struct LocalSyntheticChainProvider {
-    state: Arc<LocalSyntheticChainState>,
-    height: AtomicU64,
+    state: RwLock<LocalSyntheticChainState>,
     finalized: AtomicU64,
-    blocks_by_number: RwLock<HashMap<u64, BlockInfo>>,
-    blocks_by_hash: RwLock<HashMap<B256, u64>>,
-    accounts: RwLock<HashMap<(Address, u64), AccountState>>,
     event_tx: broadcast::Sender<ChainEvent>,
 }
 
 impl LocalSyntheticChainProvider {
     /// Create a provider from a synthetic chain state.
     pub fn new(state: LocalSyntheticChainState) -> Arc<Self> {
-        let snapshot = state.current_snapshot().clone();
         let (event_tx, _) = broadcast::channel(64);
-        let mut blocks_by_number = HashMap::new();
-        let mut blocks_by_hash = HashMap::new();
-        blocks_by_number.insert(snapshot.block.number, snapshot.block.clone());
-        blocks_by_hash.insert(snapshot.block.hash, snapshot.block.number);
-        let mut accounts = HashMap::new();
-        for (address, account) in &snapshot.accounts {
-            accounts.insert((*address, snapshot.block.number), account.state);
-        }
 
         Arc::new(Self {
-            state: Arc::new(state),
-            height: AtomicU64::new(snapshot.block.number),
+            state: RwLock::new(state),
             finalized: AtomicU64::new(u64::MAX),
-            blocks_by_number: RwLock::new(blocks_by_number),
-            blocks_by_hash: RwLock::new(blocks_by_hash),
-            accounts: RwLock::new(accounts),
             event_tx,
         })
     }
 
     /// Synthetic chain ID.
     pub fn chain_id(&self) -> u64 {
-        self.state.chain_id
+        self.state.read().chain_id
     }
 
     /// Current synthetic snapshot.
-    pub fn current_snapshot(&self) -> &LocalSyntheticBlockSnapshot {
-        self.state.current_snapshot()
+    pub fn current_snapshot(&self) -> LocalSyntheticBlockSnapshot {
+        self.state.read().current_snapshot().clone()
     }
 
     /// Ordered event source that first yields the synthetic anchor block, then
     /// subscribed local canonical blocks.
     pub fn chain_event_source(&self) -> LocalSyntheticEventSource {
+        let mut initial = self
+            .state
+            .read()
+            .blocks_by_number
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        initial.sort_by_key(|block| block.number);
         LocalSyntheticEventSource {
-            initial: Some(ChainEvent::NewBlock(NewBlockEvent::empty(
-                self.current_snapshot().block.clone(),
-            ))),
+            initial: initial
+                .into_iter()
+                .map(|block| ChainEvent::NewBlock(NewBlockEvent::empty(block)))
+                .collect(),
             events: self.event_tx.subscribe(),
         }
     }
 
-    /// Publish a synthetic confirmation block using the prior state root.
-    pub fn publish_confirmation_block(
+    /// Append a projected synthetic block with explicit account transitions.
+    pub fn append_projected_block(
         &self,
-        confirmed_artifacts: Vec<ghostpool_primitives::ConfirmedNullifierArtifact>,
-    ) -> Result<BlockInfo> {
-        let parent = self
-            .block_info(BlockId::Number(self.current_height()))?
-            .ok_or_else(|| Error::ProviderUnavailable("local synthetic head is missing".into()))?;
-        let next_number = parent.number + 1;
-        let block = BlockInfo::new(
-            next_number,
-            hash_label_number(b"ghostpool-chain/local-synthetic-confirmation", next_number),
-            parent.state_root,
-            parent.hash,
-            parent.timestamp + 12,
-            parent.base_fee_per_gas,
-        );
-        self.emit_event(ChainEvent::NewBlock(NewBlockEvent::new(
+        parent: BlockId,
+        projection: LocalSyntheticBlockProjection,
+    ) -> Result<LocalSyntheticProjectionReceipt> {
+        let (block, applied_transition_count, confirmed_artifact_count, confirmed_artifacts) = {
+            let mut state = self.state.write();
+            let parent = state.block_info(parent).ok_or_else(|| {
+                Error::ProviderUnavailable("local synthetic parent is missing".into())
+            })?;
+            if parent.number != state.current_height() || parent.anchor() != state.anchor {
+                return Err(Error::ProjectionRejected(
+                    "projection parent must be the current canonical head".into(),
+                ));
+            }
+            let parent_snapshot = state
+                .snapshots
+                .get(&parent.hash)
+                .cloned()
+                .ok_or(Error::StateNotAvailable(parent.hash))?;
+            if parent_snapshot.block != parent || parent_snapshot.anchor != parent.anchor() {
+                return Err(Error::ProjectionRejected(
+                    "projection parent snapshot does not match canonical block".into(),
+                ));
+            }
+            if projection.timestamp <= parent.timestamp {
+                return Err(Error::ProjectionRejected(format!(
+                    "projection timestamp {} must be greater than parent timestamp {}",
+                    projection.timestamp, parent.timestamp
+                )));
+            }
+
+            validate_projection_identities(&projection)?;
+            let mut accounts = parent_snapshot
+                .accounts
+                .iter()
+                .map(|(address, snapshot)| (*address, snapshot.account.clone()))
+                .collect::<HashMap<_, _>>();
+            apply_projection_transitions(&mut accounts, &projection)?;
+
+            let next_number = parent
+                .number
+                .checked_add(1)
+                .ok_or_else(|| Error::ProjectionRejected("block number overflow".into()))?;
+            let account_list = accounts.into_values().collect::<Vec<_>>();
+            let BuiltAccounts {
+                state_root,
+                accounts,
+            } = build_account_snapshots(&account_list);
+            let block_hash = hash_projected_block(&parent, state_root, &projection);
+            let block = BlockInfo::new(
+                next_number,
+                block_hash,
+                state_root,
+                parent.hash,
+                projection.timestamp,
+                projection.base_fee_per_gas,
+            );
+            let anchor = block.anchor();
+            let applied_transition_count = projection.account_transitions.len();
+            let confirmed_artifact_count = projection.confirmed_artifacts.len();
+            let confirmed_artifacts = projection.confirmed_artifacts.clone();
+            let snapshot = LocalSyntheticBlockSnapshot {
+                block: block.clone(),
+                anchor,
+                accounts,
+                included_candidates: projection.included_candidates.clone(),
+                projection_journal: projection.account_transitions.clone(),
+                confirmed_artifacts: confirmed_artifacts.clone(),
+            };
+            state.anchor = anchor;
+            state.blocks_by_number.insert(block.number, block.clone());
+            state.blocks_by_hash.insert(block.hash, block.number);
+            state.snapshots.insert(block.hash, snapshot);
+            (
+                block,
+                applied_transition_count,
+                confirmed_artifact_count,
+                confirmed_artifacts,
+            )
+        };
+        let _ = self.event_tx.send(ChainEvent::NewBlock(NewBlockEvent::new(
             block.clone(),
             confirmed_artifacts,
         )));
-        Ok(block)
+        Ok(LocalSyntheticProjectionReceipt {
+            block,
+            applied_transition_count,
+            confirmed_artifact_count,
+        })
     }
 
-    fn emit_event(&self, event: ChainEvent) {
-        self.apply_event_state(&event);
-        let _ = self.event_tx.send(event);
-    }
-
-    fn apply_event_state(&self, event: &ChainEvent) {
-        match event {
-            ChainEvent::NewBlock(event) => {
-                self.add_block(event.block.clone());
-                self.height.store(event.block.number, Ordering::Release);
-            }
-            ChainEvent::Reorg(event) => {
-                for removed in &event.removed {
-                    self.remove_block(&removed.block);
-                }
-                for added in &event.added {
-                    self.add_block(added.block.clone());
-                }
-                let new_height = event
-                    .added
-                    .last()
-                    .map(|block| block.block.number)
-                    .unwrap_or(event.split_block);
-                self.height.store(new_height, Ordering::Release);
-            }
-        }
-    }
-
-    fn add_block(&self, block: BlockInfo) {
-        if let Some(previous) = self
-            .blocks_by_number
-            .write()
-            .insert(block.number, block.clone())
-        {
-            self.blocks_by_hash.write().remove(&previous.hash);
-        }
-        self.blocks_by_hash.write().insert(block.hash, block.number);
-    }
-
-    fn remove_block(&self, block: &BlockInfo) {
-        let mut by_number = self.blocks_by_number.write();
-        if by_number
-            .get(&block.number)
-            .is_some_and(|canonical| canonical.hash == block.hash)
-        {
-            by_number.remove(&block.number);
-        }
-        drop(by_number);
-        self.blocks_by_hash.write().remove(&block.hash);
+    /// Append an empty projected block on top of the current canonical head.
+    pub fn append_empty_block(&self, timestamp: u64, base_fee_per_gas: U256) -> Result<BlockInfo> {
+        let receipt = self.append_projected_block(
+            BlockId::Number(self.current_height()),
+            LocalSyntheticBlockProjection {
+                mode: LocalSyntheticProjectionMode::NonceOnly,
+                timestamp,
+                base_fee_per_gas,
+                included_candidates: Vec::new(),
+                account_transitions: Vec::new(),
+                confirmed_artifacts: Vec::new(),
+            },
+        );
+        receipt.map(|receipt| receipt.block)
     }
 }
 
 impl ChainProvider for LocalSyntheticChainProvider {
     fn current_height(&self) -> u64 {
-        self.height.load(Ordering::Acquire)
+        self.state.read().current_height()
     }
 
     fn block_info(&self, id: BlockId) -> Result<Option<BlockInfo>> {
-        match id {
-            BlockId::Number(number) => Ok(self.blocks_by_number.read().get(&number).cloned()),
-            BlockId::Hash(hash) => {
-                let by_hash = self.blocks_by_hash.read();
-                let Some(number) = by_hash.get(&hash).copied() else {
-                    return Ok(None);
-                };
-                drop(by_hash);
-                Ok(self.blocks_by_number.read().get(&number).cloned())
-            }
-        }
+        Ok(self.state.read().block_info(id))
     }
 
     fn finalized_height(&self) -> Result<Option<u64>> {
@@ -374,23 +528,19 @@ impl ChainProvider for LocalSyntheticChainProvider {
 
 impl StateProvider for LocalSyntheticChainProvider {
     fn account_state(&self, address: Address, at_block: BlockId) -> Result<Option<AccountState>> {
-        let block_number = match at_block {
-            BlockId::Number(number) => number,
-            BlockId::Hash(hash) => {
-                let Some(number) = self.blocks_by_hash.read().get(&hash).copied() else {
-                    return Ok(None);
-                };
-                number
-            }
+        let state = self.state.read();
+        let Some(block) = state.block_info(at_block) else {
+            return Ok(None);
         };
-        Ok(self.accounts.read().get(&(address, block_number)).copied())
+        Ok(state
+            .snapshots
+            .get(&block.hash)
+            .and_then(|snapshot| snapshot.accounts.get(&address))
+            .map(|account| account.state))
     }
 
     fn has_state(&self, at_block: BlockId) -> Result<bool> {
-        match at_block {
-            BlockId::Number(number) => Ok(self.blocks_by_number.read().contains_key(&number)),
-            BlockId::Hash(hash) => Ok(self.blocks_by_hash.read().contains_key(&hash)),
-        }
+        Ok(self.state.read().block_info(at_block).is_some())
     }
 }
 
@@ -401,14 +551,14 @@ impl AccountProofProvider for LocalSyntheticChainProvider {
         request: &AccountProofAtRequest,
     ) -> Result<ghostpool_statement::AccountProofWitness> {
         request.validate_exact_block()?;
-        if request.chain_id != self.state.chain_id {
+        let state = self.state.read();
+        if request.chain_id != state.chain_id {
             return Err(Error::InvalidRequest("chain_id mismatch".into()));
         }
-        let snapshot = self
-            .state
+        let snapshot = state
             .snapshots
             .get(&request.anchor.block_hash)
-            .ok_or_else(|| Error::StateNotAvailable(request.anchor.block_hash))?;
+            .ok_or(Error::StateNotAvailable(request.anchor.block_hash))?;
         if snapshot.anchor != request.anchor {
             return Err(Error::InvalidRequest("anchor mismatch".into()));
         }
@@ -422,14 +572,14 @@ impl AccountProofProvider for LocalSyntheticChainProvider {
 
 /// Initial-anchor-plus-subscription event source for synthetic local runs.
 pub struct LocalSyntheticEventSource {
-    initial: Option<ChainEvent>,
+    initial: VecDeque<ChainEvent>,
     events: broadcast::Receiver<ChainEvent>,
 }
 
 #[async_trait]
 impl ChainEventSource for LocalSyntheticEventSource {
     async fn next_event(&mut self) -> Result<Option<ChainEvent>> {
-        if let Some(event) = self.initial.take() {
+        if let Some(event) = self.initial.pop_front() {
             return Ok(Some(event));
         }
         match self.events.recv().await {
@@ -441,6 +591,173 @@ impl ChainEventSource for LocalSyntheticEventSource {
             }),
         }
     }
+}
+
+struct BuiltAccounts {
+    state_root: B256,
+    accounts: HashMap<Address, LocalSyntheticAccountSnapshot>,
+}
+
+fn build_account_snapshots(accounts: &[LocalSyntheticAccount]) -> BuiltAccounts {
+    let trie_inputs = trie_inputs(accounts);
+    let state_root = build_root(&trie_inputs, None).root;
+    let mut snapshots = HashMap::with_capacity(accounts.len());
+
+    for account in accounts {
+        let key = Nibbles::unpack(keccak256(account.address));
+        let proof_nodes = build_root(&trie_inputs, Some(key))
+            .proof_nodes
+            .expect("proof nodes are retained when a key is requested");
+        snapshots.insert(
+            account.address,
+            LocalSyntheticAccountSnapshot {
+                account: account.clone(),
+                state: account.account_state(),
+                witness: ghostpool_statement::AccountProofWitness {
+                    account_rlp: Some(alloy_rlp::encode(account.trie_account()).to_vec()),
+                    proof_nodes,
+                },
+            },
+        );
+    }
+
+    BuiltAccounts {
+        state_root,
+        accounts: snapshots,
+    }
+}
+
+fn validate_projection_identities(projection: &LocalSyntheticBlockProjection) -> Result<()> {
+    let mut included = HashMap::with_capacity(projection.included_candidates.len());
+    for candidate in &projection.included_candidates {
+        if included
+            .insert(candidate.nullifier, candidate.tx_commit)
+            .is_some()
+        {
+            return Err(Error::ProjectionRejected(
+                "included candidate list contains duplicate nullifiers".into(),
+            ));
+        }
+    }
+
+    let mut confirmed = HashSet::with_capacity(projection.confirmed_artifacts.len());
+    for artifact in &projection.confirmed_artifacts {
+        artifact.validate_shape().map_err(|err| {
+            Error::ProjectionRejected(format!("invalid confirmed artifact shape: {err}"))
+        })?;
+        if !confirmed.insert(artifact.nullifier_index) {
+            return Err(Error::ProjectionRejected(
+                "confirmed artifact list contains duplicate nullifiers".into(),
+            ));
+        }
+        let Some(expected_tx_commit) = included.get(&artifact.nullifier_index) else {
+            return Err(Error::ProjectionRejected(
+                "confirmed artifact is not backed by an included candidate".into(),
+            ));
+        };
+        if artifact.tx_commit != Some(*expected_tx_commit) {
+            return Err(Error::ProjectionRejected(
+                "confirmed artifact tx_commit does not match included candidate".into(),
+            ));
+        }
+    }
+
+    if confirmed.len() != included.len() {
+        return Err(Error::ProjectionRejected(
+            "every included candidate must emit exactly one confirmed artifact".into(),
+        ));
+    }
+
+    Ok(())
+}
+
+fn apply_projection_transitions(
+    accounts: &mut HashMap<Address, LocalSyntheticAccount>,
+    projection: &LocalSyntheticBlockProjection,
+) -> Result<()> {
+    let included = projection
+        .included_candidates
+        .iter()
+        .copied()
+        .collect::<HashSet<_>>();
+    if included.len() != projection.included_candidates.len() {
+        return Err(Error::ProjectionRejected(
+            "included candidate list contains duplicates".into(),
+        ));
+    }
+    let mut nonce_transition_candidates = HashSet::new();
+
+    for transition in &projection.account_transitions {
+        if !included.contains(&transition.candidate()) {
+            return Err(Error::ProjectionRejected(
+                "account transition is not backed by an included candidate".into(),
+            ));
+        }
+        match transition {
+            LocalSyntheticAccountTransition::NonceAdvance {
+                address,
+                expected_nonce,
+                by,
+                candidate,
+            } => {
+                if projection.mode == LocalSyntheticProjectionMode::NonceOnly && *by != 1 {
+                    return Err(Error::ProjectionRejected(
+                        "nonce-only projection requires nonce advance by exactly one".into(),
+                    ));
+                }
+                if !nonce_transition_candidates.insert(*candidate) {
+                    return Err(Error::ProjectionRejected(
+                        "duplicate nonce transition for included candidate".into(),
+                    ));
+                }
+                if *by == 0 {
+                    return Err(Error::ProjectionRejected(
+                        "nonce advance delta must be nonzero".into(),
+                    ));
+                }
+                let account = accounts.get_mut(address).ok_or_else(|| {
+                    Error::ProjectionRejected("nonce advance account is missing".into())
+                })?;
+                if account.nonce != *expected_nonce {
+                    return Err(Error::ProjectionRejected(format!(
+                        "nonce advance expected {expected_nonce}, found {}",
+                        account.nonce
+                    )));
+                }
+                account.nonce = account
+                    .nonce
+                    .checked_add(*by)
+                    .ok_or_else(|| Error::ProjectionRejected("nonce advance overflow".into()))?;
+            }
+            LocalSyntheticAccountTransition::ConservativeDebit {
+                address,
+                max_amount,
+                ..
+            } => {
+                if projection.mode != LocalSyntheticProjectionMode::ConservativeBalanceDebit {
+                    return Err(Error::ProjectionRejected(
+                        "conservative debit requires conservative-balance-debit mode".into(),
+                    ));
+                }
+                let account = accounts.get_mut(address).ok_or_else(|| {
+                    Error::ProjectionRejected("conservative debit account is missing".into())
+                })?;
+                account.balance = account.balance.checked_sub(*max_amount).ok_or_else(|| {
+                    Error::ProjectionRejected("conservative debit underflow".into())
+                })?;
+            }
+        }
+    }
+
+    if projection.mode == LocalSyntheticProjectionMode::NonceOnly
+        && nonce_transition_candidates.len() != included.len()
+    {
+        return Err(Error::ProjectionRejected(
+            "nonce-only projection requires one nonce transition per included candidate".into(),
+        ));
+    }
+
+    Ok(())
 }
 
 struct TrieInput {
@@ -478,7 +795,7 @@ fn build_root(inputs: &[TrieInput], retained_key: Option<Nibbles>) -> TrieBuild 
         HashBuilder::default()
     };
     for input in inputs {
-        builder.add_leaf(input.key.clone(), &input.account_rlp);
+        builder.add_leaf(input.key, &input.account_rlp);
     }
     let root = builder.root();
     let proof_nodes = builder
@@ -504,10 +821,40 @@ fn hash_label_number(label: &[u8], number: u64) -> B256 {
     keccak256(input)
 }
 
+fn hash_projected_block(
+    parent: &BlockInfo,
+    state_root: B256,
+    projection: &LocalSyntheticBlockProjection,
+) -> B256 {
+    let mut input = Vec::new();
+    input.extend_from_slice(b"ghostpool-chain/local-synthetic-projected-block/v1");
+    input.extend_from_slice(parent.hash.as_slice());
+    input.extend_from_slice(&(parent.number + 1).to_be_bytes());
+    input.extend_from_slice(state_root.as_slice());
+    input.extend_from_slice(&projection.timestamp.to_be_bytes());
+    input.extend_from_slice(&projection.base_fee_per_gas.to_be_bytes::<32>());
+    input.extend_from_slice(&(projection.included_candidates.len() as u64).to_be_bytes());
+    for candidate in &projection.included_candidates {
+        input.extend_from_slice(candidate.nullifier.as_ref());
+        input.extend_from_slice(candidate.tx_commit.as_ref());
+        input.extend_from_slice(candidate.ciphertext_commitment.as_ref());
+    }
+    input.extend_from_slice(&(projection.confirmed_artifacts.len() as u64).to_be_bytes());
+    for artifact in &projection.confirmed_artifacts {
+        input.extend_from_slice(artifact.artifact_hash().as_slice());
+    }
+    keccak256(input)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::StateProvider;
     use alloy_primitives::address;
+    use alloy_rlp::Decodable;
+    use alloy_trie::proof::verify_proof;
+    use ghostpool_primitives::{CommitmentSuiteId, DomainBinding, NullifierH2cSuiteId};
+    use ghostpool_statement::AccountProofWitness;
     use ghostpool_statement::LeafWitness;
 
     #[tokio::test]
@@ -536,7 +883,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn event_source_emits_initial_block_then_confirmation_block() {
+    async fn event_source_emits_initial_block_then_projected_block() {
         let address = address!("6069a6c32cf691f5982febae4faf8a6f3ab2f0f6");
         let state = LocalSyntheticSnapshotBuilder::new(31337)
             .add_account(LocalSyntheticAccount::eoa(
@@ -555,11 +902,584 @@ mod tests {
         };
         assert_eq!(first.block.number, provider.current_snapshot().block.number);
 
-        let confirmation = provider.publish_confirmation_block(Vec::new()).unwrap();
+        let parent = first.block.clone();
+        let candidate = candidate(1);
+        let confirmed_artifacts = vec![confirmed_artifact(candidate)];
+        let receipt = provider
+            .append_projected_block(
+                BlockId::Hash(parent.hash),
+                LocalSyntheticBlockProjection {
+                    mode: LocalSyntheticProjectionMode::NonceOnly,
+                    timestamp: parent.timestamp + 12,
+                    base_fee_per_gas: parent.base_fee_per_gas,
+                    included_candidates: vec![candidate],
+                    account_transitions: vec![LocalSyntheticAccountTransition::NonceAdvance {
+                        candidate,
+                        address,
+                        expected_nonce: 7,
+                        by: 1,
+                    }],
+                    confirmed_artifacts: confirmed_artifacts.clone(),
+                },
+            )
+            .unwrap();
         let second = source.next_event().await.unwrap().unwrap();
         let ChainEvent::NewBlock(second) = second else {
-            panic!("local confirmation should be a new block");
+            panic!("local projection should be a new block");
         };
-        assert_eq!(second.block, confirmation);
+        assert_eq!(second.block, receipt.block);
+        assert_eq!(second.confirmed_nullifier_artifacts, confirmed_artifacts);
+        assert_eq!(
+            provider.current_snapshot().confirmed_artifacts,
+            confirmed_artifacts
+        );
+        assert_ne!(second.block.state_root, parent.state_root);
+    }
+
+    #[tokio::test]
+    async fn projected_nonce_updates_child_state_and_keeps_parent_proof() {
+        let address = address!("6069a6c32cf691f5982febae4faf8a6f3ab2f0f6");
+        let state = LocalSyntheticSnapshotBuilder::new(31337)
+            .add_account(LocalSyntheticAccount::eoa(
+                address,
+                7,
+                U256::from(1_000_000_000u64),
+            ))
+            .build()
+            .unwrap();
+        let provider = LocalSyntheticChainProvider::new(state);
+        let parent = provider.current_snapshot().block;
+        let parent_anchor = parent.anchor();
+        let candidate = candidate(2);
+
+        let receipt = provider
+            .append_projected_block(
+                BlockId::Hash(parent.hash),
+                LocalSyntheticBlockProjection {
+                    mode: LocalSyntheticProjectionMode::NonceOnly,
+                    timestamp: parent.timestamp + 12,
+                    base_fee_per_gas: parent.base_fee_per_gas,
+                    included_candidates: vec![candidate],
+                    account_transitions: vec![LocalSyntheticAccountTransition::NonceAdvance {
+                        candidate,
+                        address,
+                        expected_nonce: 7,
+                        by: 1,
+                    }],
+                    confirmed_artifacts: vec![confirmed_artifact(candidate)],
+                },
+            )
+            .unwrap();
+
+        assert_ne!(receipt.block.state_root, parent.state_root);
+        assert_eq!(
+            provider
+                .account_state(address, BlockId::Hash(parent.hash))
+                .unwrap()
+                .unwrap()
+                .nonce,
+            7
+        );
+        assert_eq!(
+            provider
+                .account_state(address, BlockId::Hash(receipt.block.hash))
+                .unwrap()
+                .unwrap()
+                .nonce,
+            8
+        );
+
+        let parent_witness = provider
+            .account_proof_at(&AccountProofAtRequest {
+                chain_id: 31337,
+                address,
+                anchor: parent_anchor,
+            })
+            .await
+            .unwrap();
+        let child_witness = provider
+            .account_proof_at(&AccountProofAtRequest {
+                chain_id: 31337,
+                address,
+                anchor: receipt.block.anchor(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            witness_nonce(address, parent.state_root, &parent_witness),
+            7
+        );
+        assert_eq!(
+            witness_nonce(address, receipt.block.state_root, &child_witness),
+            8
+        );
+    }
+
+    #[test]
+    fn projection_rejects_nonce_mismatch() {
+        let address = address!("6069a6c32cf691f5982febae4faf8a6f3ab2f0f6");
+        let state = LocalSyntheticSnapshotBuilder::new(31337)
+            .add_account(LocalSyntheticAccount::eoa(
+                address,
+                7,
+                U256::from(1_000_000_000u64),
+            ))
+            .build()
+            .unwrap();
+        let provider = LocalSyntheticChainProvider::new(state);
+        let parent = provider.current_snapshot().block;
+        let candidate = candidate(3);
+
+        let err = provider
+            .append_projected_block(
+                BlockId::Hash(parent.hash),
+                LocalSyntheticBlockProjection {
+                    mode: LocalSyntheticProjectionMode::NonceOnly,
+                    timestamp: parent.timestamp + 12,
+                    base_fee_per_gas: parent.base_fee_per_gas,
+                    included_candidates: vec![candidate],
+                    account_transitions: vec![LocalSyntheticAccountTransition::NonceAdvance {
+                        candidate,
+                        address,
+                        expected_nonce: 8,
+                        by: 1,
+                    }],
+                    confirmed_artifacts: vec![confirmed_artifact(candidate)],
+                },
+            )
+            .unwrap_err();
+        assert!(matches!(err, Error::ProjectionRejected(_)));
+    }
+
+    #[test]
+    fn projection_rejects_missing_account() {
+        let address = address!("6069a6c32cf691f5982febae4faf8a6f3ab2f0f6");
+        let missing = address!("1111111111111111111111111111111111111111");
+        let state = LocalSyntheticSnapshotBuilder::new(31337)
+            .add_account(LocalSyntheticAccount::eoa(
+                address,
+                7,
+                U256::from(1_000_000_000u64),
+            ))
+            .build()
+            .unwrap();
+        let provider = LocalSyntheticChainProvider::new(state);
+        let parent = provider.current_snapshot().block;
+        let candidate = candidate(4);
+
+        let err = provider
+            .append_projected_block(
+                BlockId::Hash(parent.hash),
+                LocalSyntheticBlockProjection {
+                    mode: LocalSyntheticProjectionMode::NonceOnly,
+                    timestamp: parent.timestamp + 12,
+                    base_fee_per_gas: parent.base_fee_per_gas,
+                    included_candidates: vec![candidate],
+                    account_transitions: vec![LocalSyntheticAccountTransition::NonceAdvance {
+                        candidate,
+                        address: missing,
+                        expected_nonce: 0,
+                        by: 1,
+                    }],
+                    confirmed_artifacts: vec![confirmed_artifact(candidate)],
+                },
+            )
+            .unwrap_err();
+        assert!(matches!(err, Error::ProjectionRejected(_)));
+    }
+
+    #[test]
+    fn nonce_only_projection_rejects_missing_candidate_transition() {
+        let address = address!("6069a6c32cf691f5982febae4faf8a6f3ab2f0f6");
+        let state = LocalSyntheticSnapshotBuilder::new(31337)
+            .add_account(LocalSyntheticAccount::eoa(
+                address,
+                7,
+                U256::from(1_000_000_000u64),
+            ))
+            .build()
+            .unwrap();
+        let provider = LocalSyntheticChainProvider::new(state);
+        let parent = provider.current_snapshot().block;
+        let candidate = candidate(30);
+
+        let err = provider
+            .append_projected_block(
+                BlockId::Hash(parent.hash),
+                LocalSyntheticBlockProjection {
+                    mode: LocalSyntheticProjectionMode::NonceOnly,
+                    timestamp: parent.timestamp + 12,
+                    base_fee_per_gas: parent.base_fee_per_gas,
+                    included_candidates: vec![candidate],
+                    account_transitions: Vec::new(),
+                    confirmed_artifacts: vec![confirmed_artifact(candidate)],
+                },
+            )
+            .unwrap_err();
+        assert!(matches!(err, Error::ProjectionRejected(_)));
+    }
+
+    #[test]
+    fn nonce_only_projection_rejects_duplicate_candidate_transition() {
+        let address = address!("6069a6c32cf691f5982febae4faf8a6f3ab2f0f6");
+        let state = LocalSyntheticSnapshotBuilder::new(31337)
+            .add_account(LocalSyntheticAccount::eoa(
+                address,
+                7,
+                U256::from(1_000_000_000u64),
+            ))
+            .build()
+            .unwrap();
+        let provider = LocalSyntheticChainProvider::new(state);
+        let parent = provider.current_snapshot().block;
+        let candidate = candidate(31);
+
+        let err = provider
+            .append_projected_block(
+                BlockId::Hash(parent.hash),
+                LocalSyntheticBlockProjection {
+                    mode: LocalSyntheticProjectionMode::NonceOnly,
+                    timestamp: parent.timestamp + 12,
+                    base_fee_per_gas: parent.base_fee_per_gas,
+                    included_candidates: vec![candidate],
+                    account_transitions: vec![
+                        LocalSyntheticAccountTransition::NonceAdvance {
+                            candidate,
+                            address,
+                            expected_nonce: 7,
+                            by: 1,
+                        },
+                        LocalSyntheticAccountTransition::NonceAdvance {
+                            candidate,
+                            address,
+                            expected_nonce: 8,
+                            by: 1,
+                        },
+                    ],
+                    confirmed_artifacts: vec![confirmed_artifact(candidate)],
+                },
+            )
+            .unwrap_err();
+        assert!(matches!(err, Error::ProjectionRejected(_)));
+    }
+
+    #[test]
+    fn nonce_only_projection_rejects_nonce_advance_by_more_than_one() {
+        let address = address!("6069a6c32cf691f5982febae4faf8a6f3ab2f0f6");
+        let state = LocalSyntheticSnapshotBuilder::new(31337)
+            .add_account(LocalSyntheticAccount::eoa(
+                address,
+                7,
+                U256::from(1_000_000_000u64),
+            ))
+            .build()
+            .unwrap();
+        let provider = LocalSyntheticChainProvider::new(state);
+        let parent = provider.current_snapshot().block;
+        let candidate = candidate(32);
+
+        let err = provider
+            .append_projected_block(
+                BlockId::Hash(parent.hash),
+                LocalSyntheticBlockProjection {
+                    mode: LocalSyntheticProjectionMode::NonceOnly,
+                    timestamp: parent.timestamp + 12,
+                    base_fee_per_gas: parent.base_fee_per_gas,
+                    included_candidates: vec![candidate],
+                    account_transitions: vec![LocalSyntheticAccountTransition::NonceAdvance {
+                        candidate,
+                        address,
+                        expected_nonce: 7,
+                        by: 2,
+                    }],
+                    confirmed_artifacts: vec![confirmed_artifact(candidate)],
+                },
+            )
+            .unwrap_err();
+        assert!(matches!(err, Error::ProjectionRejected(_)));
+    }
+
+    #[test]
+    fn projection_rejects_duplicate_included_nullifier() {
+        let address = address!("6069a6c32cf691f5982febae4faf8a6f3ab2f0f6");
+        let state = LocalSyntheticSnapshotBuilder::new(31337)
+            .add_account(LocalSyntheticAccount::eoa(
+                address,
+                7,
+                U256::from(1_000_000_000u64),
+            ))
+            .build()
+            .unwrap();
+        let provider = LocalSyntheticChainProvider::new(state);
+        let parent = provider.current_snapshot().block;
+        let first = candidate_with_parts(5, 6, 7);
+        let duplicate = candidate_with_parts(5, 8, 9);
+
+        let err = provider
+            .append_projected_block(
+                BlockId::Hash(parent.hash),
+                LocalSyntheticBlockProjection {
+                    mode: LocalSyntheticProjectionMode::NonceOnly,
+                    timestamp: parent.timestamp + 12,
+                    base_fee_per_gas: parent.base_fee_per_gas,
+                    included_candidates: vec![first, duplicate],
+                    account_transitions: vec![LocalSyntheticAccountTransition::NonceAdvance {
+                        candidate: first,
+                        address,
+                        expected_nonce: 7,
+                        by: 1,
+                    }],
+                    confirmed_artifacts: vec![
+                        confirmed_artifact(first),
+                        confirmed_artifact(duplicate),
+                    ],
+                },
+            )
+            .unwrap_err();
+        assert!(matches!(err, Error::ProjectionRejected(_)));
+    }
+
+    #[test]
+    fn projection_rejects_conservative_debit_in_nonce_only_mode() {
+        let address = address!("6069a6c32cf691f5982febae4faf8a6f3ab2f0f6");
+        let state = LocalSyntheticSnapshotBuilder::new(31337)
+            .add_account(LocalSyntheticAccount::eoa(
+                address,
+                7,
+                U256::from(1_000_000_000u64),
+            ))
+            .build()
+            .unwrap();
+        let provider = LocalSyntheticChainProvider::new(state);
+        let parent = provider.current_snapshot().block;
+        let candidate = candidate(6);
+
+        let err = provider
+            .append_projected_block(
+                BlockId::Hash(parent.hash),
+                LocalSyntheticBlockProjection {
+                    mode: LocalSyntheticProjectionMode::NonceOnly,
+                    timestamp: parent.timestamp + 12,
+                    base_fee_per_gas: parent.base_fee_per_gas,
+                    included_candidates: vec![candidate],
+                    account_transitions: vec![LocalSyntheticAccountTransition::ConservativeDebit {
+                        candidate,
+                        address,
+                        max_amount: U256::from(10u64),
+                    }],
+                    confirmed_artifacts: vec![confirmed_artifact(candidate)],
+                },
+            )
+            .unwrap_err();
+        assert!(matches!(err, Error::ProjectionRejected(_)));
+    }
+
+    #[test]
+    fn projection_allows_conservative_debit_only_in_explicit_mode() {
+        let address = address!("6069a6c32cf691f5982febae4faf8a6f3ab2f0f6");
+        let state = LocalSyntheticSnapshotBuilder::new(31337)
+            .add_account(LocalSyntheticAccount::eoa(
+                address,
+                7,
+                U256::from(1_000_000_000u64),
+            ))
+            .build()
+            .unwrap();
+        let provider = LocalSyntheticChainProvider::new(state);
+        let parent = provider.current_snapshot().block;
+        let candidate = candidate(7);
+
+        let receipt = provider
+            .append_projected_block(
+                BlockId::Hash(parent.hash),
+                LocalSyntheticBlockProjection {
+                    mode: LocalSyntheticProjectionMode::ConservativeBalanceDebit,
+                    timestamp: parent.timestamp + 12,
+                    base_fee_per_gas: parent.base_fee_per_gas,
+                    included_candidates: vec![candidate],
+                    account_transitions: vec![LocalSyntheticAccountTransition::ConservativeDebit {
+                        candidate,
+                        address,
+                        max_amount: U256::from(10u64),
+                    }],
+                    confirmed_artifacts: vec![confirmed_artifact(candidate)],
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            provider
+                .account_state(address, BlockId::Hash(receipt.block.hash))
+                .unwrap()
+                .unwrap()
+                .balance,
+            U256::from(999_999_990u64)
+        );
+    }
+
+    #[test]
+    fn block_hash_and_number_lookup_agree_for_appended_blocks() {
+        let address = address!("6069a6c32cf691f5982febae4faf8a6f3ab2f0f6");
+        let state = LocalSyntheticSnapshotBuilder::new(31337)
+            .add_account(LocalSyntheticAccount::eoa(
+                address,
+                7,
+                U256::from(1_000_000_000u64),
+            ))
+            .build()
+            .unwrap();
+        let provider = LocalSyntheticChainProvider::new(state);
+        let mut parent = provider.current_snapshot().block;
+        for index in 0..3 {
+            let candidate = candidate(10 + index);
+            let receipt = provider
+                .append_projected_block(
+                    BlockId::Hash(parent.hash),
+                    LocalSyntheticBlockProjection {
+                        mode: LocalSyntheticProjectionMode::NonceOnly,
+                        timestamp: parent.timestamp + 12,
+                        base_fee_per_gas: parent.base_fee_per_gas,
+                        included_candidates: vec![candidate],
+                        account_transitions: vec![LocalSyntheticAccountTransition::NonceAdvance {
+                            candidate,
+                            address,
+                            expected_nonce: 7 + u64::from(index),
+                            by: 1,
+                        }],
+                        confirmed_artifacts: vec![confirmed_artifact(candidate)],
+                    },
+                )
+                .unwrap();
+            let by_number = provider
+                .block_info(BlockId::Number(receipt.block.number))
+                .unwrap()
+                .unwrap();
+            let by_hash = provider
+                .block_info(BlockId::Hash(receipt.block.hash))
+                .unwrap()
+                .unwrap();
+            assert_eq!(by_number, receipt.block);
+            assert_eq!(by_hash, receipt.block);
+            parent = receipt.block;
+        }
+    }
+
+    #[test]
+    fn projection_rejects_stale_parent_after_head_moves() {
+        let address = address!("6069a6c32cf691f5982febae4faf8a6f3ab2f0f6");
+        let state = LocalSyntheticSnapshotBuilder::new(31337)
+            .add_account(LocalSyntheticAccount::eoa(
+                address,
+                7,
+                U256::from(1_000_000_000u64),
+            ))
+            .build()
+            .unwrap();
+        let provider = LocalSyntheticChainProvider::new(state);
+        let parent = provider.current_snapshot().block;
+        let first_candidate = candidate(20);
+        provider
+            .append_projected_block(
+                BlockId::Hash(parent.hash),
+                LocalSyntheticBlockProjection {
+                    mode: LocalSyntheticProjectionMode::NonceOnly,
+                    timestamp: parent.timestamp + 12,
+                    base_fee_per_gas: parent.base_fee_per_gas,
+                    included_candidates: vec![first_candidate],
+                    account_transitions: vec![LocalSyntheticAccountTransition::NonceAdvance {
+                        candidate: first_candidate,
+                        address,
+                        expected_nonce: 7,
+                        by: 1,
+                    }],
+                    confirmed_artifacts: vec![confirmed_artifact(first_candidate)],
+                },
+            )
+            .unwrap();
+
+        let stale_candidate = candidate(21);
+        let err = provider
+            .append_projected_block(
+                BlockId::Hash(parent.hash),
+                LocalSyntheticBlockProjection {
+                    mode: LocalSyntheticProjectionMode::NonceOnly,
+                    timestamp: parent.timestamp + 24,
+                    base_fee_per_gas: parent.base_fee_per_gas,
+                    included_candidates: vec![stale_candidate],
+                    account_transitions: vec![LocalSyntheticAccountTransition::NonceAdvance {
+                        candidate: stale_candidate,
+                        address,
+                        expected_nonce: 7,
+                        by: 1,
+                    }],
+                    confirmed_artifacts: vec![confirmed_artifact(stale_candidate)],
+                },
+            )
+            .unwrap_err();
+        assert!(matches!(err, Error::ProjectionRejected(_)));
+    }
+
+    #[test]
+    fn projection_rejects_non_increasing_timestamp() {
+        let address = address!("6069a6c32cf691f5982febae4faf8a6f3ab2f0f6");
+        let state = LocalSyntheticSnapshotBuilder::new(31337)
+            .add_account(LocalSyntheticAccount::eoa(
+                address,
+                7,
+                U256::from(1_000_000_000u64),
+            ))
+            .build()
+            .unwrap();
+        let provider = LocalSyntheticChainProvider::new(state);
+        let parent = provider.current_snapshot().block;
+
+        let err = provider
+            .append_empty_block(parent.timestamp, parent.base_fee_per_gas)
+            .unwrap_err();
+
+        assert!(matches!(err, Error::ProjectionRejected(message) if message.contains("timestamp")));
+    }
+
+    fn candidate(seed: u8) -> LocalSyntheticIncludedCandidate {
+        candidate_with_parts(seed, seed.wrapping_add(1), seed.wrapping_add(2))
+    }
+
+    fn candidate_with_parts(
+        nullifier_seed: u8,
+        tx_seed: u8,
+        ciphertext_seed: u8,
+    ) -> LocalSyntheticIncludedCandidate {
+        LocalSyntheticIncludedCandidate {
+            nullifier: NullifierIndex::from_raw(B256::repeat_byte(nullifier_seed)),
+            tx_commit: TxCommit::from_raw(B256::repeat_byte(tx_seed)),
+            ciphertext_commitment: CiphertextCommitment::from_raw(B256::repeat_byte(
+                ciphertext_seed,
+            )),
+        }
+    }
+
+    fn witness_nonce(address: Address, state_root: B256, witness: &AccountProofWitness) -> u64 {
+        verify_proof(
+            state_root,
+            Nibbles::unpack(keccak256(address)),
+            witness.account_rlp.clone(),
+            witness.proof_nodes.iter(),
+        )
+        .unwrap();
+        let account_rlp = witness.account_rlp.as_ref().unwrap();
+        let mut raw = account_rlp.as_slice();
+        TrieAccount::decode(&mut raw).unwrap().nonce
+    }
+
+    fn confirmed_artifact(
+        candidate: LocalSyntheticIncludedCandidate,
+    ) -> ConfirmedNullifierArtifact {
+        ConfirmedNullifierArtifact::encrypted_envelope(
+            &DomainBinding::local(),
+            CommitmentSuiteId::default(),
+            NullifierH2cSuiteId::default(),
+            candidate.nullifier,
+            None,
+            Some(candidate.tx_commit),
+        )
     }
 }

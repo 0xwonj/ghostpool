@@ -546,6 +546,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn client_rejects_future_nonce_against_exact_anchor_proof() {
+        let secret = secret();
+        let mut tx = test_tx();
+        tx.nonce = 8;
+        let signed_tx = sign_tx(tx, &secret);
+        let sender = secret.ethereum_address();
+        let (state_root, proof_witness) = account_proof(sender, 7, U256::from(1_000_000_000u64));
+        let anchor = ChainAnchor::new(B256::repeat_byte(0xAA), 100, state_root, U256::from(10));
+        let manifest = production_fixture_manifest();
+        let config = ClientConfig::new(
+            DomainBinding::local(),
+            manifest.commitment_suite_id.clone(),
+            manifest.nullifier_h2c_suite_id.clone(),
+            manifest.encryption_binding_suite_id.clone(),
+            manifest.clone(),
+        );
+        let recipient = SigningScalar::from_bytes([11u8; 32]).unwrap().public_key();
+        let client = GhostPoolClient::new(
+            config,
+            StaticWitnessProvider::new(31337, sender, anchor, proof_witness),
+            StaticSignerWitnessProvider::new(31337, secret),
+            NativeCheckingProver {
+                manifest,
+                privacy_profile: local_privacy_profile(),
+            },
+            Secp256k1EciesEncryptionAdapter::new(
+                recipient,
+                bytes::Bytes::from_static(b"epoch-1"),
+                FixedRng { calls: 0 },
+            ),
+        );
+
+        assert!(matches!(
+            client
+                .prepare_encrypted_transaction(PrepareEncryptedTransactionRequest {
+                    signed_eip1559_tx: signed_tx,
+                    anchor,
+                    encryption_context: bytes::Bytes::new(),
+                })
+                .await
+                .unwrap_err(),
+            ClientError::Prover(_)
+        ));
+    }
+
+    #[tokio::test]
     async fn client_rejects_remote_prover_witness_disclosure() {
         let (secret, signed_tx, sender, anchor, proof_witness, manifest) = setup_preparation_case();
         let config = ClientConfig::new(

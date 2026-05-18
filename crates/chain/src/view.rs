@@ -48,7 +48,7 @@ impl ChainView {
             .ok_or_else(|| Error::ProviderUnavailable("chain view has no observed head".into()))?;
         let anchor_height = head
             .checked_sub(policy.confirmations)
-            .ok_or_else(|| Error::BlockNumberNotFound(0))?;
+            .ok_or(Error::BlockNumberNotFound(0))?;
         inner
             .blocks_by_number
             .get(&anchor_height)
