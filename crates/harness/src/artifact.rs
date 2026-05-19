@@ -368,6 +368,11 @@ impl LifecycleRecorder {
         }
     }
 
+    /// Whether this recorder retains full-only restricted diagnostic rows.
+    pub fn retains_full_records(&self) -> bool {
+        self.options.retain_full_records
+    }
+
     /// Snapshot all recorded lifecycle data.
     pub fn snapshot(&self) -> LifecycleRecords {
         self.inner.read().clone()

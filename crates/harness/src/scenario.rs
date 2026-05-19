@@ -7,7 +7,7 @@ use alloy_primitives::{Address, B256, U256, keccak256};
 use async_trait::async_trait;
 use bytes::Bytes;
 use ghostpool_chain::{
-    BlockId, BlockInfo, ChainEvent, NewBlockEvent, ReorgEvent,
+    AccountState, BlockId, BlockInfo, ChainEvent, NewBlockEvent, ReorgEvent,
     ethereum::{
         LocalSyntheticAccountTransition, LocalSyntheticBlockProjection,
         LocalSyntheticIncludedCandidate, LocalSyntheticProjectionMode,
@@ -2400,16 +2400,6 @@ impl Scenario for LocalStreamScenario {
                 .number
                 .checked_add(1)
                 .ok_or_else(|| HarnessError::ScenarioAssertion("block number overflow".into()))?;
-            let mut anchor_states = Vec::with_capacity(runtime.users.len());
-            for user_index in 0..runtime.users.len() {
-                let address = runtime.users[user_index].address;
-                anchor_states.push(
-                    runtime
-                        .backend
-                        .account_state_at_anchor(address, anchor)
-                        .await?,
-                );
-            }
             let scheduled = if let Some(requested) =
                 workload.tx_arrival_user_indices_for_slot(slot, self.config.block_time_ms)
             {
@@ -2418,42 +2408,69 @@ impl Scenario for LocalStreamScenario {
                 self.schedule_user_indices(&runtime.users)
             };
             let scheduled_set = scheduled.iter().copied().collect::<HashSet<_>>();
-            for (user_index, user) in runtime.users.iter().enumerate() {
-                let has_capacity = user.has_pending_capacity(self.config.max_in_flight_per_user);
-                let anchor_nonce = anchor_states[user_index].nonce;
-                let decision = if scheduled_set.contains(&user_index) {
-                    "selected"
-                } else {
-                    "skipped"
-                };
-                let reason = if scheduled_set.contains(&user_index)
-                    && user.should_skip_anchor_nonce(anchor_nonce)
-                {
-                    "stale-anchor-nonce"
-                } else if scheduled_set.contains(&user_index)
-                    && user.has_pending_reservation_nonce(anchor_nonce)
-                {
-                    "pending-anchor-nonce"
-                } else if scheduled_set.contains(&user_index) {
-                    "selected"
-                } else if !has_capacity {
-                    "pending-limit"
-                } else {
-                    "block-capacity"
-                };
-                runtime.recorder.record_scheduler(SchedulerDecisionRecord {
-                    privacy_class: "restricted-diagnostic".into(),
-                    block_number: target_block_number,
-                    slot,
-                    user_label: user.label.clone(),
-                    address: user.address,
-                    decision: decision.into(),
-                    reason: reason.into(),
-                    anchor_block_number: anchor.block_number,
-                    anchor_block_hash: anchor.block_hash,
-                    anchor_nonce,
-                    pending_count: user.pending_reservations(),
-                });
+            let mut anchor_states =
+                HashMap::<usize, AccountState>::with_capacity(scheduled_set.len());
+            for user_index in &scheduled_set {
+                let address = runtime.users[*user_index].address;
+                anchor_states.insert(
+                    *user_index,
+                    runtime
+                        .backend
+                        .account_state_at_anchor(address, anchor)
+                        .await?,
+                );
+            }
+            if runtime.recorder.retains_full_records() {
+                for user_index in 0..runtime.users.len() {
+                    let address = runtime.users[user_index].address;
+                    let anchor_state = if let Some(anchor_state) = anchor_states.get(&user_index) {
+                        *anchor_state
+                    } else {
+                        let state = runtime
+                            .backend
+                            .account_state_at_anchor(address, anchor)
+                            .await?;
+                        anchor_states.insert(user_index, state);
+                        state
+                    };
+                    let user = &runtime.users[user_index];
+                    let has_capacity =
+                        user.has_pending_capacity(self.config.max_in_flight_per_user);
+                    let anchor_nonce = anchor_state.nonce;
+                    let decision = if scheduled_set.contains(&user_index) {
+                        "selected"
+                    } else {
+                        "skipped"
+                    };
+                    let reason = if scheduled_set.contains(&user_index)
+                        && user.should_skip_anchor_nonce(anchor_nonce)
+                    {
+                        "stale-anchor-nonce"
+                    } else if scheduled_set.contains(&user_index)
+                        && user.has_pending_reservation_nonce(anchor_nonce)
+                    {
+                        "pending-anchor-nonce"
+                    } else if scheduled_set.contains(&user_index) {
+                        "selected"
+                    } else if !has_capacity {
+                        "pending-limit"
+                    } else {
+                        "block-capacity"
+                    };
+                    runtime.recorder.record_scheduler(SchedulerDecisionRecord {
+                        privacy_class: "restricted-diagnostic".into(),
+                        block_number: target_block_number,
+                        slot,
+                        user_label: user.label.clone(),
+                        address: user.address,
+                        decision: decision.into(),
+                        reason: reason.into(),
+                        anchor_block_number: anchor.block_number,
+                        anchor_block_hash: anchor.block_hash,
+                        anchor_nonce,
+                        pending_count: user.pending_reservations(),
+                    });
+                }
             }
 
             let mut prepared_count = 0usize;
@@ -2583,7 +2600,12 @@ impl Scenario for LocalStreamScenario {
                                 )));
                             }
                             let (user_label, signer_provider, signed_tx) = {
-                                let anchor_account_state = anchor_states[user_index];
+                                let anchor_account_state =
+                                    *anchor_states.get(&user_index).ok_or_else(|| {
+                                        HarnessError::ScenarioAssertion(format!(
+                                            "scheduled user {user_index} has no cached anchor state"
+                                        ))
+                                    })?;
                                 let user = &mut runtime.users[user_index];
                                 let signed_tx = match user
                                     .next_tx(
@@ -2801,7 +2823,12 @@ impl Scenario for LocalStreamScenario {
 
                 for user_index in scheduled {
                     let (user_label, signer_provider, signed_tx) = {
-                        let anchor_account_state = anchor_states[user_index];
+                        let anchor_account_state =
+                            *anchor_states.get(&user_index).ok_or_else(|| {
+                                HarnessError::ScenarioAssertion(format!(
+                                    "scheduled user {user_index} has no cached anchor state"
+                                ))
+                            })?;
                         let user = &mut runtime.users[user_index];
                         let signed_tx = match user
                             .next_tx(
