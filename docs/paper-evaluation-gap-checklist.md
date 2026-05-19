@@ -139,8 +139,14 @@ Status: live implementation checklist for `ghostpool-harness` against
   families and writes a `suite_summary` that marks each required experiment
   present, paper-usable, incomplete, or missing. E4/E5 suite coverage now
   requires the paper-scale pool-size/arrival-rate matrix before counting the
-  experiment as paper-usable; E5 additionally requires verifier-worker/model
-  coverage with calibrated source metadata and proof-corpus replay metadata.
+  experiment as paper-usable; E5 additionally requires the full logical-delay
+  verifier-worker matrix with real verifier-calibration metadata, plus at least
+  one high-pressure proof-corpus-replay CPU-contention stress point that has a
+  matching logical-delay comparison point and manifest-bound proof-corpus
+  metadata. The E5 gate therefore matches the master-plan distinction between
+  the primary logical-delay scale claim and the secondary proof-corpus replay
+  stress claim, rather than requiring proof-corpus replay across the full
+  pool/arrival/worker cross product.
   E8 suite coverage similarly requires the retention/reorg
   confirmed-nullifier batch, retention-horizon, and reorg-depth matrix before
   counting the retention experiment as paper-usable.
@@ -192,7 +198,10 @@ Status: live implementation checklist for `ghostpool-harness` against
   presets expand 1k/10k/100k pool sizes across below/near/above
   capacity-relative arrival-rate points; E5 also crosses verifier-worker
   concurrency points and emits both `logical-delay` and
-  `proof-corpus-replay` calibrated-model variants.
+  `proof-corpus-replay` calibrated-model variants. The preset intentionally
+  emits the broader replay plan for operator choice, while suite completeness
+  treats `logical-delay` as the full matrix requirement and
+  `proof-corpus-replay` as targeted CPU-contention stress evidence.
 - Executable `run adversarial` E7 slice for invalid payload opening,
   duplicate-nullifier/replacement-bump rejection, malformed-ciphertext
   commitment rejection, invalid-proof rejection, honest client/prover rejection
@@ -500,13 +509,20 @@ Status: live implementation checklist for `ghostpool-harness` against
   calibrated/replay comparison. The current E4/E5 presets now emit
   1k/10k/100k below/near/above arrival-rate matrices and E5 emits both
   calibrated model variants. Suite aggregation now refuses to count E5 as
-  paper-usable unless the pool/arrival dimensions, 1/2/4/8 verifier-worker
-  sweep, real logical-delay calibration source, and hash-matching proof-corpus
-  replay source are all present in paper-usable runs. The local
+  paper-usable unless the `logical-delay` pool/arrival dimensions and 1/2/4/8
+  verifier-worker sweep are complete with a real verifier-calibration source,
+  and at least one high-pressure `proof-corpus-replay` stress point has
+  hash-matching, manifest-bound proof-corpus metadata plus a matching
+  logical-delay comparison point. The local
   `target/eval/e4-fixture-paper-precheck` aggregate satisfies the E4 fixture
-  matrix gate with 9 paper-usable runs, but the calibrated model comparison,
-  real proof corpus evidence, and production-grade queue/scheduler evidence are
-  still missing as executed E5 artifacts.
+  matrix gate with 9 paper-usable runs. The current clean E5 partial aggregate
+  at
+  `target/eval/e5-sp1-calibrated-paper-clean-0360158-20260519/aggregate-aligned-partial`
+  contains 37 validation-passing E5 rows; its proof-corpus replay stress gate
+  passes with two high-pressure comparison points, but the logical-delay matrix
+  remains incomplete with 17 of 36 required pool/arrival/worker values still
+  missing. Broader production-grade queue/scheduler evidence is still outside
+  the current local harness artifact set.
   The mempool-scale runner now derives or records an explicit generated
   `--tx-count` from arrival rate and logical duration, capped by the pool-size
   sweep point unless overridden, so below/near/above capacity rows no longer
@@ -570,11 +586,11 @@ Status: live implementation checklist for `ghostpool-harness` against
   completeness requires executing or replacing the claim-gated rows with real
   artifacts. Real E2/E3 SP1 compressed calibration artifacts are now available
   in this workspace and satisfy the suite-level E2/E3 gates, but the final gate
-  still cannot pass unless the full E5 calibrated matrix, calibrated
-  proof-corpus evidence, and an operator-produced Reth-backed E10
-  live-submission bundle are supplied alongside the local/evidence bundles; the
-  current `reth-live-prepare` path is exact-witness prepare-only evidence, not
-  live-submission evidence.
+  still cannot pass unless the full E5 logical-delay calibrated matrix,
+  targeted calibrated proof-corpus stress evidence, and an operator-produced
+  Reth-backed E10 live-submission bundle are supplied alongside the
+  local/evidence bundles; the current `reth-live-prepare` path is exact-witness
+  prepare-only evidence, not live-submission evidence.
 
 ## Current Verification Commands
 

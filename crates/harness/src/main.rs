@@ -6470,7 +6470,10 @@ const SUITE_REQUIRED_E7_REJECTION_CLASSES: [&str; 7] = [
 const SUITE_REQUIRED_E7_PRESSURE_ROUNDS: [usize; 3] = [1, 10, 100];
 const SUITE_MIN_E9_ENVELOPE_SAMPLES: usize = 100;
 const SUITE_REQUIRED_E5_VERIFY_WORKERS: [usize; 4] = [1, 2, 4, 8];
-const SUITE_REQUIRED_E5_CALIBRATION_MODELS: [&str; 2] = ["logical-delay", "proof-corpus-replay"];
+const SUITE_E5_LOGICAL_DELAY_MODEL: &str = "logical-delay";
+const SUITE_E5_PROOF_CORPUS_REPLAY_MODEL: &str = "proof-corpus-replay";
+const SUITE_E5_PROOF_CORPUS_STRESS_MIN_POOL_SIZE: usize = 10_000;
+const SUITE_E5_PROOF_CORPUS_STRESS_ARRIVAL_LABEL: &str = "above-capacity";
 const SUITE_REQUIRED_E8_CONFIRMED_BATCH_SIZES: [usize; 3] = [1, 100, 1_000];
 const SUITE_REQUIRED_E8_REORG_HORIZON_BLOCKS: [u64; 2] = [64, 256];
 const SUITE_REQUIRED_E8_REORG_DEPTH_BLOCKS: [u64; 3] = [1, 2, 8];
@@ -6596,7 +6599,8 @@ fn suite_coverage_e4_fixture_scale(rows: &[&AggregateRow]) -> Vec<PaperSuiteCove
 fn suite_coverage_e5_calibrated_scale(
     rows: &[&AggregateRow],
 ) -> Vec<PaperSuiteCoverageRequirement> {
-    let mut observed = BTreeSet::new();
+    let mut observed_logical_delay = BTreeSet::new();
+    let mut observed_proof_corpus_replay_stress = BTreeSet::new();
     for row in rows {
         let aggregate = *row;
         if !aggregate_row_paper_usable(aggregate) {
@@ -6614,35 +6618,63 @@ fn suite_coverage_e5_calibrated_scale(
         let Some(model) = aggregate.1.run.calibration_model.as_deref() else {
             continue;
         };
-        if !SUITE_REQUIRED_E5_CALIBRATION_MODELS.contains(&model) {
+        if !SUITE_REQUIRED_E5_VERIFY_WORKERS.contains(&workers)
+            || !suite_calibration_metadata_ready(aggregate, model)
+        {
             continue;
         }
-        if !suite_calibration_metadata_ready(aggregate, model) {
-            continue;
+        let point = suite_e5_scale_point(pool_size, arrival_label, workers);
+        match model {
+            SUITE_E5_LOGICAL_DELAY_MODEL => {
+                observed_logical_delay.insert(point);
+            }
+            SUITE_E5_PROOF_CORPUS_REPLAY_MODEL
+                if suite_e5_proof_corpus_stress_point(pool_size, arrival_label) =>
+            {
+                observed_proof_corpus_replay_stress.insert(point);
+            }
+            _ => {}
         }
-        observed.insert(format!(
-            "pool={pool_size},arrival={arrival_label},workers={workers},model={model}"
-        ));
     }
 
-    let mut expected = BTreeSet::new();
+    let mut expected_logical_delay = BTreeSet::new();
     for pool_size in SUITE_REQUIRED_MEMPOOL_POOL_SIZES {
         for arrival_label in SUITE_REQUIRED_MEMPOOL_ARRIVAL_LABELS {
             for workers in SUITE_REQUIRED_E5_VERIFY_WORKERS {
-                for model in SUITE_REQUIRED_E5_CALIBRATION_MODELS {
-                    expected.insert(format!(
-                        "pool={pool_size},arrival={arrival_label},workers={workers},model={model}"
-                    ));
-                }
+                expected_logical_delay.insert(suite_e5_scale_point(
+                    pool_size,
+                    arrival_label,
+                    workers,
+                ));
             }
         }
     }
 
-    vec![suite_required_values(
-        "calibrated mempool-scale paper pool-size x arrival x worker x model matrix with calibration metadata",
-        expected,
-        observed,
-    )]
+    let observed_replay_comparison = observed_proof_corpus_replay_stress
+        .intersection(&observed_logical_delay)
+        .cloned()
+        .collect::<BTreeSet<_>>();
+
+    vec![
+        suite_required_values(
+            "logical-delay calibrated mempool-scale paper pool-size x arrival x worker matrix with real verifier calibration metadata",
+            expected_logical_delay,
+            observed_logical_delay,
+        ),
+        suite_at_least_one_value(
+            "proof-corpus-replay high-pressure CPU-contention stress point with matching logical-delay comparison and proof-corpus metadata",
+            observed_replay_comparison,
+        ),
+    ]
+}
+
+fn suite_e5_scale_point(pool_size: usize, arrival_label: &str, workers: usize) -> String {
+    format!("pool={pool_size},arrival={arrival_label},workers={workers}")
+}
+
+fn suite_e5_proof_corpus_stress_point(pool_size: usize, arrival_label: &str) -> bool {
+    pool_size >= SUITE_E5_PROOF_CORPUS_STRESS_MIN_POOL_SIZE
+        && arrival_label == SUITE_E5_PROOF_CORPUS_STRESS_ARRIVAL_LABEL
 }
 
 fn suite_coverage_e6_e2e_latency(rows: &[&AggregateRow]) -> Vec<PaperSuiteCoverageRequirement> {
@@ -7097,6 +7129,27 @@ fn suite_required_values(
             missing.len(),
             expected.len(),
             suite_preview_values(&missing, 12),
+            suite_preview_values(&observed, 12)
+        )
+    };
+    PaperSuiteCoverageRequirement {
+        requirement: requirement.into(),
+        status: status.into(),
+        details,
+    }
+}
+
+fn suite_at_least_one_value(
+    requirement: &str,
+    observed: BTreeSet<String>,
+) -> PaperSuiteCoverageRequirement {
+    let status = if observed.is_empty() { "fail" } else { "pass" };
+    let details = if observed.is_empty() {
+        "missing at least one qualifying value; observed: none".into()
+    } else {
+        format!(
+            "observed {} qualifying values: {}",
+            observed.len(),
             suite_preview_values(&observed, 12)
         )
     };
@@ -9986,28 +10039,45 @@ mod tests {
                     false,
                 ));
                 for workers in SUITE_REQUIRED_E5_VERIFY_WORKERS {
-                    for model in SUITE_REQUIRED_E5_CALIBRATION_MODELS {
-                        let mut row = aggregate_mempool_scale_row(
-                            &format!("e5-{pool_size}-{arrival_label}-w{workers}-{model}"),
-                            pool_size,
-                            arrival_multiplier,
-                            "calibrated",
-                            workers,
-                            Some(model),
-                            false,
-                        );
-                        attach_e5_calibration_source(
-                            &mut row,
-                            &e5_logical_source,
-                            &e5_corpus_source,
-                            &e5_corpus_hash,
-                            e5_corpus_size,
-                        );
-                        rows.push(row);
-                    }
+                    let mut row = aggregate_mempool_scale_row(
+                        &format!(
+                            "e5-{pool_size}-{arrival_label}-w{workers}-{SUITE_E5_LOGICAL_DELAY_MODEL}"
+                        ),
+                        pool_size,
+                        arrival_multiplier,
+                        "calibrated",
+                        workers,
+                        Some(SUITE_E5_LOGICAL_DELAY_MODEL),
+                        false,
+                    );
+                    attach_e5_calibration_source(
+                        &mut row,
+                        &e5_logical_source,
+                        &e5_corpus_source,
+                        &e5_corpus_hash,
+                        e5_corpus_size,
+                    );
+                    rows.push(row);
                 }
             }
         }
+        let mut e5_replay_stress = aggregate_mempool_scale_row(
+            &format!("e5-10000-above-capacity-w1-{SUITE_E5_PROOF_CORPUS_REPLAY_MODEL}"),
+            10_000,
+            2.0,
+            "calibrated",
+            1,
+            Some(SUITE_E5_PROOF_CORPUS_REPLAY_MODEL),
+            false,
+        );
+        attach_e5_calibration_source(
+            &mut e5_replay_stress,
+            &e5_logical_source,
+            &e5_corpus_source,
+            &e5_corpus_hash,
+            e5_corpus_size,
+        );
+        rows.push(e5_replay_stress);
         rows.push(aggregate_e2e_latency_row("e6-complete", true));
         rows.extend(SUITE_REQUIRED_E7_PRESSURE_ROUNDS.into_iter().map(|rounds| {
             aggregate_adversarial_row_with_rounds(
@@ -10557,7 +10627,7 @@ mod tests {
     }
 
     #[test]
-    fn aggregate_suite_requires_full_e5_calibrated_matrix_and_replay_metadata() {
+    fn aggregate_suite_requires_e5_logical_matrix_and_replay_stress_metadata() {
         let dir = tempfile::tempdir().unwrap();
         let logical_source = write_verifier_calibration_source(
             dir.path(),
@@ -10579,43 +10649,51 @@ mod tests {
                 ("above-capacity", 2.0),
             ] {
                 for workers in SUITE_REQUIRED_E5_VERIFY_WORKERS {
-                    for model in SUITE_REQUIRED_E5_CALIBRATION_MODELS {
-                        let run_id = format!("e5-{pool_size}-{arrival_label}-w{workers}-{model}");
-                        let mut incomplete = aggregate_mempool_scale_row(
-                            &run_id,
-                            pool_size,
-                            arrival_multiplier,
-                            "calibrated",
-                            workers,
-                            Some(model),
-                            false,
-                        );
-                        if model == "logical-delay" {
-                            incomplete.1.run.calibration_source =
-                                Some(logical_source.display().to_string());
-                        }
-                        incomplete_rows.push(incomplete);
-                        let mut complete = aggregate_mempool_scale_row(
-                            &run_id,
-                            pool_size,
-                            arrival_multiplier,
-                            "calibrated",
-                            workers,
-                            Some(model),
-                            false,
-                        );
-                        attach_e5_calibration_source(
-                            &mut complete,
-                            &logical_source,
-                            &corpus_source,
-                            &corpus_hash,
-                            corpus_size,
-                        );
-                        complete_rows.push(complete);
-                    }
+                    let run_id = format!("e5-{pool_size}-{arrival_label}-w{workers}-logical-delay");
+                    let mut logical = aggregate_mempool_scale_row(
+                        &run_id,
+                        pool_size,
+                        arrival_multiplier,
+                        "calibrated",
+                        workers,
+                        Some(SUITE_E5_LOGICAL_DELAY_MODEL),
+                        false,
+                    );
+                    logical.1.run.calibration_source = Some(logical_source.display().to_string());
+                    incomplete_rows.push(logical.clone());
+                    complete_rows.push(logical);
                 }
             }
         }
+        let mut incomplete_replay = aggregate_mempool_scale_row(
+            "e5-10000-above-capacity-w1-proof-corpus-replay",
+            10_000,
+            2.0,
+            "calibrated",
+            1,
+            Some(SUITE_E5_PROOF_CORPUS_REPLAY_MODEL),
+            false,
+        );
+        incomplete_replay.1.run.calibration_source = Some(corpus_source.display().to_string());
+        incomplete_rows.push(incomplete_replay);
+
+        let mut complete_replay = aggregate_mempool_scale_row(
+            "e5-10000-above-capacity-w1-proof-corpus-replay",
+            10_000,
+            2.0,
+            "calibrated",
+            1,
+            Some(SUITE_E5_PROOF_CORPUS_REPLAY_MODEL),
+            false,
+        );
+        attach_e5_calibration_source(
+            &mut complete_replay,
+            &logical_source,
+            &corpus_source,
+            &corpus_hash,
+            corpus_size,
+        );
+        complete_rows.push(complete_replay);
 
         let incomplete_summary = build_paper_suite_summary(&incomplete_rows);
         let incomplete_e5 = suite_experiment(&incomplete_summary, "E5");
@@ -10624,15 +10702,16 @@ mod tests {
             incomplete_e5
                 .blocker
                 .as_ref()
-                .is_some_and(|blocker| blocker.contains("missing 36 of 72 required values"))
+                .is_some_and(|blocker| blocker.contains("missing at least one qualifying value"))
         );
 
         let complete_summary = build_paper_suite_summary(&complete_rows);
         let complete_e5 = suite_experiment(&complete_summary, "E5");
         assert_eq!(complete_e5.status.as_str(), "present-paper-usable");
         assert!(complete_e5.blocker.is_none());
-        assert_eq!(complete_e5.paper_usable_run_count, 72);
+        assert_eq!(complete_e5.paper_usable_run_count, 37);
         assert_eq!(complete_e5.coverage_requirements[0].status.as_str(), "pass");
+        assert_eq!(complete_e5.coverage_requirements[1].status.as_str(), "pass");
         assert_eq!(complete_summary.paper_usable_experiment_count, 1);
     }
 
