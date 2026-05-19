@@ -480,6 +480,12 @@ Status: live implementation checklist for `ghostpool-harness` against
   matrix gate with 9 paper-usable runs, but the calibrated model comparison,
   real proof corpus evidence, and production-grade queue/scheduler evidence are
   still missing as executed E5 artifacts.
+  The mempool-scale runner now derives or records an explicit generated
+  `--tx-count` from arrival rate and logical duration, capped by the pool-size
+  sweep point unless overridden, so below/near/above capacity rows no longer
+  create a fixed pool-size worth of arrivals and clamp excess arrivals into the
+  final slot. Regenerate clean E4/E5 artifacts after this fix before using the
+  arrival-rate matrix as final paper evidence.
 - P8 system scenarios: E8 now executes confirmed-nullifier batch,
   retention-horizon, and synthetic reorg-depth sweeps; E7 executes
   rejection-class controls plus a local 1/10/100-round burst-pressure sweep;

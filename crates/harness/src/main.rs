@@ -255,6 +255,9 @@ struct MempoolScaleRunArgs {
     /// Target pool size for this sweep point.
     #[arg(long, default_value_t = 1_000)]
     pool_size: usize,
+    /// Generated transaction arrival count. Defaults from --arrival-rate-tps and duration, capped by --pool-size.
+    #[arg(long)]
+    tx_count: Option<usize>,
     /// Number of block slots in this sweep point.
     #[arg(long, default_value_t = 1)]
     blocks: u64,
@@ -1175,6 +1178,9 @@ fn validate_mempool_scale_args(
     if args.pool_size == 0 {
         return Err("--pool-size must be positive".into());
     }
+    if matches!(args.tx_count, Some(0)) {
+        return Err("--tx-count must be positive".into());
+    }
     if args.blocks == 0 {
         return Err("--blocks must be positive".into());
     }
@@ -1189,9 +1195,13 @@ fn validate_mempool_scale_args(
     {
         return Err("--arrival-rate-tps must be positive and finite".into());
     }
+    let tx_count = mempool_scale_target_tx_count(args)?;
     if matches!(args.arrival_model, ArrivalModelArg::Trace) {
-        if args.trace_arrivals_ms.len() < args.pool_size {
-            return Err("--arrival-model trace requires at least --pool-size comma-separated --trace-arrivals-ms entries".into());
+        if args.trace_arrivals_ms.len() < tx_count {
+            return Err(format!(
+                "--arrival-model trace requires at least {tx_count} comma-separated --trace-arrivals-ms entries"
+            )
+            .into());
         }
     } else if !args.trace_arrivals_ms.is_empty() {
         return Err("--trace-arrivals-ms is only valid with --arrival-model trace".into());
@@ -1237,12 +1247,13 @@ async fn execute_mempool_scale_row(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut common = args.common.clone();
     apply_row_common(&mut common, row);
-    if common.users == "generated:1" && args.pool_size > 1 {
-        common.users = format!("generated:{}", args.pool_size);
+    let target_tx_count = mempool_scale_target_tx_count(args)?;
+    if common.users == "generated:1" && target_tx_count > 1 {
+        common.users = format!("generated:{target_tx_count}");
     }
     let user_count = parse_generated_users(&common.users)?;
     let generated = WorkloadGenerator::generate(&WorkloadGeneratorConfig {
-        tx_count: args.pool_size,
+        tx_count: target_tx_count,
         user_count,
         blocks: args.blocks,
         block_time_ms: args.block_time_ms,
@@ -1254,7 +1265,7 @@ async fn execute_mempool_scale_row(
         trace_arrivals_ms: args.trace_arrivals_ms.clone(),
     })?;
     let max_arrivals_per_block = max_arrivals_per_block(&generated.events, args.block_time_ms)
-        .max(usize::from(args.pool_size > 0));
+        .max(usize::from(target_tx_count > 0));
     let mut local_args = LocalStreamRunArgs {
         common,
         blocks: args.blocks,
@@ -1292,6 +1303,37 @@ async fn execute_mempool_scale_row(
     .await?;
     write_artifact_bundle(Path::new(&row.out_dir), &manifest, &summary, &records)?;
     Ok(())
+}
+
+fn mempool_scale_target_tx_count(
+    args: &MempoolScaleRunArgs,
+) -> Result<usize, Box<dyn std::error::Error>> {
+    if let Some(tx_count) = args.tx_count {
+        return Ok(tx_count);
+    }
+    if matches!(args.arrival_model, ArrivalModelArg::Trace) {
+        return Ok(args.pool_size);
+    }
+    let Some(arrival_rate_tps) = args.arrival_rate_tps else {
+        return Ok(args.pool_size);
+    };
+    let duration_ms = args
+        .blocks
+        .checked_mul(args.block_time_ms)
+        .ok_or("mempool-scale duration overflow")?;
+    Ok(rate_duration_tx_count(arrival_rate_tps, duration_ms).min(args.pool_size))
+}
+
+fn rate_duration_tx_count(arrival_rate_tps: f64, duration_ms: u64) -> usize {
+    const INTEGER_EPSILON: f64 = 1e-3;
+    let expected = arrival_rate_tps * duration_ms as f64 / 1000.0;
+    let rounded = expected.round();
+    let count = if (expected - rounded).abs() <= INTEGER_EPSILON {
+        rounded
+    } else {
+        expected.ceil()
+    };
+    count.max(1.0).min(usize::MAX as f64) as usize
 }
 
 async fn execute_local_stream_row(
@@ -3765,6 +3807,8 @@ fn mempool_scale_point(config: MempoolScalePointConfig<'_>) -> PresetPoint {
     let blocks = preset_scale_blocks(scale);
     let builder_capacity = preset_builder_capacity(pool_size, scale);
     let arrival_rate_tps = preset_arrival_rate_tps(builder_capacity, arrival);
+    let duration_ms = blocks.saturating_mul(PRESET_MEMPOOL_BLOCK_TIME_MS);
+    let tx_count = rate_duration_tx_count(arrival_rate_tps, duration_ms).min(pool_size);
     let mut args = vec![
         "run".into(),
         "mempool-scale".into(),
@@ -3774,6 +3818,8 @@ fn mempool_scale_point(config: MempoolScalePointConfig<'_>) -> PresetPoint {
         "summary".into(),
         "--pool-size".into(),
         pool_size.to_string(),
+        "--tx-count".into(),
+        tx_count.to_string(),
         "--blocks".into(),
         blocks.to_string(),
         "--block-time-ms".into(),
@@ -7754,6 +7800,79 @@ mod tests {
             }) => assert_eq!(args.arrival_rate_tps, Some(4.25)),
             _ => panic!("expected mempool-scale run command"),
         }
+    }
+
+    #[test]
+    fn mempool_scale_derives_tx_count_from_arrival_rate_and_duration() {
+        let parsed = cli(&[
+            "run",
+            "mempool-scale",
+            "--pool-size",
+            "100000",
+            "--blocks",
+            "64",
+            "--block-time-ms",
+            "12000",
+            "--arrival-rate-tps",
+            "41.666667",
+        ])
+        .unwrap();
+        let args = match parsed.command {
+            Command::Run(RunCommand {
+                scenario: RunScenarioCommand::MempoolScale(args),
+            }) => args,
+            _ => panic!("expected mempool-scale run command"),
+        };
+
+        assert_eq!(mempool_scale_target_tx_count(&args).unwrap(), 32_000);
+    }
+
+    #[test]
+    fn mempool_scale_caps_derived_tx_count_at_pool_size() {
+        let parsed = cli(&[
+            "run",
+            "mempool-scale",
+            "--pool-size",
+            "100000",
+            "--blocks",
+            "64",
+            "--block-time-ms",
+            "12000",
+            "--arrival-rate-tps",
+            "166.666667",
+        ])
+        .unwrap();
+        let args = match parsed.command {
+            Command::Run(RunCommand {
+                scenario: RunScenarioCommand::MempoolScale(args),
+            }) => args,
+            _ => panic!("expected mempool-scale run command"),
+        };
+
+        assert_eq!(mempool_scale_target_tx_count(&args).unwrap(), 100_000);
+    }
+
+    #[test]
+    fn mempool_scale_tx_count_override_is_explicit() {
+        let parsed = cli(&[
+            "run",
+            "mempool-scale",
+            "--pool-size",
+            "100000",
+            "--tx-count",
+            "1234",
+            "--arrival-rate-tps",
+            "41.666667",
+        ])
+        .unwrap();
+        let args = match parsed.command {
+            Command::Run(RunCommand {
+                scenario: RunScenarioCommand::MempoolScale(args),
+            }) => args,
+            _ => panic!("expected mempool-scale run command"),
+        };
+
+        assert_eq!(mempool_scale_target_tx_count(&args).unwrap(), 1_234);
     }
 
     #[test]
