@@ -31,13 +31,21 @@ Status: live implementation checklist for `ghostpool-harness` against
 - `measure envelope-size` now normalizes summary rows to
   `scenario=envelope-size-analysis` and `workload=samples:<N>`, so generated
   measurement bundles satisfy the manifest/summary consistency gate.
-- Clean local E1/E6/E7/E8/E9 paper artifacts have been regenerated on revision
+- Clean local E1/E2/E3/E4/E6/E7/E8/E9 paper artifacts have now been
+  regenerated with `dirty_worktree=false`. The current combined clean local
+  suite package at `target/eval/local-clean-suite-947917c-20260519/aggregate`
+  contains 74 validation-passing paper-usable runs and marks E1, E2, E3, E4,
+  E6, E7, E8, and E9 `present-paper-usable`. The final fail-closed gate at
+  `target/eval/local-clean-suite-947917c-20260519/aggregate-required` exits
+  nonzero with `8/10 required experiments are paper-usable`; the remaining
+  blockers are E5 calibrated mempool-scale coverage and E10 Reth-backed live
+  submission evidence.
+- The clean local E1/E6/E7/E8/E9 paper artifacts were regenerated on revision
   `db5fec5dacdcaff23a8ff1f062160ddbdaca6cdc` with
-  `dirty_worktree=false`. The combined local suite package at
+  `dirty_worktree=false`; the earlier combined package at
   `target/eval/local-clean-suite-db5fec5-20260519/aggregate` contains 69
-  validation-passing paper-usable runs and marks E1, E6, E7, E8, and E9
-  `present-paper-usable`; E2, E3, E5, and E10 remain missing from that package
-  by design.
+  validation-passing paper-usable runs and remains useful as the local
+  non-SP1 evidence checkpoint.
 - The clean E9 envelope-size bundle is at
   `target/eval/e9-envelope-size-paper-clean-db5fec5-20260519`: validation
   passes with `paper_usable=true`, `dirty_worktree=false`, counts show
@@ -99,20 +107,25 @@ Status: live implementation checklist for `ghostpool-harness` against
   for the same seed/repetition, and the full suite preset points E3 verifier
   rows at the matching E2 prover-calibration corpus. A one-sample real SP1
   prover smoke with final and partial calibration sample streams has been
-  produced at `target/eval/e2-sp1-smoke-s1-sample-stream`. The 100-sample real
-  SP1 E2 prover calibration bundle has also been produced at
-  `target/eval/e2-sp1-paper-s100-codex-20260519`; it validates with
-  `paper_usable=true`, `mode=real`, `backend=sp1-compressed`, 100 final
-  `samples.jsonl` rows, 100 final `proof-corpus.jsonl` rows, and matching
-  partial streams. A one-sample real SP1 verifier smoke has been produced at
-  `target/eval/e3-sp1-smoke-s1-c1`, and an imported-corpus concurrency-2 smoke
-  has been produced at `target/eval/e3-sp1-smoke-import-s1-c2`. The 100-sample
-  real SP1 E3 verifier sweep over the E2 corpus has been produced at
-  `target/eval/e3-sp1-paper-s100-c{1,2,4,8}-codex-20260519`; all four bundles
-  validate with `paper_usable=true`, `mode=real`, `backend=sp1-compressed`, and
-  the required 1/2/4/8 concurrency points. Long operator SP1 calibration runs
-  should use `--resume` when continuing an interrupted output directory so
-  partial proof corpus and sample streams are preserved instead of overwritten.
+  produced at `target/eval/e2-sp1-smoke-s1-sample-stream`. The clean
+  100-sample real SP1 E2 prover calibration bundle has also been produced at
+  `target/eval/e2-sp1-paper-s100-clean-15ae2aa-20260519`; it validates with
+  `paper_usable=true`, `dirty_worktree=false`, `mode=real`,
+  `backend=sp1-compressed`, 100 final `samples.jsonl` rows, 100 final
+  `proof-corpus.jsonl` rows, and matching partial streams. `aggregate --suite`
+  marks that bundle as E2 `present-paper-usable`. A one-sample real SP1
+  verifier smoke has been produced at `target/eval/e3-sp1-smoke-s1-c1`, and an
+  imported-corpus concurrency-2 smoke has been produced at
+  `target/eval/e3-sp1-smoke-import-s1-c2`. The clean 100-sample real SP1 E3
+  verifier sweep over the clean E2 corpus has been produced at
+  `target/eval/e3-sp1-paper-s100-clean-15ae2aa-20260519`; the four concurrency
+  rows 1/2/4/8 all validate with `paper_usable=true`,
+  `dirty_worktree=false`, `mode=real`, `backend=sp1-compressed`, 100 final
+  `samples.jsonl` rows, and 100 imported `proof-corpus.jsonl` rows.
+  `aggregate --suite` marks the sweep as E3 `present-paper-usable`. Long
+  operator SP1 calibration runs should use `--resume` when continuing an
+  interrupted output directory so partial proof corpus and sample streams are
+  preserved instead of overwritten.
 - Aggregate output: `summary.csv`, `claims.csv`, `validation.csv`,
   `figures.csv`, `figures/<figure-input>.csv` plot-ready bundles, and
   `paper-package.json`. `figures.csv` keeps every discovered plot source with
@@ -548,12 +561,16 @@ Status: live implementation checklist for `ghostpool-harness` against
   header-only and prepare-only artifacts are incomplete by design.
   `aggregate --suite --require-complete-suite` is now the fail-closed final
   package gate: it leaves `paper-package.json` and the blocker summary behind
-  for diagnosis, then fails unless the suite summary is complete. The top-level
-  `preset suite` command now plans the full suite and final aggregate command,
-  but it still only produces a runnable plan; paper-ready completeness requires
-  executing or replacing the claim-gated rows with real artifacts. Real E2/E3
-  SP1 compressed calibration artifacts are now available in this workspace, but
-  the gate still cannot pass unless the full E5 calibrated matrix, calibrated
+  for diagnosis, then fails unless the suite summary is complete. The latest
+  local clean package at
+  `target/eval/local-clean-suite-947917c-20260519/aggregate` reaches 8/10
+  paper-usable experiments, and the required-suite gate fails only on E5 and
+  E10. The top-level `preset suite` command now plans the full suite and final
+  aggregate command, but it still only produces a runnable plan; paper-ready
+  completeness requires executing or replacing the claim-gated rows with real
+  artifacts. Real E2/E3 SP1 compressed calibration artifacts are now available
+  in this workspace and satisfy the suite-level E2/E3 gates, but the final gate
+  still cannot pass unless the full E5 calibrated matrix, calibrated
   proof-corpus evidence, and an operator-produced Reth-backed E10
   live-submission bundle are supplied alongside the local/evidence bundles; the
   current `reth-live-prepare` path is exact-witness prepare-only evidence, not
