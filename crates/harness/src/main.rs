@@ -3654,16 +3654,16 @@ fn preset_points_for_experiment(
                     .iter()
                     .copied()
                     .map(move |arrival| {
-                        mempool_scale_point(
-                            "fixture",
+                        mempool_scale_point(MempoolScalePointConfig {
+                            mode: "fixture",
                             pool_size,
-                            1,
+                            workers: 1,
                             scale,
                             arrival,
-                            Vec::new(),
-                            true,
-                            false,
-                        )
+                            extra_args: Vec::new(),
+                            accepts_seed: true,
+                            requires_sp1_feature: false,
+                        })
                     })
             })
             .collect(),
@@ -3693,16 +3693,17 @@ fn preset_points_for_experiment(
                                 let path = sp1_elf.expect("checked is_some");
                                 extra_args.extend(["--sp1-elf".into(), path.display().to_string()]);
                             }
-                            points.push(mempool_scale_point(
-                                &format!("calibrated-{}", model.label()),
+                            let mode = format!("calibrated-{}", model.label());
+                            points.push(mempool_scale_point(MempoolScalePointConfig {
+                                mode: &mode,
                                 pool_size,
                                 workers,
                                 scale,
-                                *arrival,
+                                arrival: *arrival,
                                 extra_args,
-                                true,
-                                needs_sp1_replay,
-                            ));
+                                accepts_seed: true,
+                                requires_sp1_feature: needs_sp1_replay,
+                            }));
                         }
                     }
                 }
@@ -3739,8 +3740,8 @@ fn preset_points_for_experiment(
     Ok(points)
 }
 
-fn mempool_scale_point(
-    mode: &str,
+struct MempoolScalePointConfig<'a> {
+    mode: &'a str,
     pool_size: usize,
     workers: usize,
     scale: PresetScaleArg,
@@ -3748,7 +3749,19 @@ fn mempool_scale_point(
     extra_args: Vec<String>,
     accepts_seed: bool,
     requires_sp1_feature: bool,
-) -> PresetPoint {
+}
+
+fn mempool_scale_point(config: MempoolScalePointConfig<'_>) -> PresetPoint {
+    let MempoolScalePointConfig {
+        mode,
+        pool_size,
+        workers,
+        scale,
+        arrival,
+        extra_args,
+        accepts_seed,
+        requires_sp1_feature,
+    } = config;
     let blocks = preset_scale_blocks(scale);
     let builder_capacity = preset_builder_capacity(pool_size, scale);
     let arrival_rate_tps = preset_arrival_rate_tps(builder_capacity, arrival);
