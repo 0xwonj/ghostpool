@@ -6168,7 +6168,7 @@ fn build_paper_package_index(
         .count();
     let paper_usable_run_count = rows
         .iter()
-        .filter(|(_, _, _, _, validation)| validation_paper_usable(validation))
+        .filter(|row| aggregate_row_paper_usable(row))
         .count();
     let dirty_worktree_run_count = rows
         .iter()
@@ -6201,7 +6201,7 @@ fn build_paper_package_index(
                 summary_runs: summary.runs,
                 successful_runs: summary.successful_runs,
                 validation_status: validation_status(validation),
-                paper_usable: validation_paper_usable(validation),
+                paper_usable: aggregate_paper_usable(manifest, validation),
                 deterministic_replay_hash: validation
                     .get("deterministic_replay_hash")
                     .and_then(|value| value.as_str())
@@ -6230,7 +6230,7 @@ fn build_paper_package_index(
                         scenario: manifest.run.scenario.clone(),
                         profile: manifest.run.profile.clone(),
                         validation_status: validation_status(validation),
-                        paper_usable: validation_paper_usable(validation),
+                        paper_usable: aggregate_paper_usable(manifest, validation),
                         artifact_status: validation_artifact_status(validation, source_plot),
                         source_plot: (*source_plot).into(),
                         path: path_string(&path),
@@ -6393,7 +6393,7 @@ fn build_paper_suite_summary(rows: &[AggregateRow]) -> PaperSuiteSummary {
                 .collect::<Vec<_>>();
             let paper_usable_run_count = observed
                 .iter()
-                .filter(|(_, _, _, _, validation)| validation_paper_usable(validation))
+                .filter(|row| aggregate_row_paper_usable(row))
                 .count();
             let observed_run_ids = observed
                 .iter()
@@ -6481,7 +6481,7 @@ fn suite_coverage_e1_boundary(rows: &[&AggregateRow]) -> Vec<PaperSuiteCoverageR
     let mut observed = BTreeSet::new();
     for row in rows {
         let aggregate = *row;
-        if validation_paper_usable(&aggregate.4)
+        if aggregate_row_paper_usable(aggregate)
             && aggregate.1.run.artifact_mode == "full"
             && claim_label(&aggregate.3, "builder_surface")
                 == "encrypted-candidate-public-metadata-only"
@@ -6507,7 +6507,7 @@ fn suite_coverage_e2_prover_calibration(
     let mut observed = BTreeSet::new();
     for row in rows {
         let aggregate = *row;
-        if !validation_paper_usable(&aggregate.4) {
+        if !aggregate_row_paper_usable(aggregate) {
             continue;
         }
         if suite_real_calibration_artifact(aggregate, "proof-calibration.json", "prover").is_some()
@@ -6533,7 +6533,7 @@ fn suite_coverage_e3_verifier_calibration(
     let mut observed = BTreeSet::new();
     for row in rows {
         let aggregate = *row;
-        if !validation_paper_usable(&aggregate.4) {
+        if !aggregate_row_paper_usable(aggregate) {
             continue;
         }
         let Some(artifact) =
@@ -6571,7 +6571,7 @@ fn suite_coverage_e4_fixture_scale(rows: &[&AggregateRow]) -> Vec<PaperSuiteCove
     let mut observed = BTreeSet::new();
     for row in rows {
         let aggregate = *row;
-        if !validation_paper_usable(&aggregate.4) {
+        if !aggregate_row_paper_usable(aggregate) {
             continue;
         }
         if let Some((pool_size, arrival_label)) = suite_mempool_scale_point(&aggregate.1, false) {
@@ -6599,7 +6599,7 @@ fn suite_coverage_e5_calibrated_scale(
     let mut observed = BTreeSet::new();
     for row in rows {
         let aggregate = *row;
-        if !validation_paper_usable(&aggregate.4) {
+        if !aggregate_row_paper_usable(aggregate) {
             continue;
         }
         let Some((pool_size, arrival_label)) = suite_mempool_scale_point(&aggregate.1, true) else {
@@ -6649,7 +6649,7 @@ fn suite_coverage_e6_e2e_latency(rows: &[&AggregateRow]) -> Vec<PaperSuiteCovera
     let mut observed = BTreeSet::new();
     for row in rows {
         let aggregate = *row;
-        if validation_paper_usable(&aggregate.4)
+        if aggregate_row_paper_usable(aggregate)
             && claim_label(&aggregate.3, "builder_surface")
                 == "encrypted-candidate-public-metadata-only"
             && claim_label(&aggregate.3, "client_path_coverage") == "real-client-prepare-path"
@@ -6676,7 +6676,7 @@ fn suite_coverage_e7_adversarial(rows: &[&AggregateRow]) -> Vec<PaperSuiteCovera
     let mut observed_pressure_rounds = BTreeSet::new();
     for row in rows {
         let aggregate = *row;
-        if !validation_paper_usable(&aggregate.4) {
+        if !aggregate_row_paper_usable(aggregate) {
             continue;
         }
         observed_classes.extend(suite_rejection_reason_classes(
@@ -6714,7 +6714,7 @@ fn suite_coverage_e8_retention(rows: &[&AggregateRow]) -> Vec<PaperSuiteCoverage
     let mut observed = BTreeSet::new();
     for row in rows {
         let aggregate = *row;
-        if !validation_paper_usable(&aggregate.4) {
+        if !aggregate_row_paper_usable(aggregate) {
             continue;
         }
         if let Some((batch_size, horizon_blocks, depth_blocks)) =
@@ -6748,7 +6748,7 @@ fn suite_coverage_e9_bandwidth(rows: &[&AggregateRow]) -> Vec<PaperSuiteCoverage
     let mut observed = BTreeSet::new();
     for row in rows {
         let aggregate = *row;
-        if !validation_paper_usable(&aggregate.4) {
+        if !aggregate_row_paper_usable(aggregate) {
             continue;
         }
         if suite_summary_samples(&aggregate.2)
@@ -6773,7 +6773,7 @@ fn suite_coverage_e10_reth_live(rows: &[&AggregateRow]) -> Vec<PaperSuiteCoverag
     let mut observed = BTreeSet::new();
     for row in rows {
         let aggregate = *row;
-        if !validation_paper_usable(&aggregate.4)
+        if !aggregate_row_paper_usable(aggregate)
             || aggregate.1.run.chain_backend_kind != ChainBackendKind::Reth
             || aggregate.1.run.event_source != "reth-live"
         {
@@ -7319,7 +7319,8 @@ fn write_aggregate_validation(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut file = BufWriter::new(File::create(path)?);
     file.write_all(b"run_id,status,paper_usable\n")?;
-    for (_, manifest, _, _, validation) in rows {
+    for row in rows {
+        let (_, manifest, _, _, validation) = row;
         writeln!(
             file,
             "{},{},{}",
@@ -7330,10 +7331,7 @@ fn write_aggregate_validation(
                     .and_then(|value| value.as_str())
                     .unwrap_or("unknown")
             ),
-            validation
-                .get("paper_usable")
-                .and_then(|value| value.as_bool())
-                .unwrap_or(false)
+            aggregate_row_paper_usable(row)
         )?;
     }
     Ok(())
@@ -7544,6 +7542,14 @@ fn validation_status(validation: &serde_json::Value) -> String {
         .and_then(|value| value.as_str())
         .unwrap_or("unknown")
         .into()
+}
+
+fn aggregate_row_paper_usable(row: &AggregateRow) -> bool {
+    aggregate_paper_usable(&row.1, &row.4)
+}
+
+fn aggregate_paper_usable(manifest: &HarnessManifest, validation: &serde_json::Value) -> bool {
+    validation_paper_usable(validation) && !manifest.dirty_worktree
 }
 
 fn validation_paper_usable(validation: &serde_json::Value) -> bool {
@@ -10203,6 +10209,68 @@ mod tests {
             "counts,agg-run,verifier-calibration,evaluation,fail,false,fail,plots/counts.csv"
         ));
         assert!(!out.join("figures").join("counts.csv").exists());
+    }
+
+    #[test]
+    fn aggregate_keeps_dirty_runs_out_of_paper_usable_outputs() {
+        let dir = tempfile::tempdir().unwrap();
+        let run_dir = dir.path().join("run-a");
+        fs::create_dir_all(run_dir.join("plots")).unwrap();
+        let (_, mut manifest, summary, claims, validation) = aggregate_test_row("dirty-run");
+        manifest.dirty_worktree = true;
+        write_json(run_dir.join("manifest.json"), &manifest).unwrap();
+        write_json(run_dir.join("summary.json"), &summary).unwrap();
+        write_json(run_dir.join("claims.json"), &claims).unwrap();
+        write_json(run_dir.join("validation.json"), &validation).unwrap();
+        fs::write(
+            run_dir.join("plots").join("counts.csv"),
+            "name,value\nprepared,1\n",
+        )
+        .unwrap();
+
+        let out = dir.path().join("aggregate");
+        aggregate_command(AggregateCommand {
+            input: run_dir,
+            out: Some(out.clone()),
+            suite: false,
+            require_complete_suite: false,
+        })
+        .unwrap();
+
+        let package: serde_json::Value = read_json(out.join("paper-package.json")).unwrap();
+        assert_eq!(package["validation_summary"]["run_count"], 1);
+        assert_eq!(package["validation_summary"]["passing_run_count"], 1);
+        assert_eq!(package["validation_summary"]["paper_usable_run_count"], 0);
+        assert_eq!(package["validation_summary"]["dirty_worktree_run_count"], 1);
+        assert_eq!(package["validation_summary"]["all_paper_usable"], false);
+        assert_eq!(package["runs"][0]["paper_usable"], false);
+        assert_eq!(package["runs"][0]["dirty_worktree"], true);
+        assert_eq!(package["figure_inputs"][0]["validation_status"], "pass");
+        assert_eq!(package["figure_inputs"][0]["paper_usable"], false);
+        assert_eq!(package["figure_bundles"].as_array().unwrap().len(), 0);
+
+        let validation_csv = fs::read_to_string(out.join("validation.csv")).unwrap();
+        assert!(validation_csv.contains("dirty-run,pass,false"));
+    }
+
+    #[test]
+    fn aggregate_suite_does_not_promote_dirty_runs_to_paper_usable() {
+        let mut dirty = aggregate_boundary_row("e1-dirty", true);
+        dirty.1.dirty_worktree = true;
+
+        let summary = build_paper_suite_summary(&[dirty]);
+        let e1 = suite_experiment(&summary, "E1");
+
+        assert_eq!(e1.observed_run_count, 1);
+        assert_eq!(e1.paper_usable_run_count, 0);
+        assert_eq!(e1.status.as_str(), "present-not-paper-usable");
+        assert!(
+            e1.blocker
+                .as_ref()
+                .is_some_and(|blocker| blocker.contains("not paper_usable"))
+        );
+        assert_eq!(summary.paper_usable_experiment_count, 0);
+        assert!(!summary.all_required_paper_usable);
     }
 
     #[test]

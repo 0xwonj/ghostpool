@@ -49,13 +49,15 @@ Status: live implementation checklist for `ghostpool-harness` against
   with `paper_usable=true`, and `aggregate --suite` marks E8
   `present-paper-usable` with every required batch/horizon/depth point
   observed.
-- The local E4 fixture mempool-scale paper-precheck matrix has been produced
-  at `target/eval/e4-fixture-paper-precheck`: the paper preset was run with
-  `--seeds 0` and generated the 9 required pool-size/arrival rows across
-  1k/10k/100k pools and below/near/above capacity-relative arrival rates. All
-  9 reproduced runs validate with `paper_usable=true`, and `aggregate --suite`
-  marks E4 `present-paper-usable` with every required pool/arrival point
-  observed.
+- The local E4 fixture mempool-scale paper matrix has been regenerated after
+  the arrival-rate `--tx-count` fix at
+  `target/eval/e4-fixture-paper-clean-f362e20-20260519`: the paper preset was
+  run with `--seeds 0` and generated the 9 required pool-size/arrival rows
+  across 1k/10k/100k pools and below/near/above capacity-relative arrival
+  rates. All 9 reproduced runs validate with `paper_usable=true`,
+  `dirty_worktree=false`, and revision
+  `f362e20d72dc1715fcb73c5bc773f31a013315c1`; `aggregate --suite` marks E4
+  `present-paper-usable` with every required pool/arrival point observed.
 - `validation.json` gates for config labels, schema-described output,
   builder-visible boundary checks, exact-anchor witness checks, lifecycle count
   reconciliation, aggregate count-metric-to-evidence consistency, rebuildable
@@ -125,6 +127,10 @@ Status: live implementation checklist for `ghostpool-harness` against
   `calibration/` directory and requires real-mode paper-minimum sample counts;
   E3 also requires the 1/2/4/8 verifier-concurrency sweep plus a matching
   proof-corpus file before verifier calibration counts as paper-usable.
+  Paper package and suite aggregation now treat `dirty_worktree=true` as
+  aggregate-level non-paper-usable even when the run-local `validation.json`
+  passed, so dirty development artifacts cannot satisfy final suite coverage or
+  feed plot-ready paper bundles.
   E1 suite coverage requires a full local-stream boundary run with
   client-path and encrypted-builder-surface claims plus nonzero prepared,
   submitted, and candidate evidence. E6 suite coverage requires local e2e
