@@ -31,24 +31,32 @@ Status: live implementation checklist for `ghostpool-harness` against
 - `measure envelope-size` now normalizes summary rows to
   `scenario=envelope-size-analysis` and `workload=samples:<N>`, so generated
   measurement bundles satisfy the manifest/summary consistency gate.
-- A 100-sample local E9 envelope-size precheck bundle has been produced at
-  `target/eval/e9-envelope-size-paper-precheck`: validation passes with
-  `paper_usable=true`, counts show `prepared=100`, `submitted=100`,
-  `selected_candidates=100`, `inclusions=100`, and `confirmed_artifacts=100`,
-  and `aggregate --suite` marks E9 `present-paper-usable` for the paper
-  minimum sample floor.
-- Local E7 adversarial paper-precheck bundles have been produced under
-  `target/eval/e7-adversarial-paper-precheck/runs/` for burst-pressure rounds
-  1, 10, and 100. All three validate with `paper_usable=true`; suite
-  aggregation marks E7 `present-paper-usable`, with all 7 required rejection
-  classes and all 3 required pressure points observed.
-- The local E8 retention/reorg paper-precheck matrix has been produced at
-  `target/eval/e8-retention-paper-precheck`: the paper preset generated 54
-  rows over confirmed-nullifier batch sizes 1/100/1000, retention horizons
-  64/256, reorg depths 1/2/8, and seeds 0/1/2. All 54 reproduced runs validate
-  with `paper_usable=true`, and `aggregate --suite` marks E8
-  `present-paper-usable` with every required batch/horizon/depth point
-  observed.
+- Clean local E1/E6/E7/E8/E9 paper artifacts have been regenerated on revision
+  `db5fec5dacdcaff23a8ff1f062160ddbdaca6cdc` with
+  `dirty_worktree=false`. The combined local suite package at
+  `target/eval/local-clean-suite-db5fec5-20260519/aggregate` contains 69
+  validation-passing paper-usable runs and marks E1, E6, E7, E8, and E9
+  `present-paper-usable`; E2, E3, E5, and E10 remain missing from that package
+  by design.
+- The clean E9 envelope-size bundle is at
+  `target/eval/e9-envelope-size-paper-clean-db5fec5-20260519`: validation
+  passes with `paper_usable=true`, `dirty_worktree=false`, counts show
+  `prepared=100`, `submitted=100`, `selected_candidates=100`, `inclusions=100`,
+  and `confirmed_artifacts=100`, and `aggregate --suite` marks E9
+  `present-paper-usable` for the paper minimum sample floor.
+- Clean E7 adversarial paper bundles have been produced under
+  `target/eval/e7-adversarial-paper-clean-db5fec5-20260519/runs/` for
+  burst-pressure rounds 1, 10, and 100. All three validate with
+  `paper_usable=true` and `dirty_worktree=false`; suite aggregation marks E7
+  `present-paper-usable`, with all 7 required rejection classes and all 3
+  required pressure points observed.
+- The clean E8 retention/reorg paper matrix has been produced at
+  `target/eval/e8-retention-paper-clean-db5fec5-20260519`: the paper preset
+  generated 54 rows over confirmed-nullifier batch sizes 1/100/1000, retention
+  horizons 64/256, reorg depths 1/2/8, and seeds 0/1/2. All 54 reproduced runs
+  validate with `paper_usable=true` and `dirty_worktree=false`, and
+  `aggregate --suite` marks E8 `present-paper-usable` with every required
+  batch/horizon/depth point observed.
 - The local E4 fixture mempool-scale paper matrix has been regenerated after
   the arrival-rate `--tx-count` fix at
   `target/eval/e4-fixture-paper-clean-f362e20-20260519`: the paper preset was
@@ -497,8 +505,9 @@ Status: live implementation checklist for `ghostpool-harness` against
   rejection-class controls plus a local 1/10/100-round burst-pressure sweep;
   and E6 executes a first local e2e-latency slice. Suite aggregation now
   requires the E8 batch/horizon/depth matrix before counting retention evidence
-  complete, and the local `target/eval/e8-retention-paper-precheck` aggregate
-  satisfies that E8 gate with 54 paper-usable runs. Live/Reth execution,
+  complete, and the local
+  `target/eval/e8-retention-paper-clean-db5fec5-20260519` aggregate satisfies
+  that E8 gate with 54 clean paper-usable runs. Live/Reth execution,
   real-chain extraction, broader latency distributions, and live mixed-rate
   adversarial traffic remain missing.
 - Complete artifact schema depth. The JSON and JSONL contracts now carry field
