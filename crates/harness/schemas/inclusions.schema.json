@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "block_hash": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "block_number": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "ciphertext_commitment": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "confirmation_artifact_hash": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "inclusion_policy": {
+      "enum": [
+        "fifo",
+        "fee-desc",
+        "retention-confirmation-injection",
+        "reth-live-submit"
+      ],
+      "type": "string"
+    },
+    "nullifier": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "privacy_class": {
+      "const": "builder-visible-simulation",
+      "type": "string"
+    },
+    "tx_commit": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "privacy_class",
+    "block_number",
+    "block_hash",
+    "nullifier",
+    "tx_commit",
+    "ciphertext_commitment",
+    "inclusion_policy",
+    "confirmation_artifact_hash"
+  ],
+  "title": "GhostPool harness evidence/inclusions.jsonl",
+  "type": "object"
+}

@@ -42,6 +42,65 @@ pub struct TxSourceOutput {
     pub label: String,
 }
 
+/// Configuration for deterministic generated EIP-1559 transaction sources.
+#[derive(Debug, Clone)]
+pub struct GeneratedEip1559TxConfig {
+    /// Gas limit encoded in each signed transaction.
+    pub gas_limit: u64,
+    /// EIP-1559 maximum fee per gas.
+    pub max_fee_per_gas: u128,
+    /// EIP-1559 maximum priority fee per gas.
+    pub max_priority_fee_per_gas: u128,
+    /// Recipient address.
+    pub to: Address,
+    /// ETH value.
+    pub value: U256,
+    /// Calldata.
+    pub input: AlloyBytes,
+    /// Source label recorded in transaction artifacts.
+    pub label: String,
+}
+
+impl Default for GeneratedEip1559TxConfig {
+    fn default() -> Self {
+        Self {
+            gas_limit: 50_000,
+            max_fee_per_gas: 100,
+            max_priority_fee_per_gas: 2,
+            to: address!("6069a6c32cf691f5982febae4faf8a6f3ab2f0f6"),
+            value: U256::from(10),
+            input: AlloyBytes::from(vec![0, 1, 2, 0]),
+            label: "generated-eip1559".into(),
+        }
+    }
+}
+
+impl GeneratedEip1559TxConfig {
+    /// Override gas limit.
+    pub fn gas_limit(mut self, gas_limit: u64) -> Self {
+        self.gas_limit = gas_limit;
+        self
+    }
+
+    /// Override max fee per gas.
+    pub fn max_fee_per_gas(mut self, max_fee_per_gas: u128) -> Self {
+        self.max_fee_per_gas = max_fee_per_gas;
+        self
+    }
+
+    /// Override max priority fee per gas.
+    pub fn max_priority_fee_per_gas(mut self, max_priority_fee_per_gas: u128) -> Self {
+        self.max_priority_fee_per_gas = max_priority_fee_per_gas;
+        self
+    }
+
+    /// Override artifact source label.
+    pub fn label(mut self, label: impl Into<String>) -> Self {
+        self.label = label.into();
+        self
+    }
+}
+
 /// Source of signed EIP-1559 transaction bytes for one harness user.
 #[async_trait]
 pub trait SignedTxSource: Send {
@@ -54,26 +113,25 @@ pub trait SignedTxSource: Send {
 pub struct GeneratedEip1559TxSource {
     secret: SigningScalar,
     remaining: usize,
-    gas_limit: u64,
-    max_fee_per_gas: u128,
-    max_priority_fee_per_gas: u128,
-    to: Address,
-    value: U256,
-    input: AlloyBytes,
+    config: GeneratedEip1559TxConfig,
 }
 
 impl GeneratedEip1559TxSource {
     /// Create a generated transaction source for one user.
     pub fn for_user(secret: SigningScalar, tx_count: usize) -> Self {
+        Self::for_user_with_config(secret, tx_count, GeneratedEip1559TxConfig::default())
+    }
+
+    /// Create a generated transaction source with explicit transaction parameters.
+    pub fn for_user_with_config(
+        secret: SigningScalar,
+        tx_count: usize,
+        config: GeneratedEip1559TxConfig,
+    ) -> Self {
         Self {
             secret,
             remaining: tx_count,
-            gas_limit: 50_000,
-            max_fee_per_gas: 100,
-            max_priority_fee_per_gas: 2,
-            to: address!("6069a6c32cf691f5982febae4faf8a6f3ab2f0f6"),
-            value: U256::from(10),
-            input: AlloyBytes::from(vec![0, 1, 2, 0]),
+            config,
         }
     }
 
@@ -83,12 +141,12 @@ impl GeneratedEip1559TxSource {
     }
 
     fn sign(&self, chain_id: u64, nonce: u64) -> HarnessResult<Bytes> {
-        SignedEip1559TxBuilder::new(self.secret.clone(), nonce, self.to)
-            .gas_limit(self.gas_limit)
-            .max_fee_per_gas(self.max_fee_per_gas)
-            .max_priority_fee_per_gas(self.max_priority_fee_per_gas)
-            .value(self.value)
-            .input(self.input.clone())
+        SignedEip1559TxBuilder::new(self.secret.clone(), nonce, self.config.to)
+            .gas_limit(self.config.gas_limit)
+            .max_fee_per_gas(self.config.max_fee_per_gas)
+            .max_priority_fee_per_gas(self.config.max_priority_fee_per_gas)
+            .value(self.config.value)
+            .input(self.config.input.clone())
             .sign(chain_id)
             .map_err(|err| HarnessError::InvalidConfig(err.to_string()))
     }
@@ -113,7 +171,7 @@ impl SignedTxSource for GeneratedEip1559TxSource {
             signed_tx: self.sign(context.chain_id, nonce)?,
             sender,
             nonce,
-            label: "generated-eip1559".into(),
+            label: self.config.label.clone(),
         }))
     }
 }
@@ -190,6 +248,17 @@ mod tests {
 
         assert_eq!(first.nonce, 7);
         assert_eq!(second.nonce, 42);
+    }
+
+    #[tokio::test]
+    async fn generated_source_records_configured_label() {
+        let secret = secret(7);
+        let config = GeneratedEip1559TxConfig::default().label("generated-eip1559:underpriced");
+        let mut source = GeneratedEip1559TxSource::for_user_with_config(secret.clone(), 1, config);
+
+        let tx = source.next_tx(context(&secret, 7)).await.unwrap().unwrap();
+
+        assert_eq!(tx.label, "generated-eip1559:underpriced");
     }
 
     #[tokio::test]

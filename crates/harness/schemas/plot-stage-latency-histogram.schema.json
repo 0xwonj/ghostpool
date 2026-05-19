@@ -1,0 +1,6 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GhostPool harness plots/stage-latency-histogram.csv",
+  "type": "string",
+  "x-csv-header": "stage,bucket_lower_ns,bucket_upper_ns,count"
+}

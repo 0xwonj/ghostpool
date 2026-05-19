@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "nullifier": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "payload_len": {
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "privacy_class": {
+      "const": "restricted-diagnostic",
+      "type": "string"
+    },
+    "result": {
+      "enum": [
+        "opened-valid",
+        "opened-invalid-payload-commitment",
+        "opened-invalid-ciphertext",
+        "admitted-pre-decryption",
+        "expired-unopened"
+      ],
+      "type": "string"
+    },
+    "scheme_id": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "transcript_hash": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "tx_commit": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "user_label": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "privacy_class",
+    "user_label",
+    "nullifier",
+    "tx_commit",
+    "scheme_id",
+    "transcript_hash",
+    "result"
+  ],
+  "title": "GhostPool harness evidence/openings.jsonl",
+  "type": "object"
+}

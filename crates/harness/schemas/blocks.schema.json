@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "base_fee_per_gas": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "block_hash": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "block_number": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "candidate_count": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "confirmed_count": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "included_count": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "opened_count": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "parent_hash": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "pool_size_after": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "prepared_count": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "privacy_class": {
+      "const": "stream-metrics",
+      "type": "string"
+    },
+    "projection_mode": {
+      "enum": [
+        "nonce-only",
+        "retention-reorg-no-projection",
+        "adversarial-no-projection"
+      ],
+      "type": "string"
+    },
+    "scheduled_count": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "state_root": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "submitted_count": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "timestamp": {
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "privacy_class",
+    "block_number",
+    "block_hash",
+    "parent_hash",
+    "state_root",
+    "scheduled_count",
+    "prepared_count",
+    "submitted_count",
+    "candidate_count",
+    "included_count",
+    "confirmed_count",
+    "pool_size_after"
+  ],
+  "title": "GhostPool harness evidence/blocks.jsonl",
+  "type": "object"
+}

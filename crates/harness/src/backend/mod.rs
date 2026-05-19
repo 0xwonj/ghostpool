@@ -24,9 +24,11 @@ pub mod reth;
 
 #[cfg(feature = "json-rpc")]
 pub use json_rpc::JsonRpcHarnessBackend;
-pub use local::{LocalBackend, LocalEnv, LocalUserSpec};
+pub use local::{LocalBackend, LocalEnv, LocalUserSpec, generated_user_signing_scalar};
 pub use recorded::RecordedBackend;
 pub use reth::RethBackendPlan;
+#[cfg(feature = "reth")]
+pub use reth::RethHarnessBackend;
 
 /// Chain backend family selected by a harness run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -51,6 +53,8 @@ pub struct BackendCapabilities {
     pub chain_events: bool,
     /// Backend provides exact-block account witnesses for client preparation.
     pub exact_block_witnesses: bool,
+    /// Backend or imported operator evidence covers live external submission transport.
+    pub live_submission_transport: bool,
     /// Backend can append local synthetic projection blocks.
     pub local_projection_appender: bool,
     /// Backend extracts confirmed nullifiers from canonical events.
@@ -63,6 +67,7 @@ impl BackendCapabilities {
         Self {
             chain_events: true,
             exact_block_witnesses: true,
+            live_submission_transport: false,
             local_projection_appender: true,
             confirmed_nullifier_events: true,
         }
@@ -73,6 +78,7 @@ impl BackendCapabilities {
         Self {
             chain_events: false,
             exact_block_witnesses: false,
+            live_submission_transport: false,
             local_projection_appender: false,
             confirmed_nullifier_events: false,
         }

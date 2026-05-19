@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "active_at_start": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "block_number": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "privacy_class": {
+      "const": "stream-metrics",
+      "type": "string"
+    },
+    "queue_wait_ns": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "queued_at_arrival": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "sequence": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "service_ns": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "workers": {
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "privacy_class",
+    "block_number",
+    "sequence",
+    "workers",
+    "queued_at_arrival",
+    "active_at_start",
+    "queue_wait_ns",
+    "service_ns"
+  ],
+  "title": "GhostPool harness evidence/verifier_queue.jsonl",
+  "type": "object"
+}

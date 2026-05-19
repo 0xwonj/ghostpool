@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "dimensions": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "type": "object"
+    },
+    "name": {
+      "type": "string"
+    },
+    "privacy_class": {
+      "const": "aggregate",
+      "type": "string"
+    },
+    "run_id": {
+      "type": "string"
+    },
+    "unit": {
+      "enum": [
+        "count",
+        "s",
+        "tx/s",
+        "tx",
+        "workers",
+        "ratio",
+        "ns",
+        "bytes"
+      ],
+      "type": "string"
+    },
+    "value": {
+      "type": "number"
+    }
+  },
+  "required": [
+    "privacy_class",
+    "run_id",
+    "name",
+    "unit",
+    "value",
+    "dimensions"
+  ],
+  "title": "GhostPool harness metrics/metrics.jsonl",
+  "type": "object"
+}

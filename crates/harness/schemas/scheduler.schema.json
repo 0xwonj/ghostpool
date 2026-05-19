@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "address": {
+      "pattern": "^0x[0-9a-fA-F]{40}$",
+      "type": "string"
+    },
+    "anchor_block_hash": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "anchor_block_number": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "anchor_nonce": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "block_number": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "decision": {
+      "enum": [
+        "selected",
+        "skipped"
+      ],
+      "type": "string"
+    },
+    "pending_count": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "privacy_class": {
+      "const": "restricted-diagnostic",
+      "type": "string"
+    },
+    "reason": {
+      "enum": [
+        "selected",
+        "stale-anchor-nonce",
+        "pending-anchor-nonce",
+        "pending-limit",
+        "block-capacity"
+      ],
+      "type": "string"
+    },
+    "slot": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "user_label": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "privacy_class",
+    "block_number",
+    "slot",
+    "user_label",
+    "address",
+    "decision",
+    "reason",
+    "anchor_block_number",
+    "anchor_block_hash",
+    "anchor_nonce",
+    "pending_count"
+  ],
+  "title": "GhostPool harness evidence/scheduler.jsonl",
+  "type": "object"
+}

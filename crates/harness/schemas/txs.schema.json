@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "anchor": {
+      "additionalProperties": true,
+      "properties": {
+        "base_fee_per_gas": {
+          "pattern": "^0x[0-9a-fA-F]+$",
+          "type": "string"
+        },
+        "block_hash": {
+          "pattern": "^0x[0-9a-fA-F]+$",
+          "type": "string"
+        },
+        "block_number": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state_root": {
+          "pattern": "^0x[0-9a-fA-F]+$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "block_hash",
+        "block_number",
+        "state_root",
+        "base_fee_per_gas"
+      ],
+      "type": "object"
+    },
+    "ciphertext_commitment": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "ciphertext_hash": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "ciphertext_len": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "encryption_label": {
+      "type": "string"
+    },
+    "encryption_randomness": {
+      "type": "string"
+    },
+    "nonce": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "nullifier": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "payload_commitment": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "privacy_class": {
+      "const": "restricted-diagnostic",
+      "type": "string"
+    },
+    "sender": {
+      "pattern": "^0x[0-9a-fA-F]{40}$",
+      "type": "string"
+    },
+    "signed_tx_len": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "stage": {
+      "enum": [
+        "prepared",
+        "submitted"
+      ],
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "ok",
+        "expected-failure",
+        "negative-control",
+        "confirmed-rejected",
+        "post-reorg-readmit-ok",
+        "source-not-submitted"
+      ],
+      "type": "string"
+    },
+    "tx_commit": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "tx_source": {
+      "type": "string"
+    },
+    "user_label": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "privacy_class",
+    "stage",
+    "status",
+    "user_label",
+    "tx_source",
+    "sender",
+    "nonce",
+    "signed_tx_len",
+    "nullifier",
+    "tx_commit",
+    "anchor",
+    "payload_commitment",
+    "ciphertext_commitment",
+    "ciphertext_hash",
+    "ciphertext_len",
+    "encryption_label",
+    "encryption_randomness"
+  ],
+  "title": "GhostPool harness evidence/txs.jsonl",
+  "type": "object"
+}

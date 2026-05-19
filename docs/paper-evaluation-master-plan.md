@@ -48,6 +48,11 @@ What remains before implementation is not more research design. The remaining
 work is to turn these requirements into code, schemas, commands, metrics, and
 validation gates.
 
+Implementation status is tracked in
+[`paper-evaluation-gap-checklist.md`](./paper-evaluation-gap-checklist.md).
+That checklist records which parts of this plan are implemented by the current
+`ghostpool-harness` and which parts remain claim-gated.
+
 ## Target Shape
 
 The official paper evaluation entry point is `ghostpool-harness`.
@@ -63,6 +68,7 @@ ghostpool-harness calibrate prover ...
 ghostpool-harness calibrate verifier ...
 ghostpool-harness measure envelope-size ...
 ghostpool-harness aggregate ...
+ghostpool-harness preset suite|<experiment> ...
 ```
 
 Internally, narrow measurements may call crate-local benches or helper runners,
@@ -179,9 +185,16 @@ Work:
 
 - implement event queue with `TxArrival`, `ProofReady`, `VerifyReady`,
   `BlockSlot`, `ChainEventReady`, and replay input events;
+- emit workload schedule provenance with consumed/unconsumed transition labels
+  so unimplemented event transitions remain visible in the artifact bundle;
 - support deterministic interval, poisson, bursty, and trace arrival models;
 - support valid, stale, duplicate-nullifier, invalid-proof, replacement, and
-  underpriced mixes;
+  underpriced mixes, with both honest-client underpriced rejection and
+  forged-envelope underpriced admission rejection recorded in the adversarial
+  slice;
+- record chain events losslessly enough for backend replay: `new-block` and
+  `reorg` rows must carry full confirmed-nullifier artifacts plus reorg
+  added/removed block payloads, not only summary counts;
 - preserve exact-anchor user nonce sourcing.
 
 Verification:
@@ -201,7 +214,21 @@ Work:
 - add `ProofCostController` for `fixture`, `real`, and `calibrated`;
 - implement `logical-delay` calibrated verifier model;
 - implement `proof-corpus-replay` over a 100 to 1000 proof corpus;
+- allow verifier calibration sweeps to import an existing proof corpus emitted
+  by prover or verifier calibration so concurrency rows measure verifier
+  throughput over the same real proof set instead of regenerating proofs per
+  concurrency point;
+- emit per-sample calibration evidence as a final validated
+  `calibration/samples.jsonl` file and as incremental partial JSONL checkpoint
+  streams during long real prover/verifier calibration runs; calibration
+  commands must refuse to overwrite nonempty calibration outputs by default and
+  support explicit `--resume` continuation from validated partial streams;
+- in the full suite preset, route E3 verifier calibration to the matching E2
+  prover-calibration corpus when both experiments are planned together;
 - record corpus hash, size, sampling policy, backend labels, and binding status;
+- aggregate E5 calibrated rows by resolving the referenced calibration/corpus
+  source files and rejecting missing, fixture, undersampled, or hash-mismatched
+  sources;
 - keep corpus replay labeled `calibrated` unless proof-envelope binding is real.
 
 Verification:
@@ -210,6 +237,7 @@ Verification:
 cargo test -p ghostpool-harness proof_cost
 cargo run -p ghostpool-harness -- calibrate verifier --samples 10
 cargo run -p ghostpool-harness -- run mempool-scale --verifier-mode calibrated --calibration-model logical-delay
+cargo run -p ghostpool-harness -- run mempool-scale --verifier-mode calibrated --calibration-model proof-corpus-replay --calibration-source target/eval/<verifier-calibration-run>/calibration/proof-corpus.jsonl
 ```
 
 ### Slice P5. Metrics, Claim Auditor, And Boundary Auditor
@@ -218,10 +246,51 @@ Goal: make results paper-usable only when labels and boundaries are valid.
 
 Work:
 
-- emit counters, histograms, queue depths, memory samples, throughput windows,
-  and per-stage latency summaries;
+- emit counters, histograms, queue depths, per-verification verifier
+  wait/service measurements, memory samples, throughput windows, and per-stage
+  latency summaries;
+- validate verifier queue plot inputs against raw per-verification measurements
+  and final cumulative queue snapshots;
 - add count reconciliation across submitted, admitted, candidate, included,
   confirmed, and filtered records;
+- validate aggregate count metrics against raw lifecycle evidence;
+- validate rebuildable non-count and dimensioned derived metrics against
+  rebuilt evidence;
+- validate emitted metrics and claims files against the validated in-memory
+  objects;
+- validate manifest, summary, steps, and lifecycle JSONL files against the
+  validated in-memory objects;
+- validate tx lifecycle stage/status vocabulary, required
+  commitment/ciphertext/provenance fields, and manifest `tx_source` bindings;
+- validate opened-payload diagnostic metadata against opening lifecycle records;
+- validate error artifact phase/status vocabulary and fail closed on invariant
+  failures;
+- validate workload-event kind/transition vocabulary and consumed-state
+  consistency;
+- validate witness/prover backend vocabularies, manifest proof identity binding,
+  and remote-witness disclosure metadata;
+- validate calibrated mode labels and proof-corpus replay metadata before any
+  calibrated evidence can become paper-usable;
+- validate stable claim-label vocabularies for builder surface, client path
+  coverage, chain evidence, ZK evidence, local synthetic projection, and exact
+  structured-claims-to-evidence agreement;
+- validate builder-visible candidate status/deferral labels, inclusion policy
+  labels, filtering source labels, and filtering count monotonicity;
+- validate manifest stream-config execution-policy labels, workload-mix
+  labels/patterns, positive timing/worker/pool bounds, arrival-rate labels, and
+  block-time millisecond/second consistency;
+- validate summary report status labels and step status labels;
+- validate metric privacy labels, unit labels, finite values, and nonempty
+  dimensions;
+- validate calibration artifact kind/mode/backend labels, positive sample and
+  concurrency counts, nonempty latency/size arrays, and nonempty limitation
+  text;
+- validate manifest and claims backend/proof-backend labels, manifest opening
+  and confirmation source labels, and manifest chain backend label/kind
+  agreement;
+- validate `validation.json` file rows against the artifact registry and close
+  the validation-gate vocabulary;
+- validate deterministic plot CSV inputs against rebuilt lifecycle evidence;
 - add builder-visible artifact checks;
 - add exact-anchor witness checks;
 - add claim admission checks for fixture, calibrated, real, local synthetic,
@@ -244,7 +313,8 @@ Work:
 - run 1k, 10k, and 100k pool-size sweeps;
 - support arrival rates below, near, and above capacity;
 - measure backlog, candidate snapshot cost, admission delay, inclusion delay,
-  pool memory, verifier queue depth, and worker saturation;
+  pool memory, verifier queue depth, worker saturation, and per-verification
+  verifier wait/service distributions;
 - compare fixture, logical-delay calibrated, and proof-corpus-replay calibrated
   verifier behavior.
 
@@ -282,15 +352,18 @@ Goal: implement the remaining minimal and stretch system experiments.
 Work:
 
 - implement E6 end-to-end latency;
-- implement E7 adversarial invalid-workload mixes;
+- implement E7 adversarial invalid-workload mixes and burst-pressure sweeps;
 - implement E8 nullifier retention, pruning, and synthetic reorg cost;
-- keep live/Reth claims gated until real integration artifacts exist.
+- keep unsupported live/Reth claims gated; executable Reth slices may claim
+  only the concrete canonical-header artifacts and prepare-only exact-witness
+  artifacts they record.
 
 Verification:
 
 ```text
-cargo run -p ghostpool-harness -- run adversarial --artifact-mode summary
+cargo run -p ghostpool-harness -- run adversarial --artifact-mode summary --users generated:3 --rounds 1
 cargo run -p ghostpool-harness -- run retention --artifact-mode summary
+cargo run -p ghostpool-harness -- run retention --artifact-mode full --confirmed-batch-size 2 --reorg-depth-blocks 2
 cargo run -p ghostpool-harness -- run local-stream-e2e --artifact-mode summary
 ```
 
@@ -301,14 +374,24 @@ Goal: produce paper-ready tables without weakening claim labels.
 Work:
 
 - aggregate runs only when labels are compatible;
-- emit `summary.csv`, `claims.csv`, `validation.csv`, and plot-ready CSV files;
-- generate minimal paper evaluation package index;
+- support an explicit suite mode for heterogeneous E1-E10 coverage audits
+  without weakening the default compatible-label aggregate;
+- make E10 suite coverage fail closed unless the package contains canonical Reth
+  header observations, exact-witness prepare-only evidence, and a live
+  submit/include/confirm latency bundle with `live_submission_transport=true`,
+  confirmed-nullifier event artifacts, lifecycle artifact files, and required
+  latency steps present; header-only or prepare-only Reth runs must remain
+  incomplete by themselves;
+- emit `summary.csv`, `claims.csv`, `validation.csv`, `figures.csv`, and
+  per-figure plot-ready CSV bundles;
+- generate minimal paper evaluation package index and suite coverage summary;
 - ensure every figure can be traced to run IDs and validation status.
 
 Verification:
 
 ```text
 cargo run -p ghostpool-harness -- aggregate target/eval/<experiment-id>
+cargo run -p ghostpool-harness -- aggregate target/eval/<suite-root> --suite
 ```
 
 ### Slice P10. Final Acceptance Review
@@ -346,8 +429,17 @@ Implement and validate this package first:
 5. E5 100k-scale mempool experiment with logical-delay calibrated verifier.
 6. E5 proof-corpus-replay stress run if a 100 to 1000 proof corpus is
    available.
-7. E7 adversarial invalid-workload experiment.
-8. Minimal artifact-mode, verifier-mode, and calibration-model ablations.
+7. E6 local-stream e2e latency experiment.
+8. E7 adversarial invalid-workload experiment, including the current
+   invalid-opening, duplicate-nullifier, malformed-ciphertext, invalid-proof,
+   honest-underpriced, forged-underpriced, and stale-anchor executable slice
+   plus the local 1/10/100-round burst-pressure preset rows.
+9. E8 confirmed-nullifier retention/reorg/readmission experiment.
+10. E10 Reth evidence package with canonical header observations,
+    exact-witness prepare-only client evidence, and live submit/include/confirm
+    latency evidence imported from operator-produced real sidecar/Reth runs
+    when operator infrastructure is available.
+11. Minimal artifact-mode, verifier-mode, and calibration-model ablations.
 
 This supports the paper claim that GhostPool preserves the required
 identity-critical privacy boundaries while maintaining analyzable mempool
@@ -364,7 +456,16 @@ Allowed claims, if validation passes:
 - real prover and verifier micro-cost distributions for measured backends;
 - calibrated large-scale mempool behavior using logical-delay or
   proof-corpus-replay;
-- adversarial workload rejection behavior under the implemented local stream.
+- local synthetic end-to-end prepare, submit, include, and confirmation timing;
+- adversarial workload rejection behavior under the implemented local stream;
+- confirmed-nullifier retention and synthetic reorg rollback behavior under the
+  implemented local stream;
+- Reth canonical-header observation and, when explicitly run, prepare-only
+  exact-block JSON-RPC witness/client-preparation evidence;
+- live Reth submission, inclusion, confirmation, and latency only from a
+  validation-passing live-submission bundle that records
+  `live_submission_transport=true`, lifecycle files, confirmed-nullifier event
+  artifacts, and required latency steps.
 
 Disallowed claims until separate evidence exists:
 
@@ -374,6 +475,8 @@ Disallowed claims until separate evidence exists:
 - exact EVM execution cost from nonce-only local synthetic projection;
 - live Ethereum txpool or payload-builder integration from local synthetic
   evidence;
+- live Reth txpool submission, payload-builder handoff, inclusion,
+  confirmation, or latency from `reth-live-prepare` prepare-only evidence;
 - builder privacy beyond the explicitly audited builder-visible surface.
 
 ## Start Condition

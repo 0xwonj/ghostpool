@@ -1,0 +1,6 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GhostPool harness plots/resource-summary.csv",
+  "type": "string",
+  "x-csv-header": "name,unit,value"
+}

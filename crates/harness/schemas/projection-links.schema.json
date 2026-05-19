@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "block_number": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "ciphertext_commitment": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "nullifier": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "privacy_class": {
+      "const": "restricted-diagnostic",
+      "type": "string"
+    },
+    "projection_record_id": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "projection_status": {
+      "const": "confirmed-applied",
+      "type": "string"
+    },
+    "tx_commit": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "privacy_class",
+    "block_number",
+    "nullifier",
+    "tx_commit",
+    "ciphertext_commitment",
+    "projection_record_id",
+    "projection_status"
+  ],
+  "title": "GhostPool harness evidence/projection_links.jsonl",
+  "type": "object"
+}

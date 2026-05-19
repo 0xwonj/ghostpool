@@ -1,0 +1,409 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "command_line": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "count_reconciliation": {
+      "additionalProperties": true,
+      "properties": {
+        "candidate_records": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "confirmed_artifacts": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "errors": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "filtering_records": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "inclusions": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "prepared": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "selected_candidates": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "submitted": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "prepared",
+        "submitted",
+        "candidate_records",
+        "selected_candidates",
+        "inclusions",
+        "confirmed_artifacts",
+        "filtering_records",
+        "errors"
+      ],
+      "type": "object"
+    },
+    "deterministic_replay_hash": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "dirty_worktree": {
+      "type": "boolean"
+    },
+    "files": {
+      "items": {
+        "additionalProperties": true,
+        "properties": {
+          "omitted_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "enum": [
+              "manifest.json",
+              "summary.json",
+              "claims.json",
+              "validation.json",
+              "calibration/proof-calibration.json",
+              "calibration/verifier-calibration.json",
+              "calibration/proof-corpus.jsonl",
+              "calibration/samples.jsonl",
+              "steps.jsonl",
+              "metrics/metrics.jsonl",
+              "metrics/metrics.csv",
+              "plots/counts.csv",
+              "plots/pool-timeseries.csv",
+              "plots/throughput.csv",
+              "plots/queue-timeseries.csv",
+              "plots/throughput-windows.csv",
+              "plots/latency-summary.csv",
+              "plots/stage-latency-histogram.csv",
+              "plots/resource-summary.csv",
+              "plots/rejection-reasons.csv",
+              "evidence/users.jsonl",
+              "evidence/events.jsonl",
+              "evidence/workload_events.jsonl",
+              "evidence/blocks.jsonl",
+              "evidence/pool_metrics.jsonl",
+              "evidence/verifier_queue.jsonl",
+              "evidence/inclusion_candidates.jsonl",
+              "evidence/filtering.jsonl",
+              "evidence/errors.jsonl",
+              "evidence/scheduler.jsonl",
+              "evidence/txs.jsonl",
+              "evidence/witnesses.jsonl",
+              "evidence/replay_inputs.jsonl",
+              "evidence/inclusions.jsonl",
+              "evidence/projection_links.jsonl",
+              "evidence/account_state.jsonl",
+              "evidence/openings.jsonl",
+              "evidence/opened_payload_diagnostics.jsonl"
+            ],
+            "type": "string"
+          },
+          "privacy_class": {
+            "enum": [
+              "aggregate",
+              "user-private",
+              "validator-visible",
+              "builder-visible",
+              "restricted-simulator"
+            ],
+            "type": "string"
+          },
+          "schema": {
+            "enum": [
+              "manifest.schema.json",
+              "summary.schema.json",
+              "claims.schema.json",
+              "validation.schema.json",
+              "proof-calibration.schema.json",
+              "verifier-calibration.schema.json",
+              "proof-corpus.schema.json",
+              "calibration-samples.schema.json",
+              "steps.schema.json",
+              "metrics.schema.json",
+              "metrics-csv.schema.json",
+              "plot-counts.schema.json",
+              "plot-pool-timeseries.schema.json",
+              "plot-throughput.schema.json",
+              "plot-queue-timeseries.schema.json",
+              "plot-throughput-windows.schema.json",
+              "plot-latency-summary.schema.json",
+              "plot-stage-latency-histogram.schema.json",
+              "plot-resource-summary.schema.json",
+              "plot-rejection-reasons.schema.json",
+              "users.schema.json",
+              "events.schema.json",
+              "workload-events.schema.json",
+              "blocks.schema.json",
+              "pool-metrics.schema.json",
+              "verifier-queue.schema.json",
+              "inclusion-candidates.schema.json",
+              "filtering.schema.json",
+              "errors.schema.json",
+              "scheduler.schema.json",
+              "txs.schema.json",
+              "witnesses.schema.json",
+              "replay-inputs.schema.json",
+              "inclusions.schema.json",
+              "projection-links.schema.json",
+              "account-state.schema.json",
+              "openings.schema.json",
+              "opened-payload-diagnostics.schema.json"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pass",
+              "fail",
+              "not-applicable"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "schema",
+          "privacy_class",
+          "status",
+          "omitted_reason"
+        ],
+        "type": "object"
+      },
+      "maxItems": 38,
+      "minItems": 38,
+      "type": "array"
+    },
+    "gates": {
+      "allOf": [
+        {
+          "contains": {
+            "properties": {
+              "gate": {
+                "const": "config",
+                "type": "string"
+              }
+            },
+            "required": [
+              "gate"
+            ],
+            "type": "object"
+          },
+          "maxContains": 1,
+          "minContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "gate": {
+                "const": "schema",
+                "type": "string"
+              }
+            },
+            "required": [
+              "gate"
+            ],
+            "type": "object"
+          },
+          "maxContains": 1,
+          "minContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "gate": {
+                "const": "boundary",
+                "type": "string"
+              }
+            },
+            "required": [
+              "gate"
+            ],
+            "type": "object"
+          },
+          "maxContains": 1,
+          "minContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "gate": {
+                "const": "anchor",
+                "type": "string"
+              }
+            },
+            "required": [
+              "gate"
+            ],
+            "type": "object"
+          },
+          "maxContains": 1,
+          "minContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "gate": {
+                "const": "count",
+                "type": "string"
+              }
+            },
+            "required": [
+              "gate"
+            ],
+            "type": "object"
+          },
+          "maxContains": 1,
+          "minContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "gate": {
+                "const": "consistency",
+                "type": "string"
+              }
+            },
+            "required": [
+              "gate"
+            ],
+            "type": "object"
+          },
+          "maxContains": 1,
+          "minContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "gate": {
+                "const": "calibration",
+                "type": "string"
+              }
+            },
+            "required": [
+              "gate"
+            ],
+            "type": "object"
+          },
+          "maxContains": 1,
+          "minContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "gate": {
+                "const": "claim",
+                "type": "string"
+              }
+            },
+            "required": [
+              "gate"
+            ],
+            "type": "object"
+          },
+          "maxContains": 1,
+          "minContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "gate": {
+                "const": "reproducibility",
+                "type": "string"
+              }
+            },
+            "required": [
+              "gate"
+            ],
+            "type": "object"
+          },
+          "maxContains": 1,
+          "minContains": 1
+        }
+      ],
+      "items": {
+        "additionalProperties": true,
+        "properties": {
+          "details": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "gate": {
+            "enum": [
+              "config",
+              "schema",
+              "boundary",
+              "anchor",
+              "count",
+              "consistency",
+              "calibration",
+              "claim",
+              "reproducibility"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pass",
+              "fail"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "gate",
+          "status",
+          "details"
+        ],
+        "type": "object"
+      },
+      "maxItems": 9,
+      "minItems": 9,
+      "type": "array"
+    },
+    "paper_usable": {
+      "type": "boolean"
+    },
+    "schema_version": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "status": {
+      "enum": [
+        "pass",
+        "fail"
+      ],
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "status",
+    "paper_usable",
+    "gates",
+    "files",
+    "deterministic_replay_hash",
+    "count_reconciliation",
+    "dirty_worktree",
+    "command_line"
+  ],
+  "title": "GhostPool harness validation.json",
+  "type": "object"
+}

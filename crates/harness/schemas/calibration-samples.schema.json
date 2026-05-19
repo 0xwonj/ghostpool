@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "backend": {
+      "enum": [
+        "insecure-native",
+        "sp1-compressed"
+      ],
+      "type": "string"
+    },
+    "kind": {
+      "enum": [
+        "prover",
+        "verifier"
+      ],
+      "type": "string"
+    },
+    "latency_ns": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "manifest_hash": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "proof_corpus_sample_index": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "proof_size_bytes": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "public_input_hash": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "sample_index": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "schema_version": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "size_bytes": {
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "kind",
+    "backend",
+    "sample_index",
+    "proof_corpus_sample_index",
+    "latency_ns",
+    "size_bytes",
+    "manifest_hash",
+    "public_input_hash",
+    "proof_size_bytes"
+  ],
+  "title": "GhostPool harness calibration/samples.jsonl",
+  "type": "object"
+}

@@ -12,7 +12,11 @@ use std::{
 };
 
 use alloy_primitives::{Address, B256, U256, keccak256};
-use alloy_trie::{EMPTY_ROOT_HASH, HashBuilder, KECCAK_EMPTY, Nibbles, TrieAccount};
+use alloy_trie::{
+    EMPTY_ROOT_HASH, KECCAK_EMPTY, Nibbles, TrieAccount, TrieMask,
+    nodes::{BranchNodeRef, ExtensionNodeRef, LeafNodeRef, RlpNode},
+    proof::ProofNodes,
+};
 use async_trait::async_trait;
 use ghostpool_primitives::{
     CiphertextCommitment, ConfirmedNullifierArtifact, NullifierIndex, TxCommit,
@@ -68,15 +72,13 @@ impl LocalSyntheticAccount {
     }
 }
 
-/// Synthetic per-account state and exact proof for one block snapshot.
+/// Synthetic per-account state for one block snapshot.
 #[derive(Debug, Clone)]
 pub struct LocalSyntheticAccountSnapshot {
     /// Complete synthetic account used to rebuild future trie snapshots.
     pub account: LocalSyntheticAccount,
     /// Account state at the snapshot block.
     pub state: AccountState,
-    /// Statement-compatible Ethereum account proof witness.
-    pub witness: ghostpool_statement::AccountProofWitness,
 }
 
 /// One synthetic local block snapshot.
@@ -86,8 +88,10 @@ pub struct LocalSyntheticBlockSnapshot {
     pub block: BlockInfo,
     /// Anchor derived from `block`.
     pub anchor: ghostpool_primitives::ChainAnchor,
-    /// Account witnesses keyed by address.
+    /// Account snapshots keyed by address.
     pub accounts: HashMap<Address, LocalSyntheticAccountSnapshot>,
+    /// Shared RLP-encoded account trie nodes keyed by trie path prefix.
+    pub proof_nodes: Arc<ProofNodes>,
     /// Included encrypted candidates that backed this local projection.
     pub included_candidates: Vec<LocalSyntheticIncludedCandidate>,
     /// Projection transitions applied to build this snapshot.
@@ -289,6 +293,7 @@ impl LocalSyntheticSnapshotBuilder {
         let BuiltAccounts {
             state_root,
             accounts,
+            proof_nodes,
         } = build_account_snapshots(&self.accounts);
 
         let start_block = self.block_number.saturating_sub(self.history_depth);
@@ -326,6 +331,7 @@ impl LocalSyntheticSnapshotBuilder {
                 block: block.clone(),
                 anchor: block_anchor,
                 accounts: accounts.clone(),
+                proof_nodes: proof_nodes.clone(),
                 included_candidates: Vec::new(),
                 projection_journal: Vec::new(),
                 confirmed_artifacts: Vec::new(),
@@ -413,16 +419,6 @@ impl LocalSyntheticChainProvider {
                     "projection parent must be the current canonical head".into(),
                 ));
             }
-            let parent_snapshot = state
-                .snapshots
-                .get(&parent.hash)
-                .cloned()
-                .ok_or(Error::StateNotAvailable(parent.hash))?;
-            if parent_snapshot.block != parent || parent_snapshot.anchor != parent.anchor() {
-                return Err(Error::ProjectionRejected(
-                    "projection parent snapshot does not match canonical block".into(),
-                ));
-            }
             if projection.timestamp <= parent.timestamp {
                 return Err(Error::ProjectionRejected(format!(
                     "projection timestamp {} must be greater than parent timestamp {}",
@@ -431,11 +427,22 @@ impl LocalSyntheticChainProvider {
             }
 
             validate_projection_identities(&projection)?;
-            let mut accounts = parent_snapshot
-                .accounts
-                .iter()
-                .map(|(address, snapshot)| (*address, snapshot.account.clone()))
-                .collect::<HashMap<_, _>>();
+            let mut accounts = {
+                let parent_snapshot = state
+                    .snapshots
+                    .get(&parent.hash)
+                    .ok_or(Error::StateNotAvailable(parent.hash))?;
+                if parent_snapshot.block != parent || parent_snapshot.anchor != parent.anchor() {
+                    return Err(Error::ProjectionRejected(
+                        "projection parent snapshot does not match canonical block".into(),
+                    ));
+                }
+                parent_snapshot
+                    .accounts
+                    .iter()
+                    .map(|(address, snapshot)| (*address, snapshot.account.clone()))
+                    .collect::<HashMap<_, _>>()
+            };
             apply_projection_transitions(&mut accounts, &projection)?;
 
             let next_number = parent
@@ -446,6 +453,7 @@ impl LocalSyntheticChainProvider {
             let BuiltAccounts {
                 state_root,
                 accounts,
+                proof_nodes,
             } = build_account_snapshots(&account_list);
             let block_hash = hash_projected_block(&parent, state_root, &projection);
             let block = BlockInfo::new(
@@ -464,6 +472,7 @@ impl LocalSyntheticChainProvider {
                 block: block.clone(),
                 anchor,
                 accounts,
+                proof_nodes,
                 included_candidates: projection.included_candidates.clone(),
                 projection_journal: projection.account_transitions.clone(),
                 confirmed_artifacts: confirmed_artifacts.clone(),
@@ -566,7 +575,11 @@ impl AccountProofProvider for LocalSyntheticChainProvider {
             .accounts
             .get(&request.address)
             .ok_or_else(|| Error::InvalidRequest("address missing from snapshot".into()))?;
-        Ok(account.witness.clone())
+        let key = Nibbles::unpack(keccak256(request.address));
+        Ok(ghostpool_statement::AccountProofWitness {
+            account_rlp: Some(alloy_rlp::encode(account.account.trie_account()).to_vec()),
+            proof_nodes: proof_nodes_for_target(&snapshot.proof_nodes, &key),
+        })
     }
 }
 
@@ -596,27 +609,23 @@ impl ChainEventSource for LocalSyntheticEventSource {
 struct BuiltAccounts {
     state_root: B256,
     accounts: HashMap<Address, LocalSyntheticAccountSnapshot>,
+    proof_nodes: Arc<ProofNodes>,
 }
 
 fn build_account_snapshots(accounts: &[LocalSyntheticAccount]) -> BuiltAccounts {
     let trie_inputs = trie_inputs(accounts);
-    let state_root = build_root(&trie_inputs, None).root;
+    let TrieBuild {
+        root: state_root,
+        proof_nodes,
+    } = build_root(&trie_inputs);
     let mut snapshots = HashMap::with_capacity(accounts.len());
 
     for account in accounts {
-        let key = Nibbles::unpack(keccak256(account.address));
-        let proof_nodes = build_root(&trie_inputs, Some(key))
-            .proof_nodes
-            .expect("proof nodes are retained when a key is requested");
         snapshots.insert(
             account.address,
             LocalSyntheticAccountSnapshot {
                 account: account.clone(),
                 state: account.account_state(),
-                witness: ghostpool_statement::AccountProofWitness {
-                    account_rlp: Some(alloy_rlp::encode(account.trie_account()).to_vec()),
-                    proof_nodes,
-                },
             },
         );
     }
@@ -624,6 +633,7 @@ fn build_account_snapshots(accounts: &[LocalSyntheticAccount]) -> BuiltAccounts 
     BuiltAccounts {
         state_root,
         accounts: snapshots,
+        proof_nodes: Arc::new(proof_nodes),
     }
 }
 
@@ -768,7 +778,7 @@ struct TrieInput {
 
 struct TrieBuild {
     root: B256,
-    proof_nodes: Option<Vec<alloy_primitives::Bytes>>,
+    proof_nodes: ProofNodes,
 }
 
 fn trie_inputs(accounts: &[LocalSyntheticAccount]) -> Vec<TrieInput> {
@@ -787,31 +797,73 @@ fn trie_inputs(accounts: &[LocalSyntheticAccount]) -> Vec<TrieInput> {
     inputs
 }
 
-fn build_root(inputs: &[TrieInput], retained_key: Option<Nibbles>) -> TrieBuild {
-    let mut builder = if let Some(key) = retained_key {
-        HashBuilder::default()
-            .with_proof_retainer(alloy_trie::proof::ProofRetainer::from_iter([key]))
-    } else {
-        HashBuilder::default()
-    };
-    for input in inputs {
-        builder.add_leaf(input.key, &input.account_rlp);
+fn build_root(inputs: &[TrieInput]) -> TrieBuild {
+    let mut proof_nodes = ProofNodes::default();
+    let root_node = build_trie_node(inputs, 0, &mut proof_nodes);
+    let root = root_node
+        .as_hash()
+        .unwrap_or_else(|| keccak256(root_node.as_ref()));
+    TrieBuild { root, proof_nodes }
+}
+
+fn build_trie_node(inputs: &[TrieInput], depth: usize, proof_nodes: &mut ProofNodes) -> RlpNode {
+    debug_assert!(!inputs.is_empty());
+    if inputs.len() == 1 {
+        let input = &inputs[0];
+        let key = input.key.slice(depth..);
+        let leaf = LeafNodeRef::new(&key, &input.account_rlp);
+        let mut rlp = Vec::new();
+        let node = leaf.rlp(&mut rlp);
+        proof_nodes.insert(input.key.slice(..depth), rlp.into());
+        return node;
     }
-    let root = builder.root();
-    let proof_nodes = builder
-        .take_proof_nodes()
-        .into_nodes_sorted()
-        .into_iter()
-        .map(|(_, node)| node)
-        .collect::<Vec<_>>();
-    TrieBuild {
-        root,
-        proof_nodes: if proof_nodes.is_empty() {
-            None
-        } else {
-            Some(proof_nodes)
-        },
+
+    let common_prefix_len = inputs[0].key.len().min(
+        inputs
+            .iter()
+            .skip(1)
+            .fold(inputs[0].key.len(), |prefix_len, input| {
+                prefix_len.min(inputs[0].key.common_prefix_length(&input.key))
+            }),
+    );
+    if common_prefix_len > depth {
+        let key = inputs[0].key.slice(depth..common_prefix_len);
+        let child = build_trie_node(inputs, common_prefix_len, proof_nodes);
+        let extension = ExtensionNodeRef::new(&key, child.as_ref());
+        let mut rlp = Vec::new();
+        let node = extension.rlp(&mut rlp);
+        proof_nodes.insert(inputs[0].key.slice(..depth), rlp.into());
+        return node;
     }
+
+    let mut children = Vec::new();
+    let mut mask = TrieMask::default();
+    let mut start = 0usize;
+    while start < inputs.len() {
+        let child_nibble = inputs[start].key.get_unchecked(depth);
+        let mut end = start + 1;
+        while end < inputs.len() && inputs[end].key.get_unchecked(depth) == child_nibble {
+            end += 1;
+        }
+        mask.set_bit(child_nibble);
+        children.push(build_trie_node(&inputs[start..end], depth + 1, proof_nodes));
+        start = end;
+    }
+
+    let branch = BranchNodeRef::new(&children, mask);
+    let mut rlp = Vec::new();
+    let node = branch.rlp(&mut rlp);
+    proof_nodes.insert(inputs[0].key.slice(..depth), rlp.into());
+    node
+}
+
+fn proof_nodes_for_target(
+    proof_nodes: &ProofNodes,
+    target: &Nibbles,
+) -> Vec<alloy_primitives::Bytes> {
+    (0..=target.len())
+        .filter_map(|len| proof_nodes.get(&target.slice(..len)).cloned())
+        .collect()
 }
 
 fn hash_label_number(label: &[u8], number: u64) -> B256 {
@@ -880,6 +932,50 @@ mod tests {
 
         let _typed: ghostpool_statement::AccountProofWitness = witness;
         let _ = core::mem::size_of::<LeafWitness>();
+    }
+
+    #[tokio::test]
+    async fn synthetic_multi_account_root_matches_alloy_hash_builder() {
+        let accounts = (0..64u64)
+            .map(|index| {
+                let hash =
+                    hash_label_number(b"ghostpool-chain/local-synthetic-test-account", index);
+                LocalSyntheticAccount::eoa(
+                    Address::from_slice(&hash.as_slice()[12..]),
+                    7 + index,
+                    U256::from(1_000_000_000u64 + index),
+                )
+            })
+            .collect::<Vec<_>>();
+        let mut builder = LocalSyntheticSnapshotBuilder::new(31337);
+        for account in accounts.iter().cloned() {
+            builder = builder.add_account(account);
+        }
+        let state = builder.build().unwrap();
+        let provider = LocalSyntheticChainProvider::new(state);
+        let snapshot = provider.current_snapshot();
+
+        let trie_inputs = trie_inputs(&accounts);
+        let mut alloy_builder = alloy_trie::HashBuilder::default();
+        for input in &trie_inputs {
+            alloy_builder.add_leaf(input.key, &input.account_rlp);
+        }
+        assert_eq!(snapshot.block.state_root, alloy_builder.root());
+
+        for account in accounts {
+            let witness = provider
+                .account_proof_at(&AccountProofAtRequest {
+                    chain_id: 31337,
+                    address: account.address,
+                    anchor: snapshot.block.anchor(),
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                witness_nonce(account.address, snapshot.block.state_root, &witness),
+                account.nonce
+            );
+        }
     }
 
     #[tokio::test]

@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "at_ms": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "block_number": {
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "consumed": {
+      "type": "boolean"
+    },
+    "consumed_transition": {
+      "enum": [
+        "slot-arrival-scheduler",
+        "block-loop-boundary",
+        "event-proof-preparation",
+        "event-verifier-admission",
+        "event-chain-observation",
+        "event-replay-input",
+        "recorded-unconsumed-proof-ready",
+        "recorded-unconsumed-verify-ready",
+        "recorded-unconsumed-chain-event-ready",
+        "recorded-unconsumed-replay-input"
+      ],
+      "type": "string"
+    },
+    "event_kind": {
+      "enum": [
+        "tx-arrival",
+        "proof-ready",
+        "verify-ready",
+        "block-slot",
+        "chain-event-ready",
+        "replay-input"
+      ],
+      "type": "string"
+    },
+    "label": {
+      "type": "string"
+    },
+    "privacy_class": {
+      "const": "stream-metrics",
+      "type": "string"
+    },
+    "scenario": {
+      "type": "string"
+    },
+    "sequence": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "slot": {
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "tx_index": {
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "user_index": {
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "workload": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "privacy_class",
+    "scenario",
+    "workload",
+    "event_kind",
+    "sequence",
+    "at_ms",
+    "slot",
+    "label",
+    "user_index",
+    "tx_index",
+    "block_number",
+    "consumed",
+    "consumed_transition"
+  ],
+  "title": "GhostPool harness evidence/workload_events.jsonl",
+  "type": "object"
+}

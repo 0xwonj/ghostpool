@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "anchor_block_hash": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "anchor_block_number": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "block_number": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "candidate_sequence": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "candidate_status": {
+      "enum": [
+        "exposed",
+        "selected",
+        "deferred"
+      ],
+      "type": "string"
+    },
+    "ciphertext_commitment": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "filter_reason": {
+      "anyOf": [
+        {
+          "enum": [
+            "builder-capacity",
+            "builder-policy-none"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "gas_limit": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "max_fee_per_gas": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "max_priority_fee_per_gas": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "nullifier": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "payload_commitment": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "privacy_class": {
+      "const": "builder-visible-simulation",
+      "type": "string"
+    },
+    "tx_commit": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "privacy_class",
+    "block_number",
+    "nullifier",
+    "tx_commit",
+    "ciphertext_commitment",
+    "payload_commitment",
+    "anchor_block_number",
+    "anchor_block_hash",
+    "gas_limit",
+    "max_fee_per_gas",
+    "max_priority_fee_per_gas",
+    "candidate_sequence",
+    "candidate_status",
+    "filter_reason"
+  ],
+  "title": "GhostPool harness evidence/inclusion_candidates.jsonl",
+  "type": "object"
+}

@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "manifest_hash": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "proof": {
+      "additionalProperties": true,
+      "properties": {
+        "data": {
+          "items": {
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "size_hint": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "data",
+        "size_hint"
+      ],
+      "type": "object"
+    },
+    "proof_size_bytes": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "public_input_hash": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "public_inputs": {
+      "additionalProperties": true,
+      "properties": {
+        "anchor": {
+          "additionalProperties": true,
+          "properties": {
+            "base_fee_per_gas": {
+              "pattern": "^0x[0-9a-fA-F]+$",
+              "type": "string"
+            },
+            "block_hash": {
+              "pattern": "^0x[0-9a-fA-F]+$",
+              "type": "string"
+            },
+            "block_number": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "state_root": {
+              "pattern": "^0x[0-9a-fA-F]+$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "block_hash",
+            "block_number",
+            "state_root",
+            "base_fee_per_gas"
+          ],
+          "type": "object"
+        },
+        "chain_id": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ciphertext_commitment": {
+          "pattern": "^0x[0-9a-fA-F]+$",
+          "type": "string"
+        },
+        "nullifier": {
+          "pattern": "^0x[0-9a-fA-F]+$",
+          "type": "string"
+        },
+        "payload_commitment": {
+          "pattern": "^0x[0-9a-fA-F]+$",
+          "type": "string"
+        },
+        "protocol_hash": {
+          "pattern": "^0x[0-9a-fA-F]+$",
+          "type": "string"
+        },
+        "protocol_version": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "public_meta_commitment": {
+          "pattern": "^0x[0-9a-fA-F]+$",
+          "type": "string"
+        },
+        "tx_commit": {
+          "pattern": "^0x[0-9a-fA-F]+$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "nullifier",
+        "payload_commitment",
+        "ciphertext_commitment",
+        "public_meta_commitment",
+        "tx_commit",
+        "anchor",
+        "chain_id",
+        "protocol_hash",
+        "protocol_version"
+      ],
+      "type": "object"
+    },
+    "sample_index": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "schema_version": {
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "sample_index",
+    "manifest_hash",
+    "public_input_hash",
+    "proof",
+    "public_inputs",
+    "proof_size_bytes"
+  ],
+  "title": "GhostPool harness calibration/proof-corpus.jsonl",
+  "type": "object"
+}

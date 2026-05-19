@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "block_number": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "phase": {
+      "enum": [
+        "prepare",
+        "submit",
+        "opening",
+        "replay-input"
+      ],
+      "type": "string"
+    },
+    "privacy_class": {
+      "const": "restricted-diagnostic",
+      "type": "string"
+    },
+    "reason": {
+      "type": "string"
+    },
+    "slot": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "status": {
+      "enum": [
+        "expected-failure",
+        "invariant-failure"
+      ],
+      "type": "string"
+    },
+    "user_label": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "privacy_class",
+    "block_number",
+    "slot",
+    "phase",
+    "status",
+    "reason"
+  ],
+  "title": "GhostPool harness evidence/errors.jsonl",
+  "type": "object"
+}

@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "admitted_block_number": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "anchor": {
+      "additionalProperties": true,
+      "properties": {
+        "base_fee_per_gas": {
+          "pattern": "^0x[0-9a-fA-F]+$",
+          "type": "string"
+        },
+        "block_hash": {
+          "pattern": "^0x[0-9a-fA-F]+$",
+          "type": "string"
+        },
+        "block_number": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state_root": {
+          "pattern": "^0x[0-9a-fA-F]+$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "block_hash",
+        "block_number",
+        "state_root",
+        "base_fee_per_gas"
+      ],
+      "type": "object"
+    },
+    "nullifier": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "opened_block_number": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "payload_hash": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "payload_len": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "phase": {
+      "type": "string"
+    },
+    "privacy_class": {
+      "const": "restricted-diagnostic",
+      "type": "string"
+    },
+    "tx_commit": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "privacy_class",
+    "phase",
+    "nullifier",
+    "tx_commit",
+    "payload_len",
+    "payload_hash",
+    "anchor",
+    "admitted_block_number",
+    "opened_block_number"
+  ],
+  "title": "GhostPool harness evidence/opened_payload_diagnostics.jsonl",
+  "type": "object"
+}

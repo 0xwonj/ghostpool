@@ -1,0 +1,6 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GhostPool harness metrics/metrics.csv",
+  "type": "string",
+  "x-csv-header": "run_id,name,unit,value,dimensions"
+}

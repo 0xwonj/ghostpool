@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "elapsed_ns": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "label": {
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "ok"
+      ],
+      "type": "string"
+    },
+    "step_id": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "step_id",
+    "label",
+    "elapsed_ns",
+    "status"
+  ],
+  "title": "GhostPool harness steps.jsonl",
+  "type": "object"
+}

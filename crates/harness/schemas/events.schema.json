@@ -1,0 +1,498 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "base_fee_per_gas": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "block_hash": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "block_number": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "confirmed_artifacts": {
+      "items": {
+        "additionalProperties": true,
+        "properties": {
+          "admission_domain_id": {
+            "pattern": "^0x[0-9a-fA-F]+$",
+            "type": "string"
+          },
+          "chain_id": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "commitment_suite_id": {
+            "items": {
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "gamma_sec1": {
+            "anyOf": [
+              {
+                "pattern": "^0x[0-9a-fA-F]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nullifier_h2c_suite_id": {
+            "items": {
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "nullifier_index": {
+            "pattern": "^0x[0-9a-fA-F]+$",
+            "type": "string"
+          },
+          "plaintext_certificate_hash": {
+            "anyOf": [
+              {
+                "pattern": "^0x[0-9a-fA-F]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "protocol_version": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "source_kind": {
+            "type": "string"
+          },
+          "source_tx_hash": {
+            "anyOf": [
+              {
+                "pattern": "^0x[0-9a-fA-F]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tx_commit": {
+            "anyOf": [
+              {
+                "pattern": "^0x[0-9a-fA-F]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "protocol_version",
+          "chain_id",
+          "admission_domain_id",
+          "commitment_suite_id",
+          "nullifier_h2c_suite_id",
+          "nullifier_index",
+          "source_kind",
+          "source_tx_hash",
+          "tx_commit",
+          "gamma_sec1",
+          "plaintext_certificate_hash"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "confirmed_nullifier_count": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "confirmed_nullifiers": {
+      "items": {
+        "pattern": "^0x[0-9a-fA-F]+$",
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "cursor": {
+      "type": "string"
+    },
+    "event_kind": {
+      "enum": [
+        "new-block",
+        "reorg"
+      ],
+      "type": "string"
+    },
+    "observed_at_unix_ms": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "parent_hash": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "reorg_added": {
+      "items": {
+        "additionalProperties": true,
+        "properties": {
+          "base_fee_per_gas": {
+            "pattern": "^0x[0-9a-fA-F]+$",
+            "type": "string"
+          },
+          "block_hash": {
+            "pattern": "^0x[0-9a-fA-F]+$",
+            "type": "string"
+          },
+          "block_number": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "confirmed_artifacts": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "admission_domain_id": {
+                  "pattern": "^0x[0-9a-fA-F]+$",
+                  "type": "string"
+                },
+                "chain_id": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "commitment_suite_id": {
+                  "items": {
+                    "maximum": 255,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "gamma_sec1": {
+                  "anyOf": [
+                    {
+                      "pattern": "^0x[0-9a-fA-F]+$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "nullifier_h2c_suite_id": {
+                  "items": {
+                    "maximum": 255,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "nullifier_index": {
+                  "pattern": "^0x[0-9a-fA-F]+$",
+                  "type": "string"
+                },
+                "plaintext_certificate_hash": {
+                  "anyOf": [
+                    {
+                      "pattern": "^0x[0-9a-fA-F]+$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "protocol_version": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "source_kind": {
+                  "type": "string"
+                },
+                "source_tx_hash": {
+                  "anyOf": [
+                    {
+                      "pattern": "^0x[0-9a-fA-F]+$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "tx_commit": {
+                  "anyOf": [
+                    {
+                      "pattern": "^0x[0-9a-fA-F]+$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "protocol_version",
+                "chain_id",
+                "admission_domain_id",
+                "commitment_suite_id",
+                "nullifier_h2c_suite_id",
+                "nullifier_index",
+                "source_kind",
+                "source_tx_hash",
+                "tx_commit",
+                "gamma_sec1",
+                "plaintext_certificate_hash"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "confirmed_nullifier_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "confirmed_nullifiers": {
+            "items": {
+              "pattern": "^0x[0-9a-fA-F]+$",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "parent_hash": {
+            "pattern": "^0x[0-9a-fA-F]+$",
+            "type": "string"
+          },
+          "state_root": {
+            "pattern": "^0x[0-9a-fA-F]+$",
+            "type": "string"
+          },
+          "timestamp": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "block_number",
+          "block_hash",
+          "parent_hash",
+          "state_root",
+          "timestamp",
+          "base_fee_per_gas",
+          "confirmed_nullifier_count",
+          "confirmed_nullifiers",
+          "confirmed_artifacts"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "reorg_removed": {
+      "items": {
+        "additionalProperties": true,
+        "properties": {
+          "base_fee_per_gas": {
+            "pattern": "^0x[0-9a-fA-F]+$",
+            "type": "string"
+          },
+          "block_hash": {
+            "pattern": "^0x[0-9a-fA-F]+$",
+            "type": "string"
+          },
+          "block_number": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "confirmed_artifacts": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "admission_domain_id": {
+                  "pattern": "^0x[0-9a-fA-F]+$",
+                  "type": "string"
+                },
+                "chain_id": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "commitment_suite_id": {
+                  "items": {
+                    "maximum": 255,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "gamma_sec1": {
+                  "anyOf": [
+                    {
+                      "pattern": "^0x[0-9a-fA-F]+$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "nullifier_h2c_suite_id": {
+                  "items": {
+                    "maximum": 255,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "nullifier_index": {
+                  "pattern": "^0x[0-9a-fA-F]+$",
+                  "type": "string"
+                },
+                "plaintext_certificate_hash": {
+                  "anyOf": [
+                    {
+                      "pattern": "^0x[0-9a-fA-F]+$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "protocol_version": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "source_kind": {
+                  "type": "string"
+                },
+                "source_tx_hash": {
+                  "anyOf": [
+                    {
+                      "pattern": "^0x[0-9a-fA-F]+$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "tx_commit": {
+                  "anyOf": [
+                    {
+                      "pattern": "^0x[0-9a-fA-F]+$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "protocol_version",
+                "chain_id",
+                "admission_domain_id",
+                "commitment_suite_id",
+                "nullifier_h2c_suite_id",
+                "nullifier_index",
+                "source_kind",
+                "source_tx_hash",
+                "tx_commit",
+                "gamma_sec1",
+                "plaintext_certificate_hash"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "confirmed_nullifier_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "confirmed_nullifiers": {
+            "items": {
+              "pattern": "^0x[0-9a-fA-F]+$",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "parent_hash": {
+            "pattern": "^0x[0-9a-fA-F]+$",
+            "type": "string"
+          },
+          "state_root": {
+            "pattern": "^0x[0-9a-fA-F]+$",
+            "type": "string"
+          },
+          "timestamp": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "block_number",
+          "block_hash",
+          "parent_hash",
+          "state_root",
+          "timestamp",
+          "base_fee_per_gas",
+          "confirmed_nullifier_count",
+          "confirmed_nullifiers",
+          "confirmed_artifacts"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "reorg_split_block": {
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "source": {
+      "type": "string"
+    },
+    "state_root": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "timestamp": {
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "event_kind",
+    "source",
+    "cursor",
+    "observed_at_unix_ms",
+    "block_number",
+    "block_hash",
+    "parent_hash",
+    "state_root",
+    "timestamp",
+    "base_fee_per_gas",
+    "confirmed_nullifier_count",
+    "confirmed_nullifiers",
+    "confirmed_artifacts",
+    "reorg_split_block",
+    "reorg_removed",
+    "reorg_added"
+  ],
+  "title": "GhostPool harness evidence/events.jsonl",
+  "type": "object"
+}

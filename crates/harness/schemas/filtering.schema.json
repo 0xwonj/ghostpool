@@ -1,0 +1,160 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "candidate_count_after": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "candidate_count_before": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "confirmation_block_hash": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "confirmation_block_number": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "confirmed_artifacts": {
+      "items": {
+        "additionalProperties": true,
+        "properties": {
+          "admission_domain_id": {
+            "pattern": "^0x[0-9a-fA-F]+$",
+            "type": "string"
+          },
+          "chain_id": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "commitment_suite_id": {
+            "items": {
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "gamma_sec1": {
+            "anyOf": [
+              {
+                "pattern": "^0x[0-9a-fA-F]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nullifier_h2c_suite_id": {
+            "items": {
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "nullifier_index": {
+            "pattern": "^0x[0-9a-fA-F]+$",
+            "type": "string"
+          },
+          "plaintext_certificate_hash": {
+            "anyOf": [
+              {
+                "pattern": "^0x[0-9a-fA-F]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "protocol_version": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "source_kind": {
+            "type": "string"
+          },
+          "source_tx_hash": {
+            "anyOf": [
+              {
+                "pattern": "^0x[0-9a-fA-F]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tx_commit": {
+            "anyOf": [
+              {
+                "pattern": "^0x[0-9a-fA-F]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "protocol_version",
+          "chain_id",
+          "admission_domain_id",
+          "commitment_suite_id",
+          "nullifier_h2c_suite_id",
+          "nullifier_index",
+          "source_kind",
+          "source_tx_hash",
+          "tx_commit",
+          "gamma_sec1",
+          "plaintext_certificate_hash"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "pool_size_after": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "pool_size_before": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "privacy_class": {
+      "const": "stream-metrics",
+      "type": "string"
+    },
+    "source": {
+      "enum": [
+        "local-synthetic",
+        "recorded",
+        "reth-canonical-header-observation",
+        "reth-live-submit",
+        "external-or-none",
+        "local-synthetic-retention-injection",
+        "adversarial-negative-workload"
+      ],
+      "type": "string"
+    }
+  },
+  "required": [
+    "privacy_class",
+    "source",
+    "confirmation_block_number",
+    "confirmation_block_hash",
+    "confirmed_artifacts",
+    "candidate_count_before",
+    "candidate_count_after",
+    "pool_size_before",
+    "pool_size_after"
+  ],
+  "title": "GhostPool harness evidence/filtering.jsonl",
+  "type": "object"
+}

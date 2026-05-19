@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "reports": {
+      "items": {
+        "additionalProperties": true,
+        "properties": {
+          "scenario": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "completed"
+            ],
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "elapsed_ns": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "ok"
+                  ],
+                  "type": "string"
+                },
+                "step_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "step_id",
+                "label",
+                "elapsed_ns",
+                "status"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "workload": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "scenario",
+          "workload",
+          "status",
+          "steps"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "runs": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "successful_runs": {
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "runs",
+    "successful_runs",
+    "reports"
+  ],
+  "title": "GhostPool harness summary.json",
+  "type": "object"
+}

@@ -15,8 +15,9 @@ use ghostpool_crypto::SigningScalar;
 use ghostpool_primitives::{ChainAnchor, DomainBinding};
 
 use crate::{
-    BackendCapabilities, ChainBackendKind, GeneratedEip1559TxSource, HarnessBackend, HarnessError,
-    HarnessResult, HarnessUser, SharedSignerWitnessProvider, SharedWitnessProvider,
+    BackendCapabilities, ChainBackendKind, GeneratedEip1559TxConfig, GeneratedEip1559TxSource,
+    HarnessBackend, HarnessError, HarnessResult, HarnessUser, SharedSignerWitnessProvider,
+    SharedWitnessProvider,
 };
 
 /// Local user seed included in the synthetic chain state.
@@ -30,6 +31,8 @@ pub struct LocalUserSpec {
     pub nonce: u64,
     /// Account balance at the snapshot block.
     pub balance: U256,
+    /// Generated transaction source configuration for this user.
+    pub tx_source_config: GeneratedEip1559TxConfig,
 }
 
 impl LocalUserSpec {
@@ -40,6 +43,7 @@ impl LocalUserSpec {
             secret,
             nonce,
             balance,
+            tx_source_config: GeneratedEip1559TxConfig::default(),
         }
     }
 
@@ -47,6 +51,26 @@ impl LocalUserSpec {
     pub fn address(&self) -> Address {
         self.secret.ethereum_address()
     }
+
+    /// Override the generated transaction source configuration.
+    pub fn with_tx_source_config(mut self, config: GeneratedEip1559TxConfig) -> Self {
+        self.tx_source_config = config;
+        self
+    }
+}
+
+/// Deterministically derive the generated harness user signing scalar for `user-{index}`.
+///
+/// The encoding preserves the original one-byte test keys for small indices
+/// while allowing paper-scale generated populations.
+pub fn generated_user_signing_scalar(index: usize) -> HarnessResult<SigningScalar> {
+    let value = u64::try_from(index)
+        .ok()
+        .and_then(|index| index.checked_add(7))
+        .ok_or_else(|| HarnessError::InvalidConfig("too many generated users".into()))?;
+    let mut secret = [0u8; 32];
+    secret[24..].copy_from_slice(&value.to_be_bytes());
+    SigningScalar::from_bytes(secret).map_err(HarnessError::from)
 }
 
 /// Harness backend backed by local synthetic chain state.
@@ -185,18 +209,57 @@ impl LocalEnv {
         }
         let mut specs = Vec::with_capacity(user_count);
         for index in 0..user_count {
-            let mut secret = [0u8; 32];
-            secret[31] = (index + 7)
-                .try_into()
-                .map_err(|_| HarnessError::InvalidConfig("too many generated users".into()))?;
             specs.push(LocalUserSpec::new(
                 format!("user-{index}"),
-                SigningScalar::from_bytes(secret)?,
+                generated_user_signing_scalar(index)?,
                 7,
                 U256::from(1_000_000_000u64),
             ));
         }
 
+        Self::with_user_specs_txs_and_history(domain, specs, txs_per_user, history_depth)
+    }
+
+    /// Create a generated local environment with per-user tx-source configs.
+    pub fn with_generated_user_tx_configs(
+        domain: DomainBinding,
+        configs: Vec<GeneratedEip1559TxConfig>,
+        txs_per_user: usize,
+        history_depth: u64,
+    ) -> HarnessResult<Self> {
+        if configs.is_empty() {
+            return Err(HarnessError::InvalidConfig(
+                "local environment requires at least one user".into(),
+            ));
+        }
+        let mut specs = Vec::with_capacity(configs.len());
+        for (index, config) in configs.into_iter().enumerate() {
+            specs.push(
+                LocalUserSpec::new(
+                    format!("user-{index}"),
+                    generated_user_signing_scalar(index)?,
+                    7,
+                    U256::from(1_000_000_000u64),
+                )
+                .with_tx_source_config(config),
+            );
+        }
+
+        Self::with_user_specs_txs_and_history(domain, specs, txs_per_user, history_depth)
+    }
+
+    /// Create a local environment from explicit user specs.
+    pub fn with_user_specs_txs_and_history(
+        domain: DomainBinding,
+        specs: Vec<LocalUserSpec>,
+        txs_per_user: usize,
+        history_depth: u64,
+    ) -> HarnessResult<Self> {
+        if specs.is_empty() {
+            return Err(HarnessError::InvalidConfig(
+                "local environment requires at least one user".into(),
+            ));
+        }
         let mut builder =
             LocalSyntheticSnapshotBuilder::new(domain.chain_id).history_depth(history_depth);
         for spec in specs.iter().cloned() {
@@ -214,12 +277,14 @@ impl LocalEnv {
             .into_iter()
             .map(|spec| {
                 let address = spec.address();
+                let tx_source_config = spec.tx_source_config.clone();
                 HarnessUser::new(
                     spec.label,
                     address,
-                    Box::new(GeneratedEip1559TxSource::for_user(
+                    Box::new(GeneratedEip1559TxSource::for_user_with_config(
                         spec.secret.clone(),
                         txs_per_user,
+                        tx_source_config,
                     )),
                     SharedSignerWitnessProvider::new(Arc::new(InMemorySignerWitnessProvider::new(
                         domain.chain_id,

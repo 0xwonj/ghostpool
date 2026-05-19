@@ -1,0 +1,6 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GhostPool harness plots/pool-timeseries.csv",
+  "type": "string",
+  "x-csv-header": "block_number,verified_count,candidate_count,submitted_count,included_count,confirmed_count,rejected_count,expired_count,replacement_count"
+}

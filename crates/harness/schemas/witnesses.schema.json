@@ -1,0 +1,171 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "nullifier": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "privacy_class": {
+      "const": "restricted-diagnostic",
+      "type": "string"
+    },
+    "prover_report": {
+      "additionalProperties": true,
+      "properties": {
+        "backend_kind": {
+          "enum": [
+            "Fixture",
+            "Native",
+            "Sp1",
+            "Risc0"
+          ],
+          "type": "string"
+        },
+        "manifest_hash": {
+          "pattern": "^0x[0-9a-fA-F]+$",
+          "type": "string"
+        },
+        "privacy_profile": {
+          "additionalProperties": true,
+          "properties": {
+            "local_prover": {
+              "type": "boolean"
+            },
+            "remote_witness_disclosure": {
+              "type": "boolean"
+            },
+            "witness_disclosure": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "local_prover",
+            "remote_witness_disclosure",
+            "witness_disclosure"
+          ],
+          "type": "object"
+        },
+        "proof_mode": {
+          "enum": [
+            "Fixture",
+            "NativeReference",
+            "Sp1Core",
+            "Sp1Compressed",
+            "Sp1Groth16",
+            "Sp1Plonk",
+            "Risc0Composite",
+            "Risc0Succinct",
+            "Risc0Groth16",
+            "Risc0DevFake"
+          ],
+          "type": "string"
+        },
+        "proof_size_bytes": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "protocol_hash": {
+          "pattern": "^0x[0-9a-fA-F]+$",
+          "type": "string"
+        },
+        "proving_time": {
+          "additionalProperties": true,
+          "properties": {
+            "nanos": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "secs": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "secs",
+            "nanos"
+          ],
+          "type": "object"
+        },
+        "public_input_hash": {
+          "pattern": "^0x[0-9a-fA-F]+$",
+          "type": "string"
+        },
+        "warnings": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "backend_kind",
+        "proof_mode",
+        "manifest_hash",
+        "protocol_hash",
+        "public_input_hash",
+        "proof_size_bytes",
+        "proving_time",
+        "privacy_profile",
+        "warnings"
+      ],
+      "type": "object"
+    },
+    "user_label": {
+      "type": "string"
+    },
+    "witness_report": {
+      "additionalProperties": true,
+      "properties": {
+        "address_disclosed": {
+          "type": "boolean"
+        },
+        "chain_id": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "disclosure": {
+          "type": "string"
+        },
+        "exact_block_hash": {
+          "pattern": "^0x[0-9a-fA-F]+$",
+          "type": "string"
+        },
+        "nonce_disclosed": {
+          "type": "boolean"
+        },
+        "provider_kind": {
+          "enum": [
+            "Mock",
+            "LocalSynthetic",
+            "JsonRpc",
+            "Reth"
+          ],
+          "type": "string"
+        },
+        "remote_endpoint_used": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "provider_kind",
+        "exact_block_hash",
+        "chain_id",
+        "address_disclosed",
+        "nonce_disclosed",
+        "remote_endpoint_used",
+        "disclosure"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "privacy_class",
+    "user_label",
+    "nullifier",
+    "witness_report",
+    "prover_report"
+  ],
+  "title": "GhostPool harness evidence/witnesses.jsonl",
+  "type": "object"
+}

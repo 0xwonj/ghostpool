@@ -1,0 +1,562 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "claims": {
+      "items": {
+        "additionalProperties": true,
+        "properties": {
+          "claim": {
+            "type": "string"
+          },
+          "evidence_label": {
+            "type": "string"
+          },
+          "limitation": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "claim",
+          "evidence_label",
+          "limitation"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "code_revision": {
+      "type": "string"
+    },
+    "command_line": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "dirty_worktree": {
+      "type": "boolean"
+    },
+    "feature_flags": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "generated_at_unix_ms": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "host": {
+      "additionalProperties": true,
+      "properties": {
+        "cpu_model": {
+          "type": "string"
+        },
+        "os": {
+          "type": "string"
+        },
+        "rustc": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "rustc",
+        "os",
+        "cpu_model"
+      ],
+      "type": "object"
+    },
+    "package": {
+      "type": "string"
+    },
+    "run": {
+      "additionalProperties": true,
+      "properties": {
+        "artifact_mode": {
+          "enum": [
+            "full",
+            "summary"
+          ],
+          "type": "string"
+        },
+        "admission_domain_id": {
+          "pattern": "^0x[0-9a-fA-F]+$",
+          "type": "string"
+        },
+        "backend_capabilities": {
+          "additionalProperties": true,
+          "properties": {
+            "chain_events": {
+              "type": "boolean"
+            },
+            "confirmed_nullifier_events": {
+              "type": "boolean"
+            },
+            "exact_block_witnesses": {
+              "type": "boolean"
+            },
+            "live_submission_transport": {
+              "type": "boolean"
+            },
+            "local_projection_appender": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "chain_events",
+            "exact_block_witnesses",
+            "live_submission_transport",
+            "local_projection_appender",
+            "confirmed_nullifier_events"
+          ],
+          "type": "object"
+        },
+        "calibration_model": {
+          "anyOf": [
+            {
+              "enum": [
+                "logical-delay",
+                "proof-corpus-replay"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "calibration_source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "chain_backend": {
+          "enum": [
+            "local-synthetic",
+            "recorded",
+            "json-rpc",
+            "reth"
+          ],
+          "type": "string"
+        },
+        "chain_backend_kind": {
+          "enum": [
+            "local-synthetic",
+            "recorded",
+            "json-rpc",
+            "reth"
+          ],
+          "type": "string"
+        },
+        "chain_id": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "commitment_suite_id": {
+          "items": {
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "confirmation_source": {
+          "enum": [
+            "local-synthetic",
+            "recorded",
+            "external-or-none",
+            "reth-canonical-header-observation",
+            "reth-live-submit",
+            "local-synthetic-retention-reorg"
+          ],
+          "type": "string"
+        },
+        "encryption_binding_suite_id": {
+          "items": {
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "event_source": {
+          "type": "string"
+        },
+        "nullifier_h2c_suite_id": {
+          "items": {
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "opening_source": {
+          "enum": [
+            "none",
+            "diagnostic-invalid-opening"
+          ],
+          "type": "string"
+        },
+        "profile": {
+          "enum": [
+            "evidence",
+            "evaluation"
+          ],
+          "type": "string"
+        },
+        "proof_backend": {
+          "enum": [
+            "insecure-native",
+            "sp1-compressed"
+          ],
+          "type": "string"
+        },
+        "proof_backend_kind": {
+          "enum": [
+            "Fixture",
+            "Native",
+            "Sp1",
+            "Risc0"
+          ],
+          "type": "string"
+        },
+        "proof_corpus_binding": {
+          "anyOf": [
+            {
+              "enum": [
+                "manifest-hash+public-input-hash"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "proof_corpus_hash": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "proof_corpus_sampling": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "proof_corpus_size": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "proof_manifest_hash": {
+          "pattern": "^0x[0-9a-fA-F]+$",
+          "type": "string"
+        },
+        "proof_mode": {
+          "enum": [
+            "Fixture",
+            "NativeReference",
+            "Sp1Core",
+            "Sp1Compressed",
+            "Sp1Groth16",
+            "Sp1Plonk",
+            "Risc0Composite",
+            "Risc0Succinct",
+            "Risc0Groth16",
+            "Risc0DevFake"
+          ],
+          "type": "string"
+        },
+        "protocol_version": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "prover_mode": {
+          "enum": [
+            "fixture",
+            "calibrated",
+            "real"
+          ],
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "scenario": {
+          "type": "string"
+        },
+        "stream_config": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "anchor_confirmations": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "arrival_model": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "deterministic-interval",
+                        "poisson",
+                        "bursty",
+                        "trace"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "arrival_rate_tps": {
+                  "anyOf": [
+                    {
+                      "pattern": "^(?:0*[1-9][0-9]*|0*\\.[0-9]*[1-9][0-9]*|[0-9]+\\.[0-9]*[1-9][0-9]*)$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "base_fee_policy": {
+                  "enum": [
+                    "constant",
+                    "schedule"
+                  ],
+                  "type": "string"
+                },
+                "block_time_ms": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "block_time_secs": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "blocks": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "builder_capacity": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "clock": {
+                  "enum": [
+                    "virtual",
+                    "realtime"
+                  ],
+                  "type": "string"
+                },
+                "inclusion_policy": {
+                  "enum": [
+                    "fifo",
+                    "fee-desc",
+                    "none",
+                    "adversarial-negative-control",
+                    "retention-reorg"
+                  ],
+                  "type": "string"
+                },
+                "max_in_flight_per_user": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "max_pool_size": {
+                  "minimum": 1,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "opening_policy": {
+                  "enum": [
+                    "none",
+                    "invalid-payload-mix"
+                  ],
+                  "type": "string"
+                },
+                "seed": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "state_projection": {
+                  "enum": [
+                    "nonce-only",
+                    "retention-reorg-no-projection",
+                    "adversarial-no-projection"
+                  ],
+                  "type": "string"
+                },
+                "txs_per_block": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "verify_workers": {
+                  "minimum": 1,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "workload_mix": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "valid-fresh",
+                        "stale-anchor",
+                        "duplicate-nullifier",
+                        "invalid-proof",
+                        "replacement",
+                        "underpriced",
+                        "malformed-ciphertext",
+                        "confirmed-nullifier-resubmission",
+                        "valid-fresh-e2e-latency"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "pattern": "^confirmed-nullifier-reorg-readmit:batch-[1-9][0-9]*:horizon-[1-9][0-9]*:depth-[1-9][0-9]*$",
+                      "type": "string"
+                    },
+                    {
+                      "pattern": "^invalid-opening\\+duplicate-nullifier(?:(?:\\+malformed-ciphertext\\+invalid-proof\\+honest-underpriced\\+forged-underpriced\\+stale-anchor))?:rounds-[1-9][0-9]*:controls-[1-9][0-9]*$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "blocks",
+                "txs_per_block",
+                "builder_capacity",
+                "max_in_flight_per_user",
+                "inclusion_policy",
+                "clock",
+                "block_time_secs",
+                "block_time_ms",
+                "state_projection",
+                "opening_policy",
+                "anchor_confirmations",
+                "base_fee_policy",
+                "seed"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tx_source": {
+          "type": "string"
+        },
+        "users": {
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "address": {
+                "pattern": "^0x[0-9a-fA-F]{40}$",
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "nonce_plan": {
+                "type": "string"
+              },
+              "privacy_class": {
+                "const": "restricted-diagnostic",
+                "type": "string"
+              },
+              "tx_source": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "privacy_class",
+              "label",
+              "address",
+              "tx_source",
+              "nonce_plan"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "verifier_mode": {
+          "enum": [
+            "fixture",
+            "calibrated",
+            "real"
+          ],
+          "type": "string"
+        },
+        "workload": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id",
+        "scenario",
+        "profile",
+        "artifact_mode",
+        "workload",
+        "chain_backend",
+        "chain_backend_kind",
+        "backend_capabilities",
+        "event_source",
+        "tx_source",
+        "prover_mode",
+        "verifier_mode",
+        "proof_backend",
+        "opening_source",
+        "confirmation_source",
+        "chain_id",
+        "protocol_version",
+        "admission_domain_id",
+        "proof_manifest_hash",
+        "proof_backend_kind",
+        "proof_mode",
+        "commitment_suite_id",
+        "nullifier_h2c_suite_id",
+        "encryption_binding_suite_id",
+        "users"
+      ],
+      "type": "object"
+    },
+    "schema_version": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "target": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "generated_at_unix_ms",
+    "code_revision",
+    "dirty_worktree",
+    "command_line",
+    "package",
+    "target",
+    "host",
+    "run",
+    "claims"
+  ],
+  "title": "GhostPool harness manifest.json",
+  "type": "object"
+}

@@ -12,6 +12,7 @@ use ghostpool_primitives::{DomainBinding, NullifierIndex, TxCommit};
 
 use crate::{
     HarnessBackend, HarnessError, HarnessLeafProver, HarnessResult, HarnessUser, LifecycleRecorder,
+    ProofCostController, VerifierQueueMeasurement, VerifierQueueMonitor, VerifierQueueSnapshot,
 };
 
 /// Harness run configuration shared by scenarios.
@@ -21,6 +22,12 @@ pub struct HarnessRunConfig {
     pub anchor_policy: AnchorPolicy,
     /// Validator-side pool configuration.
     pub pool_config: PoolConfig,
+    /// Verifier cost behavior.
+    pub verifier_cost: ProofCostController,
+    /// Optional measured verifier-worker queue.
+    pub verifier_queue: Option<VerifierQueueMonitor>,
+    /// Whether restricted replay-input records should be collected.
+    pub record_replay_inputs: bool,
 }
 
 impl Default for HarnessRunConfig {
@@ -32,6 +39,9 @@ impl Default for HarnessRunConfig {
                 ..PoolConfig::default()
             }
             .with_insecure_test_backends(),
+            verifier_cost: ProofCostController::default(),
+            verifier_queue: None,
+            record_replay_inputs: true,
         }
     }
 }
@@ -47,7 +57,7 @@ pub struct HarnessRuntime {
     /// Shared observed canonical chain view.
     pub chain_view: Arc<ChainView>,
     /// Validator-side pool bound to `chain_view`.
-    pub pool: GhostPool,
+    pub pool: Arc<GhostPool>,
     /// Leaf prover selected for user client preparation.
     pub prover: HarnessLeafProver,
     /// User-client boundaries.
@@ -67,13 +77,18 @@ impl HarnessRuntime {
     ) -> HarnessResult<Self> {
         let event_source = backend.chain_event_source()?;
         let chain_view = Arc::new(ChainView::new());
-        let verifier = prover.verifier()?;
-        let pool = GhostPool::new(
+        let verifier = config.verifier_cost.wrap_verifier(prover.verifier()?)?;
+        let verifier = if let Some(queue) = &config.verifier_queue {
+            queue.wrap_verifier(verifier)
+        } else {
+            verifier
+        };
+        let pool = Arc::new(GhostPool::new(
             config.pool_config.clone(),
             backend.domain(),
             chain_view.clone(),
             verifier,
-        )?;
+        )?);
         Ok(Self {
             config,
             backend,
@@ -139,6 +154,23 @@ impl HarnessRuntime {
         self.pool
             .encrypted_inclusion_candidates()
             .map_err(Into::into)
+    }
+
+    /// Snapshot the measured verifier queue when enabled.
+    pub fn verifier_queue_snapshot(&self) -> Option<VerifierQueueSnapshot> {
+        self.config
+            .verifier_queue
+            .as_ref()
+            .map(VerifierQueueMonitor::snapshot)
+    }
+
+    /// Drain completed verifier queue measurements when queue monitoring is enabled.
+    pub fn drain_verifier_queue_measurements(&self) -> Vec<VerifierQueueMeasurement> {
+        self.config
+            .verifier_queue
+            .as_ref()
+            .map(VerifierQueueMonitor::drain_measurements)
+            .unwrap_or_default()
     }
 
     /// Remove pool entries whose anchors have aged out of the current chain window.

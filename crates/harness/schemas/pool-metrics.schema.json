@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "block_number": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "candidate_count": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "confirmed_applied_count": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "expired_count": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "opened_valid_count": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "privacy_class": {
+      "const": "stream-metrics",
+      "type": "string"
+    },
+    "rejected_count": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "replacement_count": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "verifier_queue": {
+      "additionalProperties": true,
+      "properties": {
+        "active_current": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "completed": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "last_queue_wait_ns": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "last_service_ns": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_active": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_queued": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "queued_current": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "submitted": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "total_queue_wait_ns": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "total_service_ns": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "workers": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "workers",
+        "submitted",
+        "completed",
+        "queued_current",
+        "active_current",
+        "max_queued",
+        "max_active",
+        "total_queue_wait_ns",
+        "total_service_ns",
+        "last_queue_wait_ns",
+        "last_service_ns"
+      ],
+      "type": "object"
+    },
+    "verified_count": {
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "privacy_class",
+    "block_number",
+    "verified_count",
+    "candidate_count",
+    "opened_valid_count",
+    "confirmed_applied_count",
+    "rejected_count",
+    "expired_count",
+    "replacement_count"
+  ],
+  "title": "GhostPool harness evidence/pool_metrics.jsonl",
+  "type": "object"
+}

@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "artifact_hash": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "backend": {
+      "enum": [
+        "insecure-native",
+        "sp1-compressed"
+      ],
+      "type": "string"
+    },
+    "concurrency": {
+      "minimum": 1,
+      "type": "integer"
+    },
+    "kind": {
+      "const": "verifier",
+      "type": "string"
+    },
+    "latency_ns": {
+      "items": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "limitation": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "mode": {
+      "enum": [
+        "fixture",
+        "real"
+      ],
+      "type": "string"
+    },
+    "samples": {
+      "minimum": 1,
+      "type": "integer"
+    },
+    "size_bytes": {
+      "items": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "minItems": 1,
+      "type": "array"
+    }
+  },
+  "required": [
+    "kind",
+    "mode",
+    "backend",
+    "samples",
+    "concurrency",
+    "latency_ns",
+    "size_bytes",
+    "artifact_hash",
+    "limitation"
+  ],
+  "title": "GhostPool harness calibration/verifier-calibration.json",
+  "type": "object"
+}

@@ -1,0 +1,6 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GhostPool harness plots/throughput-windows.csv",
+  "type": "string",
+  "x-csv-header": "window_label,start_block,end_block,block_count,duration_ms,submitted_count,included_count,confirmed_count,submitted_tps,included_tps,confirmed_tps"
+}

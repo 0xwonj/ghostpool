@@ -9,6 +9,7 @@ license.workspace = true
 [features]
 default = []
 json-rpc = ["ghostpool-chain/json-rpc", "ghostpool-client/json-rpc"]
+reth = ["ghostpool-chain/reth"]
 sp1 = [
     "ghostpool-prover-backends/sp1",
     "ghostpool-verifier-backends/sp1",

@@ -1,0 +1,6 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GhostPool harness plots/latency-summary.csv",
+  "type": "string",
+  "x-csv-header": "name,unit,count,min,p50,p90,p95,p99,max,mean,stddev"
+}

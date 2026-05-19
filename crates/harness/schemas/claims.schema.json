@@ -1,0 +1,184 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "artifact_mode": {
+      "enum": [
+        "full",
+        "summary"
+      ],
+      "type": "string"
+    },
+    "backend": {
+      "enum": [
+        "local-synthetic",
+        "recorded",
+        "json-rpc",
+        "reth"
+      ],
+      "type": "string"
+    },
+    "builder_surface": {
+      "enum": [
+        "encrypted-candidate-public-metadata-only",
+        "not-claimed"
+      ],
+      "type": "string"
+    },
+    "calibration_model": {
+      "anyOf": [
+        {
+          "enum": [
+            "logical-delay",
+            "proof-corpus-replay"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "calibration_source": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "chain_evidence_label": {
+      "enum": [
+        "local-synthetic",
+        "recorded-replay",
+        "json-rpc-exact-block",
+        "reth-anchor",
+        "reth-live-submit"
+      ],
+      "type": "string"
+    },
+    "client_path_coverage": {
+      "enum": [
+        "real-client-prepare-path",
+        "not-claimed"
+      ],
+      "type": "string"
+    },
+    "event_source": {
+      "type": "string"
+    },
+    "limitations": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "local_synthetic_projection": {
+      "enum": [
+        "not-applicable",
+        "nonce-only",
+        "retention-reorg-no-projection",
+        "adversarial-no-projection"
+      ],
+      "type": "string"
+    },
+    "profile": {
+      "enum": [
+        "evidence",
+        "evaluation"
+      ],
+      "type": "string"
+    },
+    "proof_backend": {
+      "enum": [
+        "insecure-native",
+        "sp1-compressed"
+      ],
+      "type": "string"
+    },
+    "proof_corpus_binding": {
+      "anyOf": [
+        {
+          "enum": [
+            "manifest-hash+public-input-hash"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "proof_corpus_hash": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "proof_corpus_sampling": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "proof_corpus_size": {
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "prover_mode": {
+      "enum": [
+        "fixture",
+        "calibrated",
+        "real"
+      ],
+      "type": "string"
+    },
+    "scenario": {
+      "type": "string"
+    },
+    "unsupported_claims": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "verifier_mode": {
+      "enum": [
+        "fixture",
+        "calibrated",
+        "real"
+      ],
+      "type": "string"
+    },
+    "zk_evidence_label": {
+      "enum": [
+        "fixture-or-reference-only",
+        "calibrated-from-real-artifact",
+        "insecure-native",
+        "sp1-compressed"
+      ],
+      "type": "string"
+    }
+  },
+  "required": [
+    "scenario",
+    "profile",
+    "artifact_mode",
+    "backend",
+    "event_source",
+    "prover_mode",
+    "verifier_mode",
+    "proof_backend",
+    "client_path_coverage",
+    "builder_surface",
+    "chain_evidence_label",
+    "zk_evidence_label",
+    "unsupported_claims",
+    "limitations"
+  ],
+  "title": "GhostPool harness claims.json",
+  "type": "object"
+}
