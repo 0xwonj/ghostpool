@@ -773,6 +773,9 @@ Work:
   incomplete by themselves;
 - emit `summary.csv`, `claims.csv`, `validation.csv`, `figures.csv`, and
   per-figure plot-ready CSV bundles;
+- render admitted figure bundles into deterministic SVG review figures with
+  `scripts/render_paper_figures.py`, keeping the validated CSVs as the source
+  of truth;
 - generate minimal paper evaluation package index and suite coverage summary;
 - ensure every figure can be traced to run IDs and validation status.
 
@@ -781,6 +784,7 @@ Verification:
 ```text
 cargo run -p ghostpool-harness -- aggregate target/eval/<experiment-id>
 cargo run -p ghostpool-harness -- aggregate target/eval/<suite-root> --suite
+python3 scripts/render_paper_figures.py target/eval/<suite-root>/aggregate
 ```
 
 ### Slice P10. Final Acceptance Review

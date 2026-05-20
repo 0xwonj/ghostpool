@@ -181,7 +181,10 @@ support stronger claims than its label allows.
   `paper-package.json`. `figures.csv` keeps every discovered plot source with
   run validation and per-artifact status, while plot-ready figure bundles only
   include sources from validation-passing, paper-usable runs whose plot artifact
-  itself passed validation. Aggregation refuses incompatible
+  itself passed validation. `scripts/render_paper_figures.py` renders those
+  admitted CSV bundles into deterministic SVG review figures plus a
+  `paper-figures/manifest.json` without adding a plotting dependency to the
+  Rust workspace. Aggregation refuses incompatible
   code revisions, dirty-worktree states, scenario/profile/artifact-mode/backend
   /event-source/tx-source/prover/verifier/proof-backend/calibration
   /proof-corpus/chain labels unless `aggregate --suite` is used.
@@ -735,6 +738,7 @@ cargo run -p ghostpool-harness -- aggregate target/eval/e9-envelope-size-paper-p
 cargo run -p ghostpool-harness -- aggregate target/eval/<run-id>
 cargo run -p ghostpool-harness -- aggregate target/eval/<suite-root> --suite
 cargo run -p ghostpool-harness -- aggregate target/eval/<suite-root> --suite --paper-admission strict --require-complete-suite
+python3 scripts/render_paper_figures.py target/eval/<suite-root>/aggregate
 ```
 
 ## Claim Discipline

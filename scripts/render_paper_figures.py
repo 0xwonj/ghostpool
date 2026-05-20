@@ -1,0 +1,506 @@
+#!/usr/bin/env python3
+"""Render deterministic SVG figures from ghostpool-harness aggregate CSVs.
+
+The renderer intentionally uses only the Python standard library. The harness
+owns validation and CSV generation; this script turns already admitted figure
+bundles into reviewable SVG artifacts without adding a plotting runtime to the
+Rust workspace.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import html
+import json
+import math
+import re
+from pathlib import Path
+from statistics import mean
+from typing import Iterable
+
+
+COLORS = {
+    "ink": "#172026",
+    "muted": "#60707a",
+    "grid": "#d6dee3",
+    "axis": "#8a98a2",
+    "green": "#2b8a3e",
+    "amber": "#b7791f",
+    "red": "#c92a2a",
+    "blue": "#1f6feb",
+    "teal": "#0f766e",
+    "violet": "#6f42c1",
+    "orange": "#c05621",
+    "surface": "#f8fafc",
+}
+
+ARRIVAL_ORDER = {
+    "below-capacity": 0,
+    "near-capacity": 1,
+    "above-capacity": 2,
+}
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Render SVG figures from a ghostpool-harness aggregate directory."
+    )
+    parser.add_argument(
+        "aggregate_dir",
+        type=Path,
+        help="Aggregate directory containing paper-package.json and figures/*.csv.",
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Output directory. Defaults to <aggregate_dir>/paper-figures.",
+    )
+    return parser.parse_args()
+
+
+def read_csv(path: Path) -> list[dict[str, str]]:
+    if not path.exists():
+        return []
+    with path.open(newline="", encoding="utf-8") as handle:
+        return list(csv.DictReader(handle))
+
+
+def read_json(path: Path) -> dict:
+    with path.open(encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def esc(value: object) -> str:
+    return html.escape(str(value), quote=True)
+
+
+def as_float(value: str | None, default: float = 0.0) -> float:
+    if value is None or value == "":
+        return default
+    try:
+        parsed = float(value)
+    except ValueError:
+        return default
+    if not math.isfinite(parsed):
+        return default
+    return parsed
+
+
+def as_int(value: str | None, default: int = 0) -> int:
+    return int(as_float(value, float(default)))
+
+
+def paper_rows(rows: Iterable[dict[str, str]]) -> list[dict[str, str]]:
+    return [
+        row
+        for row in rows
+        if row.get("paper_usable") == "true"
+        and row.get("validation_status") == "pass"
+        and row.get("artifact_status") == "pass"
+    ]
+
+
+def extract_matrix_point(run_id: str) -> tuple[int | None, int | None, str | None]:
+    pool_match = re.search(r"pool-(\d+)", run_id)
+    workers_match = re.search(r"workers-(\d+)", run_id)
+    arrival_match = re.search(
+        r"arrival-(below-capacity|near-capacity|above-capacity)", run_id
+    )
+    pool = int(pool_match.group(1)) if pool_match else None
+    workers = int(workers_match.group(1)) if workers_match else None
+    arrival = arrival_match.group(1) if arrival_match else None
+    return pool, workers, arrival
+
+
+def track_label(row: dict[str, str]) -> str:
+    model = row.get("calibration_model") or ""
+    verifier = row.get("verifier_mode") or ""
+    if model == "modeled-queue":
+        return "E5 modeled queue"
+    if model == "proof-corpus-replay":
+        return "E5 proof-corpus replay"
+    if verifier == "fixture":
+        return "E4 fixture"
+    return model or verifier or row.get("scenario") or "unknown"
+
+
+def text(
+    x: float,
+    y: float,
+    value: object,
+    size: int = 14,
+    color: str = COLORS["ink"],
+    anchor: str = "start",
+    weight: str = "400",
+) -> str:
+    return (
+        f'<text x="{x:.2f}" y="{y:.2f}" font-size="{size}" '
+        f'fill="{color}" text-anchor="{anchor}" font-weight="{weight}">'
+        f"{esc(value)}</text>"
+    )
+
+
+def svg_doc(width: int, height: int, body: list[str]) -> str:
+    return "\n".join(
+        [
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+            f'viewBox="0 0 {width} {height}" role="img">',
+            "<style>",
+            "text { font-family: Inter, Arial, sans-serif; }",
+            ".mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }",
+            "</style>",
+            *body,
+            "</svg>",
+            "",
+        ]
+    )
+
+
+def write_svg(path: Path, width: int, height: int, body: list[str]) -> None:
+    path.write_text(svg_doc(width, height, body), encoding="utf-8")
+
+
+def nice_ticks(max_value: float, count: int = 5) -> list[float]:
+    if max_value <= 0:
+        return [0.0]
+    raw_step = max_value / max(count - 1, 1)
+    magnitude = 10 ** math.floor(math.log10(raw_step))
+    scaled = raw_step / magnitude
+    if scaled <= 1:
+        step = magnitude
+    elif scaled <= 2:
+        step = 2 * magnitude
+    elif scaled <= 5:
+        step = 5 * magnitude
+    else:
+        step = 10 * magnitude
+    upper = math.ceil(max_value / step) * step
+    ticks = []
+    value = 0.0
+    while value <= upper + step * 0.1:
+        ticks.append(value)
+        value += step
+    return ticks
+
+
+def fmt_value(value: float) -> str:
+    if value >= 1_000_000:
+        return f"{value / 1_000_000:.1f}M"
+    if value >= 1_000:
+        return f"{value / 1_000:.0f}k"
+    if value >= 10:
+        return f"{value:.0f}"
+    return f"{value:.2g}"
+
+
+def grouped_bar_chart(
+    path: Path,
+    title: str,
+    subtitle: str,
+    labels: list[str],
+    series: list[tuple[str, list[float], str]],
+    y_label: str,
+    note: str,
+) -> dict:
+    width = 1120
+    rotated_labels = len(labels) > 6 or any(len(label) > 14 for label in labels)
+    height = 760 if rotated_labels else 680
+    left = 92
+    right = 32
+    top = 96
+    bottom = 190 if rotated_labels else 112
+    plot_w = width - left - right
+    plot_h = height - top - bottom
+    max_value = max((value for _, values, _ in series for value in values), default=0.0)
+    ticks = nice_ticks(max_value)
+    y_max = max(ticks) if ticks else 1.0
+    group_w = plot_w / max(len(labels), 1)
+    bar_gap = 4
+    bar_w = max(5, (group_w * 0.72 - bar_gap * max(len(series) - 1, 0)) / max(len(series), 1))
+
+    body = [
+        f'<rect x="0" y="0" width="{width}" height="{height}" fill="white"/>',
+        text(32, 44, title, 24, weight="700"),
+        text(32, 70, subtitle, 13, COLORS["muted"]),
+        text(28, top + plot_h / 2, y_label, 13, COLORS["muted"]),
+    ]
+    for tick in ticks:
+        y = top + plot_h - (tick / y_max) * plot_h if y_max else top + plot_h
+        body.append(
+            f'<line x1="{left}" y1="{y:.2f}" x2="{width - right}" y2="{y:.2f}" '
+            f'stroke="{COLORS["grid"]}" stroke-width="1"/>'
+        )
+        body.append(text(left - 10, y + 4, fmt_value(tick), 12, COLORS["muted"], "end"))
+    body.append(
+        f'<line x1="{left}" y1="{top + plot_h}" x2="{width - right}" y2="{top + plot_h}" '
+        f'stroke="{COLORS["axis"]}" stroke-width="1.2"/>'
+    )
+
+    for group_index, label in enumerate(labels):
+        x0 = left + group_index * group_w + group_w * 0.14
+        for series_index, (_name, values, color) in enumerate(series):
+            value = values[group_index] if group_index < len(values) else 0.0
+            bar_h = (value / y_max) * plot_h if y_max else 0.0
+            x = x0 + series_index * (bar_w + bar_gap)
+            y = top + plot_h - bar_h
+            body.append(
+                f'<rect x="{x:.2f}" y="{y:.2f}" width="{bar_w:.2f}" height="{bar_h:.2f}" '
+                f'fill="{color}"/>'
+            )
+        label_x = left + group_index * group_w + group_w / 2
+        label_y = top + plot_h + 30
+        if rotated_labels:
+            body.append(
+                f'<text x="{label_x:.2f}" y="{label_y:.2f}" font-size="11" '
+                f'fill="{COLORS["ink"]}" text-anchor="end" '
+                f'transform="rotate(-34 {label_x:.2f} {label_y:.2f})">{esc(label)}</text>'
+            )
+        else:
+            body.append(text(label_x, label_y, label, 12, COLORS["ink"], "middle"))
+
+    legend_x = left
+    legend_y = height - 58
+    for name, _values, color in series:
+        body.append(f'<rect x="{legend_x}" y="{legend_y - 11}" width="14" height="14" fill="{color}"/>')
+        body.append(text(legend_x + 20, legend_y, name, 13, COLORS["ink"]))
+        legend_x += max(160, len(name) * 8 + 38)
+    body.append(text(left, height - 24, note, 12, COLORS["muted"]))
+    write_svg(path, width, height, body)
+    return {"path": str(path), "kind": "grouped_bar", "title": title}
+
+
+def suite_coverage(path: Path, package: dict) -> dict:
+    experiments = package.get("suite_summary", {}).get("experiments", [])
+    width = 1120
+    height = 440
+    left = 44
+    top = 104
+    cell_w = 98
+    cell_h = 94
+    body = [
+        f'<rect x="0" y="0" width="{width}" height="{height}" fill="white"/>',
+        text(32, 44, "Suite Coverage Admission", 24, weight="700"),
+        text(
+            32,
+            70,
+            f"mode={package.get('suite_summary', {}).get('admission_mode', 'unknown')} "
+            f"paper_usable={package.get('suite_summary', {}).get('paper_usable_experiment_count', 0)}/"
+            f"{package.get('suite_summary', {}).get('required_experiment_count', 0)}",
+            13,
+            COLORS["muted"],
+        ),
+    ]
+    for index, experiment in enumerate(experiments):
+        x = left + index * cell_w
+        status = experiment.get("status", "missing")
+        color = COLORS["green"] if status == "present-paper-usable" else COLORS["amber"]
+        if status == "missing" or status == "present-not-paper-usable":
+            color = COLORS["red"]
+        body.append(
+            f'<rect x="{x}" y="{top}" width="{cell_w - 10}" height="{cell_h}" rx="6" '
+            f'fill="{color}" opacity="0.92"/>'
+        )
+        body.append(text(x + (cell_w - 10) / 2, top + 38, experiment.get("experiment", "?"), 24, "white", "middle", "700"))
+        body.append(text(x + (cell_w - 10) / 2, top + 66, status.replace("present-", ""), 10, "white", "middle"))
+    e10 = next((item for item in experiments if item.get("experiment") == "E10"), None)
+    if e10 and e10.get("blocker"):
+        body.append(text(44, 250, "Current blocker", 15, COLORS["ink"], weight="700"))
+        body.append(text(44, 276, e10["blocker"], 13, COLORS["muted"]))
+    body.append(text(44, 388, "Green cells are validation-passing and paper-usable under the selected suite admission mode.", 12, COLORS["muted"]))
+    write_svg(path, width, height, body)
+    return {"path": str(path), "kind": "suite_coverage", "title": "Suite Coverage Admission"}
+
+
+def mempool_scale_counts(path: Path, rows: list[dict[str, str]]) -> dict | None:
+    selected: dict[tuple[str, int], float] = {}
+    for row in paper_rows(rows):
+        if row.get("scenario") != "mempool-scale" or row.get("name") != "prepared":
+            continue
+        pool, workers, arrival = extract_matrix_point(row.get("run_id", ""))
+        if pool is None or workers is None or arrival != "near-capacity":
+            continue
+        label = track_label(row)
+        if label == "E5 proof-corpus replay":
+            continue
+        if workers != 1:
+            continue
+        selected[(label, pool)] = max(selected.get((label, pool), 0.0), as_float(row.get("value")))
+    pools = sorted({pool for _label, pool in selected})
+    if not pools:
+        return None
+    labels = [fmt_value(pool) for pool in pools]
+    series = []
+    for label, color in [("E4 fixture", COLORS["blue"]), ("E5 modeled queue", COLORS["teal"])]:
+        series.append((label, [selected.get((label, pool), 0.0) for pool in pools], color))
+    return grouped_bar_chart(
+        path,
+        "Mempool Scale Prepared Transactions",
+        "Near-capacity rows, one verifier worker; values come from validation-passing aggregate count bundles.",
+        labels,
+        series,
+        "transactions",
+        "Scope: local synthetic scale evidence, not live Reth txpool throughput.",
+    )
+
+
+def e5_queue_heatmap(path: Path, rows: list[dict[str, str]]) -> dict | None:
+    cells: dict[tuple[int, int], float] = {}
+    pools = set()
+    workers_set = set()
+    for row in paper_rows(rows):
+        if row.get("calibration_model") != "modeled-queue":
+            continue
+        pool, workers, arrival = extract_matrix_point(row.get("run_id", ""))
+        if pool is None or workers is None or arrival != "near-capacity":
+            continue
+        value = as_float(row.get("verifier_queue_depth_max"))
+        cells[(pool, workers)] = max(cells.get((pool, workers), 0.0), value)
+        pools.add(pool)
+        workers_set.add(workers)
+    if not cells:
+        return None
+    pools_ordered = sorted(pools)
+    workers_ordered = sorted(workers_set)
+    max_value = max(cells.values(), default=1.0)
+    width = 940
+    height = 560
+    left = 160
+    top = 112
+    cell_w = 118
+    cell_h = 88
+    body = [
+        f'<rect x="0" y="0" width="{width}" height="{height}" fill="white"/>',
+        text(32, 44, "E5 Modeled Verifier Queue Depth", 24, weight="700"),
+        text(32, 70, "Near-capacity modeled-queue rows; cell value is max verifier queue depth.", 13, COLORS["muted"]),
+    ]
+    for col, workers in enumerate(workers_ordered):
+        body.append(text(left + col * cell_w + cell_w / 2, top - 20, f"{workers} worker", 13, COLORS["ink"], "middle", "700"))
+    for row_idx, pool in enumerate(pools_ordered):
+        y = top + row_idx * cell_h
+        body.append(text(left - 18, y + cell_h / 2 + 4, f"pool {fmt_value(pool)}", 13, COLORS["ink"], "end", "700"))
+        for col, workers in enumerate(workers_ordered):
+            x = left + col * cell_w
+            value = cells.get((pool, workers), 0.0)
+            intensity = 0.12 + 0.78 * (value / max_value if max_value else 0.0)
+            body.append(
+                f'<rect x="{x}" y="{y}" width="{cell_w - 8}" height="{cell_h - 8}" rx="4" '
+                f'fill="{COLORS["teal"]}" opacity="{intensity:.3f}"/>'
+            )
+            body.append(text(x + (cell_w - 8) / 2, y + cell_h / 2 + 4, fmt_value(value), 15, COLORS["ink"], "middle", "700"))
+    body.append(text(left, height - 40, "Darker cells indicate higher modeled verifier backlog under calibrated service times.", 12, COLORS["muted"]))
+    write_svg(path, width, height, body)
+    return {"path": str(path), "kind": "heatmap", "title": "E5 Modeled Verifier Queue Depth"}
+
+
+def rejection_coverage(path: Path, rows: list[dict[str, str]]) -> dict | None:
+    totals: dict[str, float] = {}
+    for row in paper_rows(rows):
+        reason = row.get("reason_class") or ""
+        if reason == "other" or reason == "":
+            continue
+        totals[reason] = totals.get(reason, 0.0) + as_float(row.get("count"))
+    if not totals:
+        return None
+    labels = sorted(totals)
+    return grouped_bar_chart(
+        path,
+        "E7 Adversarial Rejection Coverage",
+        "Validation-passing local adversarial rows; each required rejection class is represented.",
+        labels,
+        [("rejections", [totals[label] for label in labels], COLORS["orange"])],
+        "count",
+        "Scope: local synthetic negative controls, not live mixed-rate adversarial traffic.",
+    )
+
+
+def latency_p95(path: Path, rows: list[dict[str, str]]) -> dict | None:
+    grouped: dict[tuple[str, str], list[float]] = {}
+    wanted_names = {"prepare", "submit", "observe", "event", "reject", "readmit", "all_steps"}
+    for row in paper_rows(rows):
+        name = row.get("name") or ""
+        if name not in wanted_names:
+            continue
+        scenario = row.get("scenario") or "unknown"
+        grouped.setdefault((scenario, name), []).append(as_float(row.get("p95")))
+    summarized = [
+        (f"{scenario}:{name}", mean(values) / 1_000_000.0)
+        for (scenario, name), values in grouped.items()
+        if values
+    ]
+    summarized.sort(key=lambda item: item[1], reverse=True)
+    summarized = summarized[:12]
+    if not summarized:
+        return None
+    labels = [label for label, _value in summarized]
+    values = [value for _label, value in summarized]
+    return grouped_bar_chart(
+        path,
+        "Stage Latency P95",
+        "Mean p95 by scenario/stage over admitted latency-summary rows.",
+        labels,
+        [("p95", values, COLORS["violet"])],
+        "milliseconds",
+        "Scope: harness-local timing unless the row's chain evidence label states otherwise.",
+    )
+
+
+def render_all(aggregate_dir: Path, out_dir: Path) -> dict:
+    package_path = aggregate_dir / "paper-package.json"
+    figures_dir = aggregate_dir / "figures"
+    if not package_path.exists():
+        raise SystemExit(f"missing {package_path}")
+    if not figures_dir.exists():
+        raise SystemExit(f"missing {figures_dir}")
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    package = read_json(package_path)
+    counts_rows = read_csv(figures_dir / "counts.csv")
+    rejection_rows = read_csv(figures_dir / "rejection-reasons.csv")
+    latency_rows = read_csv(figures_dir / "latency-summary.csv")
+    queue_rows: list[dict[str, str]] = []
+    for queue_path in sorted(figures_dir.glob("queue-timeseries*.csv")):
+        queue_rows.extend(read_csv(queue_path))
+
+    outputs: list[dict] = []
+    outputs.append(suite_coverage(out_dir / "suite-coverage.svg", package))
+    for rendered in [
+        mempool_scale_counts(out_dir / "mempool-scale-prepared.svg", counts_rows),
+        e5_queue_heatmap(out_dir / "e5-modeled-queue-depth.svg", queue_rows),
+        rejection_coverage(out_dir / "e7-rejection-coverage.svg", rejection_rows),
+        latency_p95(out_dir / "stage-latency-p95.svg", latency_rows),
+    ]:
+        if rendered is not None:
+            outputs.append(rendered)
+
+    manifest = {
+        "aggregate_dir": str(aggregate_dir),
+        "figure_source_dir": str(figures_dir),
+        "paper_package": str(package_path),
+        "suite_summary": package.get("suite_summary"),
+        "input_rows": {
+            "counts": len(counts_rows),
+            "latency_summary": len(latency_rows),
+            "queue_timeseries": len(queue_rows),
+            "rejection_reasons": len(rejection_rows),
+        },
+        "outputs": outputs,
+    }
+    (out_dir / "manifest.json").write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    return manifest
+
+
+def main() -> None:
+    args = parse_args()
+    aggregate_dir = args.aggregate_dir.resolve()
+    out_dir = (args.out or aggregate_dir / "paper-figures").resolve()
+    manifest = render_all(aggregate_dir, out_dir)
+    print(f"rendered {len(manifest['outputs'])} figures to {out_dir}")
+
+
+if __name__ == "__main__":
+    main()

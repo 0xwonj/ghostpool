@@ -20,6 +20,10 @@ config.local.toml
 *.log
 logs/
 
+# Python helpers
+__pycache__/
+*.pyc
+
 # Database files (for testing)
 *.mdb
 *.lck
