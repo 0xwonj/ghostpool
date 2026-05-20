@@ -34,20 +34,20 @@ use ghostpool_harness::{
     HarnessBackend, HarnessLeafProver, HarnessManifest, HarnessRunConfig, HarnessRunDescriptor,
     HarnessRuntime, HarnessStreamConfigRecord, HarnessSummary, HarnessUserTxRequest,
     LifecycleRecorder, LifecycleRecords, LocalBaseFeePolicy, LocalBuilderPolicy, LocalEnv,
-    LocalStreamClockMode, LocalStreamConfig, LocalStreamScenario, ProofCorpusEntry,
-    ProofCorpusMetadata, ProofCostController, RecordedBackend, ReplayEnvelopeExpectation,
-    ReplayInputRecord, RetentionConfig, RetentionScenario, Scenario, ScenarioReport,
-    ScheduledEvent, SharedSignerWitnessProvider, StepMeasurement, TxLifecycleRecord,
-    VerifierQueueMonitor, WitnessLifecycleRecord, Workload, WorkloadEventKind, WorkloadEventRecord,
-    WorkloadGenerator, WorkloadGeneratorConfig, WorkloadKind, WorkloadMix,
-    generated_user_signing_scalar, proof_corpus_hash, write_artifact_bundle,
+    LocalStreamClockMode, LocalStreamConfig, LocalStreamScenario, LogicalDelayModel,
+    ProofCorpusEntry, ProofCorpusMetadata, ProofCostController, RecordedBackend,
+    ReplayEnvelopeExpectation, ReplayInputRecord, RetentionConfig, RetentionScenario, Scenario,
+    ScenarioReport, ScheduledEvent, SharedSignerWitnessProvider, StepMeasurement,
+    TxLifecycleRecord, VerifierQueueMonitor, VerifierQueueRecord, VerifierQueueSnapshot,
+    WitnessLifecycleRecord, Workload, WorkloadEventKind, WorkloadEventRecord, WorkloadGenerator,
+    WorkloadGeneratorConfig, WorkloadKind, WorkloadMix, generated_user_signing_scalar,
+    proof_corpus_hash, write_artifact_bundle,
 };
 #[cfg(feature = "reth")]
 use ghostpool_harness::{
     BlockLifecycleRecord, ErrorRecord, FilteringRecord, HarnessUserManifest,
     InclusionCandidateRecord, InclusionRecord, OpenedPayloadDiagnosticRecord,
     OpeningLifecycleRecord, PoolMetricsRecord, ProjectionLinkRecord, SchedulerDecisionRecord,
-    VerifierQueueRecord,
 };
 #[cfg(feature = "reth")]
 use ghostpool_harness::{RethHarnessBackend, RethLiveConfig, RethLiveScenario};
@@ -554,6 +554,8 @@ impl ProofCostModeArg {
 enum CalibrationModelArg {
     #[value(name = "logical-delay")]
     LogicalDelay,
+    #[value(name = "modeled-queue")]
+    ModeledQueue,
     #[value(name = "proof-corpus-replay")]
     ProofCorpusReplay,
 }
@@ -562,6 +564,7 @@ impl CalibrationModelArg {
     const fn as_str(self) -> &'static str {
         match self {
             Self::LogicalDelay => "logical-delay",
+            Self::ModeledQueue => "modeled-queue",
             Self::ProofCorpusReplay => "proof-corpus-replay",
         }
     }
@@ -1280,20 +1283,26 @@ async fn execute_mempool_scale_row(
         base_fee_policy: BaseFeePolicyArg::Constant,
         dry_run: false,
     };
+    let modeled_queue_events =
+        uses_modeled_queue(&local_args.common).then(|| generated.events.clone());
     let mut settings = local_stream_settings(&local_args, user_count)?;
     settings.manifest_config.arrival_model = Some(args.arrival_model.model().as_str().into());
     settings.manifest_config.arrival_rate_tps = args.arrival_rate_tps.map(|rate| rate.to_string());
     settings.manifest_config.workload_mix = Some(args.workload_mix.mix().as_str().into());
     settings.manifest_config.verify_workers = Some(args.verify_workers);
     settings.manifest_config.max_pool_size = Some(args.max_pool_size.unwrap_or(args.pool_size));
-    settings.run_config.verifier_queue = Some(VerifierQueueMonitor::new(args.verify_workers)?);
+    settings.run_config.verifier_queue = if modeled_queue_events.is_some() {
+        None
+    } else {
+        Some(VerifierQueueMonitor::new(args.verify_workers)?)
+    };
     settings.workload = Workload::new(WorkloadKind::StreamDuration, generated.tx_arrivals)
         .with_label(generated.label)
         .with_events(generated.events);
     settings.run_config.pool_config.max_verified_size =
         args.max_pool_size.unwrap_or(args.pool_size);
     apply_verifier_cost_config(&mut settings.run_config, &mut local_args.common).await?;
-    let (manifest, summary, records) = execute_local_stream(
+    let (manifest, summary, mut records) = execute_local_stream(
         "mempool-scale",
         &local_args.common,
         &settings,
@@ -1301,6 +1310,22 @@ async fn execute_mempool_scale_row(
         row.run_id.clone(),
     )
     .await?;
+    if let Some(events) = modeled_queue_events {
+        let source = local_args
+            .common
+            .calibration_source
+            .as_ref()
+            .ok_or("modeled-queue runs require --calibration-source")?;
+        let artifact = read_real_verifier_calibration_artifact(source, "modeled-queue")?;
+        attach_modeled_verifier_queue_evidence(
+            &mut records,
+            &events,
+            args.block_time_ms,
+            args.verify_workers,
+            artifact.latency_ns,
+            local_args.common.seed,
+        )?;
+    }
     write_artifact_bundle(Path::new(&row.out_dir), &manifest, &summary, &records)?;
     Ok(())
 }
@@ -3300,21 +3325,21 @@ struct PresetArrivalPoint {
 
 #[derive(Debug, Clone, Copy)]
 enum PresetVerifierCalibrationModel {
-    LogicalDelay,
+    ModeledQueue,
     ProofCorpusReplay,
 }
 
 impl PresetVerifierCalibrationModel {
     const fn label(self) -> &'static str {
         match self {
-            Self::LogicalDelay => "logical-delay",
+            Self::ModeledQueue => "modeled-queue",
             Self::ProofCorpusReplay => "proof-corpus-replay",
         }
     }
 
     const fn arg(self) -> &'static str {
         match self {
-            Self::LogicalDelay => "logical-delay",
+            Self::ModeledQueue => "modeled-queue",
             Self::ProofCorpusReplay => "proof-corpus-replay",
         }
     }
@@ -3718,6 +3743,10 @@ fn preset_points_for_experiment(
                 for workers in preset_concurrency(scale) {
                     for arrival in preset_arrival_points(scale) {
                         for model in preset_verifier_calibration_models() {
+                            if !preset_verifier_calibration_model_applies(*model, pool_size, scale)
+                            {
+                                continue;
+                            }
                             let model_source =
                                 preset_calibration_source_for_model(&calibration_source, *model);
                             let mut extra_args = vec![
@@ -4056,7 +4085,7 @@ const PRESET_PAPER_ARRIVAL_POINTS: [PresetArrivalPoint; 3] = [
     },
 ];
 const PRESET_VERIFIER_CALIBRATION_MODELS: [PresetVerifierCalibrationModel; 2] = [
-    PresetVerifierCalibrationModel::LogicalDelay,
+    PresetVerifierCalibrationModel::ModeledQueue,
     PresetVerifierCalibrationModel::ProofCorpusReplay,
 ];
 
@@ -4076,6 +4105,19 @@ fn preset_verifier_calibration_models() -> &'static [PresetVerifierCalibrationMo
     &PRESET_VERIFIER_CALIBRATION_MODELS
 }
 
+fn preset_verifier_calibration_model_applies(
+    model: PresetVerifierCalibrationModel,
+    pool_size: usize,
+    scale: PresetScaleArg,
+) -> bool {
+    match model {
+        PresetVerifierCalibrationModel::ModeledQueue => true,
+        PresetVerifierCalibrationModel::ProofCorpusReplay => {
+            scale != PresetScaleArg::Paper || pool_size == SUITE_E5_PROOF_CORPUS_ANCHOR_POOL_SIZE
+        }
+    }
+}
+
 fn preset_calibration_source_for_model(
     source: &Path,
     model: PresetVerifierCalibrationModel,
@@ -4083,7 +4125,7 @@ fn preset_calibration_source_for_model(
     const VERIFIER_CALIBRATION_FILE: &str = "verifier-calibration.json";
     const PROOF_CORPUS_FILE: &str = "proof-corpus.jsonl";
     match model {
-        PresetVerifierCalibrationModel::LogicalDelay => {
+        PresetVerifierCalibrationModel::ModeledQueue => {
             match source.extension().and_then(|ext| ext.to_str()) {
                 Some("json") => source.to_path_buf(),
                 Some("jsonl") => source
@@ -5591,6 +5633,194 @@ fn max_arrivals_per_block(
     per_block.values().copied().max().unwrap_or(0)
 }
 
+fn uses_modeled_queue(common: &CommonRunArgs) -> bool {
+    common.verifier_mode == ProofCostModeArg::Calibrated
+        && matches!(
+            common.calibration_model,
+            Some(CalibrationModelArg::ModeledQueue)
+        )
+}
+
+#[derive(Clone)]
+struct ModeledQueueJob {
+    record: VerifierQueueRecord,
+    arrival_ns: u128,
+    start_ns: u128,
+    end_ns: u128,
+}
+
+fn attach_modeled_verifier_queue_evidence(
+    records: &mut LifecycleRecords,
+    events: &[ScheduledEvent],
+    block_time_ms: u64,
+    workers: usize,
+    latency_ns: Vec<u128>,
+    seed: u64,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if workers == 0 {
+        return Err("modeled-queue requires at least one verifier worker".into());
+    }
+    let model = LogicalDelayModel::new(latency_ns, seed)?;
+    let mut verify_events = events
+        .iter()
+        .filter(|event| event.kind == WorkloadEventKind::VerifyReady)
+        .collect::<Vec<_>>();
+    verify_events.sort_by_key(|event| (event.at_ms, event.sequence));
+    if verify_events.is_empty() {
+        records.verifier_queue.clear();
+        for metric in &mut records.pool_metrics {
+            metric.verifier_queue = None;
+        }
+        return Ok(());
+    }
+    if records.aggregates.submitted_ok != verify_events.len() {
+        return Err(format!(
+            "modeled-queue verify-ready event count {} does not match submitted tx count {}",
+            verify_events.len(),
+            records.aggregates.submitted_ok
+        )
+        .into());
+    }
+    if records.pool_metrics.is_empty() {
+        return Err("modeled-queue evidence requires at least one pool metrics snapshot".into());
+    }
+
+    let mut jobs = Vec::with_capacity(verify_events.len());
+    let mut worker_available_ns = vec![0u128; workers];
+    let mut start_times = Vec::<u128>::with_capacity(verify_events.len());
+    for (index, event) in verify_events.iter().enumerate() {
+        let arrival_ns = u128::from(event.at_ms).saturating_mul(1_000_000);
+        let service_ns = model.sample_duration(index as u64).as_nanos();
+        let (worker_index, available_ns) = worker_available_ns
+            .iter()
+            .copied()
+            .enumerate()
+            .min_by_key(|(_, available_ns)| *available_ns)
+            .expect("workers checked nonzero");
+        let start_ns = arrival_ns.max(available_ns);
+        let end_ns = start_ns.saturating_add(service_ns);
+        let started_by_arrival = start_times.partition_point(|start| *start <= arrival_ns);
+        let queued_before = start_times.len().saturating_sub(started_by_arrival);
+        let queued_at_arrival = queued_before + 1;
+        let active_at_start = worker_available_ns
+            .iter()
+            .filter(|available_ns| **available_ns > start_ns)
+            .count()
+            + 1;
+        worker_available_ns[worker_index] = end_ns;
+        start_times.push(start_ns);
+
+        jobs.push(ModeledQueueJob {
+            record: VerifierQueueRecord {
+                privacy_class: "stream-metrics".into(),
+                block_number: modeled_queue_block_number(records, event.at_ms, block_time_ms),
+                sequence: index as u64,
+                workers,
+                queued_at_arrival: queued_at_arrival as u64,
+                active_at_start: active_at_start as u64,
+                queue_wait_ns: saturating_u64_ns(start_ns.saturating_sub(arrival_ns)),
+                service_ns: saturating_u64_ns(service_ns),
+            },
+            arrival_ns,
+            start_ns,
+            end_ns,
+        });
+    }
+
+    let final_snapshot = modeled_queue_snapshot(&jobs, workers, None);
+    let last_metric_index = records.pool_metrics.len().saturating_sub(1);
+    for (index, metric) in records.pool_metrics.iter_mut().enumerate() {
+        metric.verifier_queue = if index == last_metric_index {
+            Some(final_snapshot.clone())
+        } else {
+            let snapshot_time_ns = (index as u128 + 1)
+                .saturating_mul(u128::from(block_time_ms))
+                .saturating_mul(1_000_000);
+            Some(modeled_queue_snapshot(
+                &jobs,
+                workers,
+                Some(snapshot_time_ns),
+            ))
+        };
+    }
+    records.verifier_queue = jobs.into_iter().map(|job| job.record).collect();
+    Ok(())
+}
+
+fn modeled_queue_block_number(records: &LifecycleRecords, at_ms: u64, block_time_ms: u64) -> u64 {
+    let slot = at_ms.checked_div(block_time_ms).unwrap_or(0) as usize;
+    records
+        .pool_metrics
+        .get(slot)
+        .or_else(|| records.pool_metrics.last())
+        .map(|metric| metric.block_number)
+        .unwrap_or(slot as u64 + 1)
+}
+
+fn modeled_queue_snapshot(
+    jobs: &[ModeledQueueJob],
+    workers: usize,
+    snapshot_time_ns: Option<u128>,
+) -> VerifierQueueSnapshot {
+    let visible = |job: &ModeledQueueJob| {
+        snapshot_time_ns.is_none_or(|snapshot_time_ns| job.arrival_ns <= snapshot_time_ns)
+    };
+    let completed = |job: &ModeledQueueJob| {
+        snapshot_time_ns.is_none_or(|snapshot_time_ns| job.end_ns <= snapshot_time_ns)
+    };
+    let queued = |job: &ModeledQueueJob| {
+        snapshot_time_ns.is_some_and(|snapshot_time_ns| {
+            job.arrival_ns <= snapshot_time_ns && job.start_ns > snapshot_time_ns
+        })
+    };
+    let active = |job: &ModeledQueueJob| {
+        snapshot_time_ns.is_some_and(|snapshot_time_ns| {
+            job.start_ns <= snapshot_time_ns && job.end_ns > snapshot_time_ns
+        })
+    };
+
+    let submitted_jobs = jobs.iter().filter(|job| visible(job)).collect::<Vec<_>>();
+    let completed_jobs = jobs.iter().filter(|job| completed(job)).collect::<Vec<_>>();
+    let last_completed = completed_jobs.last().map(|job| &job.record);
+    VerifierQueueSnapshot {
+        workers,
+        submitted: submitted_jobs.len() as u64,
+        completed: completed_jobs.len() as u64,
+        queued_current: jobs.iter().filter(|job| queued(job)).count() as u64,
+        active_current: jobs.iter().filter(|job| active(job)).count() as u64,
+        max_queued: submitted_jobs
+            .iter()
+            .map(|job| job.record.queued_at_arrival)
+            .max()
+            .unwrap_or(0),
+        max_active: submitted_jobs
+            .iter()
+            .map(|job| job.record.active_at_start)
+            .max()
+            .unwrap_or(0),
+        total_queue_wait_ns: saturating_u64_ns(
+            completed_jobs
+                .iter()
+                .map(|job| u128::from(job.record.queue_wait_ns))
+                .sum(),
+        ),
+        total_service_ns: saturating_u64_ns(
+            completed_jobs
+                .iter()
+                .map(|job| u128::from(job.record.service_ns))
+                .sum(),
+        ),
+        last_queue_wait_ns: last_completed
+            .map(|record| record.queue_wait_ns)
+            .unwrap_or(0),
+        last_service_ns: last_completed.map(|record| record.service_ns).unwrap_or(0),
+    }
+}
+
+fn saturating_u64_ns(ns: u128) -> u64 {
+    ns.min(u128::from(u64::MAX)) as u64
+}
+
 async fn apply_verifier_cost_config(
     run_config: &mut HarnessRunConfig,
     common: &mut CommonRunArgs,
@@ -5604,24 +5834,14 @@ async fn apply_verifier_cost_config(
         .ok_or("--verifier-mode calibrated requires --calibration-source")?;
     match common.calibration_model {
         Some(CalibrationModelArg::LogicalDelay) => {
-            let artifact: CalibrationArtifact = read_json(source)?;
-            if artifact.kind != "verifier" {
-                return Err(format!(
-                    "logical-delay verifier calibration source must have kind=verifier, got {}",
-                    artifact.kind
-                )
-                .into());
-            }
-            if artifact.mode != "real" {
-                return Err(format!(
-                    "calibrated verifier runs require a real calibration artifact; {} is labeled {}",
-                    source.display(),
-                    artifact.mode
-                )
-                .into());
-            }
+            let artifact = read_real_verifier_calibration_artifact(source, "logical-delay")?;
             run_config.verifier_cost =
                 ProofCostController::logical_delay(artifact.latency_ns, common.seed)?;
+        }
+        Some(CalibrationModelArg::ModeledQueue) => {
+            let artifact = read_real_verifier_calibration_artifact(source, "modeled-queue")?;
+            run_config.verifier_cost =
+                ProofCostController::modeled_queue(artifact.latency_ns, common.seed)?;
         }
         Some(CalibrationModelArg::ProofCorpusReplay) => {
             let corpus_path = proof_corpus_path_from_calibration_source(source);
@@ -5638,7 +5858,9 @@ async fn apply_verifier_cost_config(
                 };
             let metadata = match &controller {
                 ProofCostController::ProofCorpusReplay(model) => model.metadata().clone(),
-                ProofCostController::Fixture | ProofCostController::LogicalDelay(_) => {
+                ProofCostController::Fixture
+                | ProofCostController::LogicalDelay(_)
+                | ProofCostController::ModeledQueue(_) => {
                     unreachable!("proof_corpus_replay constructor returned unexpected variant")
                 }
             };
@@ -5653,6 +5875,29 @@ async fn apply_verifier_cost_config(
         }
     }
     Ok(())
+}
+
+fn read_real_verifier_calibration_artifact(
+    source: &Path,
+    model: &str,
+) -> Result<CalibrationArtifact, Box<dyn std::error::Error>> {
+    let artifact: CalibrationArtifact = read_json(source)?;
+    if artifact.kind != "verifier" {
+        return Err(format!(
+            "{model} verifier calibration source must have kind=verifier, got {}",
+            artifact.kind
+        )
+        .into());
+    }
+    if artifact.mode != "real" {
+        return Err(format!(
+            "calibrated verifier runs require a real calibration artifact; {} is labeled {}",
+            source.display(),
+            artifact.mode
+        )
+        .into());
+    }
+    Ok(artifact)
 }
 
 async fn build_proof_corpus_replay_verifier(
@@ -6470,10 +6715,9 @@ const SUITE_REQUIRED_E7_REJECTION_CLASSES: [&str; 7] = [
 const SUITE_REQUIRED_E7_PRESSURE_ROUNDS: [usize; 3] = [1, 10, 100];
 const SUITE_MIN_E9_ENVELOPE_SAMPLES: usize = 100;
 const SUITE_REQUIRED_E5_VERIFY_WORKERS: [usize; 4] = [1, 2, 4, 8];
-const SUITE_E5_LOGICAL_DELAY_MODEL: &str = "logical-delay";
+const SUITE_E5_MODELED_QUEUE_MODEL: &str = "modeled-queue";
 const SUITE_E5_PROOF_CORPUS_REPLAY_MODEL: &str = "proof-corpus-replay";
-const SUITE_E5_PROOF_CORPUS_STRESS_MIN_POOL_SIZE: usize = 10_000;
-const SUITE_E5_PROOF_CORPUS_STRESS_ARRIVAL_LABEL: &str = "above-capacity";
+const SUITE_E5_PROOF_CORPUS_ANCHOR_POOL_SIZE: usize = 1_000;
 const SUITE_REQUIRED_E8_CONFIRMED_BATCH_SIZES: [usize; 3] = [1, 100, 1_000];
 const SUITE_REQUIRED_E8_REORG_HORIZON_BLOCKS: [u64; 2] = [64, 256];
 const SUITE_REQUIRED_E8_REORG_DEPTH_BLOCKS: [u64; 3] = [1, 2, 8];
@@ -6599,8 +6843,8 @@ fn suite_coverage_e4_fixture_scale(rows: &[&AggregateRow]) -> Vec<PaperSuiteCove
 fn suite_coverage_e5_calibrated_scale(
     rows: &[&AggregateRow],
 ) -> Vec<PaperSuiteCoverageRequirement> {
-    let mut observed_logical_delay = BTreeSet::new();
-    let mut observed_proof_corpus_replay_stress = BTreeSet::new();
+    let mut observed_modeled_queue = BTreeSet::new();
+    let mut observed_proof_corpus_replay_anchor = BTreeSet::new();
     for row in rows {
         let aggregate = *row;
         if !aggregate_row_paper_usable(aggregate) {
@@ -6625,23 +6869,23 @@ fn suite_coverage_e5_calibrated_scale(
         }
         let point = suite_e5_scale_point(pool_size, arrival_label, workers);
         match model {
-            SUITE_E5_LOGICAL_DELAY_MODEL => {
-                observed_logical_delay.insert(point);
+            SUITE_E5_MODELED_QUEUE_MODEL => {
+                observed_modeled_queue.insert(point);
             }
             SUITE_E5_PROOF_CORPUS_REPLAY_MODEL
-                if suite_e5_proof_corpus_stress_point(pool_size, arrival_label) =>
+                if pool_size == SUITE_E5_PROOF_CORPUS_ANCHOR_POOL_SIZE =>
             {
-                observed_proof_corpus_replay_stress.insert(point);
+                observed_proof_corpus_replay_anchor.insert(point);
             }
             _ => {}
         }
     }
 
-    let mut expected_logical_delay = BTreeSet::new();
+    let mut expected_modeled_queue = BTreeSet::new();
     for pool_size in SUITE_REQUIRED_MEMPOOL_POOL_SIZES {
         for arrival_label in SUITE_REQUIRED_MEMPOOL_ARRIVAL_LABELS {
             for workers in SUITE_REQUIRED_E5_VERIFY_WORKERS {
-                expected_logical_delay.insert(suite_e5_scale_point(
+                expected_modeled_queue.insert(suite_e5_scale_point(
                     pool_size,
                     arrival_label,
                     workers,
@@ -6650,31 +6894,33 @@ fn suite_coverage_e5_calibrated_scale(
         }
     }
 
-    let observed_replay_comparison = observed_proof_corpus_replay_stress
-        .intersection(&observed_logical_delay)
-        .cloned()
-        .collect::<BTreeSet<_>>();
+    let mut expected_proof_corpus_anchor = BTreeSet::new();
+    for arrival_label in SUITE_REQUIRED_MEMPOOL_ARRIVAL_LABELS {
+        for workers in SUITE_REQUIRED_E5_VERIFY_WORKERS {
+            expected_proof_corpus_anchor.insert(suite_e5_scale_point(
+                SUITE_E5_PROOF_CORPUS_ANCHOR_POOL_SIZE,
+                arrival_label,
+                workers,
+            ));
+        }
+    }
 
     vec![
         suite_required_values(
-            "logical-delay calibrated mempool-scale paper pool-size x arrival x worker matrix with real verifier calibration metadata",
-            expected_logical_delay,
-            observed_logical_delay,
+            "modeled-queue calibrated mempool-scale paper pool-size x arrival x worker matrix with real verifier calibration metadata",
+            expected_modeled_queue,
+            observed_modeled_queue,
         ),
-        suite_at_least_one_value(
-            "proof-corpus-replay high-pressure CPU-contention stress point with matching logical-delay comparison and proof-corpus metadata",
-            observed_replay_comparison,
+        suite_required_values(
+            "proof-corpus-replay 1k real-verification anchor matrix with proof-corpus metadata",
+            expected_proof_corpus_anchor,
+            observed_proof_corpus_replay_anchor,
         ),
     ]
 }
 
 fn suite_e5_scale_point(pool_size: usize, arrival_label: &str, workers: usize) -> String {
     format!("pool={pool_size},arrival={arrival_label},workers={workers}")
-}
-
-fn suite_e5_proof_corpus_stress_point(pool_size: usize, arrival_label: &str) -> bool {
-    pool_size >= SUITE_E5_PROOF_CORPUS_STRESS_MIN_POOL_SIZE
-        && arrival_label == SUITE_E5_PROOF_CORPUS_STRESS_ARRIVAL_LABEL
 }
 
 fn suite_coverage_e6_e2e_latency(rows: &[&AggregateRow]) -> Vec<PaperSuiteCoverageRequirement> {
@@ -7048,7 +7294,9 @@ fn suite_calibration_metadata_ready(row: &AggregateRow, model: &str) -> bool {
         return false;
     };
     match model {
-        "logical-delay" => suite_real_verifier_calibration_source(source).is_some(),
+        "logical-delay" | "modeled-queue" => {
+            suite_real_verifier_calibration_source(source).is_some()
+        }
         "proof-corpus-replay" => {
             suite_proof_corpus_metadata_matches_source(manifest, source).unwrap_or(false)
         }
@@ -7129,27 +7377,6 @@ fn suite_required_values(
             missing.len(),
             expected.len(),
             suite_preview_values(&missing, 12),
-            suite_preview_values(&observed, 12)
-        )
-    };
-    PaperSuiteCoverageRequirement {
-        requirement: requirement.into(),
-        status: status.into(),
-        details,
-    }
-}
-
-fn suite_at_least_one_value(
-    requirement: &str,
-    observed: BTreeSet<String>,
-) -> PaperSuiteCoverageRequirement {
-    let status = if observed.is_empty() { "fail" } else { "pass" };
-    let details = if observed.is_empty() {
-        "missing at least one qualifying value; observed: none".into()
-    } else {
-        format!(
-            "observed {} qualifying values: {}",
-            observed.len(),
             suite_preview_values(&observed, 12)
         )
     };
@@ -8805,7 +9032,7 @@ mod tests {
             .iter()
             .find(|row| {
                 row.scenario == "mempool-scale"
-                    && row.command.contains("--calibration-model logical-delay")
+                    && row.command.contains("--calibration-model modeled-queue")
             })
             .expect("calibrated mempool row");
         assert!(e5.command.contains(
@@ -8999,18 +9226,23 @@ mod tests {
             rows.iter()
                 .all(|row| row.run_id.contains("arrival-near-capacity"))
         );
-        let logical_delay_row = rows
+        let modeled_queue_row = rows
             .iter()
-            .find(|row| row.run_id.contains("calibrated-logical-delay"))
-            .expect("logical-delay row");
+            .find(|row| row.run_id.contains("calibrated-modeled-queue"))
+            .expect("modeled-queue row");
         let proof_corpus_row = rows
             .iter()
             .find(|row| row.run_id.contains("calibrated-proof-corpus-replay"))
             .expect("proof-corpus-replay row");
         assert!(
-            logical_delay_row.command.contains(
+            modeled_queue_row.command.contains(
                 "--calibration-source target/eval/e3-verifier-calibration-smoke/calibration/verifier-calibration.json"
             )
+        );
+        assert!(
+            modeled_queue_row
+                .command
+                .contains("--calibration-model modeled-queue")
         );
         assert!(proof_corpus_row.command.contains(
             "--calibration-source target/eval/e3-verifier-calibration-smoke/calibration/proof-corpus.jsonl"
@@ -9053,7 +9285,7 @@ mod tests {
 
         assert_eq!(rows.len(), 2);
         assert!(commands.contains(
-            "--calibration-model logical-delay --calibration-source target/eval/e3/calibration/verifier-calibration.json"
+            "--calibration-model modeled-queue --calibration-source target/eval/e3/calibration/verifier-calibration.json"
         ));
         assert!(commands.contains(
             "--calibration-model proof-corpus-replay --calibration-source target/eval/e3/calibration/proof-corpus.jsonl"
@@ -9087,7 +9319,7 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
 
-        assert_eq!(rows.len(), 72);
+        assert_eq!(rows.len(), 48);
         for workers in ["1", "2", "4", "8"] {
             assert!(commands.contains(&format!("--verify-workers {workers}")));
         }
@@ -9098,11 +9330,76 @@ mod tests {
         ] {
             assert!(rows.iter().any(|row| row.run_id.contains(label)));
         }
-        for model in ["logical-delay", "proof-corpus-replay"] {
+        for model in ["modeled-queue", "proof-corpus-replay"] {
             assert!(commands.contains(&format!("--calibration-model {model}")));
         }
+        assert!(!commands.contains("--calibration-model logical-delay"));
         assert!(commands.contains("--calibration-source target/eval/real-verifier.json"));
         assert!(commands.contains("--calibration-source target/eval/proof-corpus.jsonl"));
+        assert!(!rows.iter().any(|row| {
+            row.run_id.contains("10000")
+                && row
+                    .command
+                    .contains("--calibration-model proof-corpus-replay")
+        }));
+        assert!(!rows.iter().any(|row| {
+            row.run_id.contains("100000")
+                && row
+                    .command
+                    .contains("--calibration-model proof-corpus-replay")
+        }));
+    }
+
+    #[test]
+    fn modeled_queue_injects_drained_snapshots_and_measurements() {
+        let mut records = LifecycleRecords::default();
+        records.aggregates.submitted_ok = 3;
+        records.pool_metrics = vec![
+            modeled_queue_test_pool_metric(1),
+            modeled_queue_test_pool_metric(2),
+        ];
+        let events = vec![
+            ScheduledEvent::new(0, WorkloadEventKind::VerifyReady, 0, "verify-0"),
+            ScheduledEvent::new(0, WorkloadEventKind::VerifyReady, 1, "verify-1"),
+            ScheduledEvent::new(0, WorkloadEventKind::VerifyReady, 2, "verify-2"),
+        ];
+
+        attach_modeled_verifier_queue_evidence(
+            &mut records,
+            &events,
+            1_000,
+            1,
+            vec![100, 100, 100],
+            0,
+        )
+        .unwrap();
+
+        assert_eq!(records.verifier_queue.len(), 3);
+        assert_eq!(records.verifier_queue[0].block_number, 1);
+        assert_eq!(records.verifier_queue[2].queue_wait_ns, 200);
+        let final_snapshot = records.pool_metrics[1].verifier_queue.as_ref().unwrap();
+        assert_eq!(final_snapshot.submitted, 3);
+        assert_eq!(final_snapshot.completed, 3);
+        assert_eq!(final_snapshot.queued_current, 0);
+        assert_eq!(final_snapshot.active_current, 0);
+        assert_eq!(final_snapshot.max_queued, 2);
+        assert_eq!(final_snapshot.total_queue_wait_ns, 300);
+        assert_eq!(final_snapshot.total_service_ns, 300);
+    }
+
+    fn modeled_queue_test_pool_metric(block_number: u64) -> ghostpool_harness::PoolMetricsRecord {
+        ghostpool_harness::PoolMetricsRecord {
+            privacy_class: "stream-metrics".into(),
+            block_number,
+            verified_count: 0,
+            candidate_count: 0,
+            opened_valid_count: 0,
+            confirmed_applied_count: 0,
+            rejected_count: 0,
+            expired_count: 0,
+            replacement_count: 0,
+            verifier_queue: None,
+        }
     }
 
     #[test]
@@ -9558,7 +9855,7 @@ mod tests {
         corpus_size: usize,
     ) {
         match row.1.run.calibration_model.as_deref() {
-            Some("logical-delay") => {
+            Some("logical-delay" | "modeled-queue") => {
                 row.1.run.calibration_source = Some(logical_source.display().to_string());
             }
             Some("proof-corpus-replay") => {
@@ -9984,7 +10281,7 @@ mod tests {
     fn complete_paper_suite_rows(root: &Path) -> Vec<AggregateRow> {
         let e5_source_root = root.join("e5-sources");
         fs::create_dir_all(&e5_source_root).unwrap();
-        let e5_logical_source = write_verifier_calibration_source(
+        let e5_verifier_source = write_verifier_calibration_source(
             &e5_source_root,
             "verifier-calibration.json",
             "sp1-compressed",
@@ -10041,18 +10338,18 @@ mod tests {
                 for workers in SUITE_REQUIRED_E5_VERIFY_WORKERS {
                     let mut row = aggregate_mempool_scale_row(
                         &format!(
-                            "e5-{pool_size}-{arrival_label}-w{workers}-{SUITE_E5_LOGICAL_DELAY_MODEL}"
+                            "e5-{pool_size}-{arrival_label}-w{workers}-{SUITE_E5_MODELED_QUEUE_MODEL}"
                         ),
                         pool_size,
                         arrival_multiplier,
                         "calibrated",
                         workers,
-                        Some(SUITE_E5_LOGICAL_DELAY_MODEL),
+                        Some(SUITE_E5_MODELED_QUEUE_MODEL),
                         false,
                     );
                     attach_e5_calibration_source(
                         &mut row,
-                        &e5_logical_source,
+                        &e5_verifier_source,
                         &e5_corpus_source,
                         &e5_corpus_hash,
                         e5_corpus_size,
@@ -10061,23 +10358,34 @@ mod tests {
                 }
             }
         }
-        let mut e5_replay_stress = aggregate_mempool_scale_row(
-            &format!("e5-10000-above-capacity-w1-{SUITE_E5_PROOF_CORPUS_REPLAY_MODEL}"),
-            10_000,
-            2.0,
-            "calibrated",
-            1,
-            Some(SUITE_E5_PROOF_CORPUS_REPLAY_MODEL),
-            false,
-        );
-        attach_e5_calibration_source(
-            &mut e5_replay_stress,
-            &e5_logical_source,
-            &e5_corpus_source,
-            &e5_corpus_hash,
-            e5_corpus_size,
-        );
-        rows.push(e5_replay_stress);
+        for (arrival_label, arrival_multiplier) in [
+            ("below-capacity", 0.5),
+            ("near-capacity", 1.0),
+            ("above-capacity", 2.0),
+        ] {
+            for workers in SUITE_REQUIRED_E5_VERIFY_WORKERS {
+                let mut replay_anchor = aggregate_mempool_scale_row(
+                    &format!(
+                        "e5-{}-{arrival_label}-w{workers}-{SUITE_E5_PROOF_CORPUS_REPLAY_MODEL}",
+                        SUITE_E5_PROOF_CORPUS_ANCHOR_POOL_SIZE
+                    ),
+                    SUITE_E5_PROOF_CORPUS_ANCHOR_POOL_SIZE,
+                    arrival_multiplier,
+                    "calibrated",
+                    workers,
+                    Some(SUITE_E5_PROOF_CORPUS_REPLAY_MODEL),
+                    false,
+                );
+                attach_e5_calibration_source(
+                    &mut replay_anchor,
+                    &e5_verifier_source,
+                    &e5_corpus_source,
+                    &e5_corpus_hash,
+                    e5_corpus_size,
+                );
+                rows.push(replay_anchor);
+            }
+        }
         rows.push(aggregate_e2e_latency_row("e6-complete", true));
         rows.extend(SUITE_REQUIRED_E7_PRESSURE_ROUNDS.into_iter().map(|rounds| {
             aggregate_adversarial_row_with_rounds(
@@ -10627,9 +10935,9 @@ mod tests {
     }
 
     #[test]
-    fn aggregate_suite_requires_e5_logical_matrix_and_replay_stress_metadata() {
+    fn aggregate_suite_requires_e5_modeled_matrix_and_replay_anchor_metadata() {
         let dir = tempfile::tempdir().unwrap();
-        let logical_source = write_verifier_calibration_source(
+        let verifier_source = write_verifier_calibration_source(
             dir.path(),
             "verifier-calibration.json",
             "sp1-compressed",
@@ -10649,51 +10957,66 @@ mod tests {
                 ("above-capacity", 2.0),
             ] {
                 for workers in SUITE_REQUIRED_E5_VERIFY_WORKERS {
-                    let run_id = format!("e5-{pool_size}-{arrival_label}-w{workers}-logical-delay");
-                    let mut logical = aggregate_mempool_scale_row(
+                    let run_id = format!("e5-{pool_size}-{arrival_label}-w{workers}-modeled-queue");
+                    let mut modeled = aggregate_mempool_scale_row(
                         &run_id,
                         pool_size,
                         arrival_multiplier,
                         "calibrated",
                         workers,
-                        Some(SUITE_E5_LOGICAL_DELAY_MODEL),
+                        Some(SUITE_E5_MODELED_QUEUE_MODEL),
                         false,
                     );
-                    logical.1.run.calibration_source = Some(logical_source.display().to_string());
-                    incomplete_rows.push(logical.clone());
-                    complete_rows.push(logical);
+                    modeled.1.run.calibration_source = Some(verifier_source.display().to_string());
+                    incomplete_rows.push(modeled.clone());
+                    complete_rows.push(modeled);
                 }
             }
         }
-        let mut incomplete_replay = aggregate_mempool_scale_row(
-            "e5-10000-above-capacity-w1-proof-corpus-replay",
-            10_000,
-            2.0,
-            "calibrated",
-            1,
-            Some(SUITE_E5_PROOF_CORPUS_REPLAY_MODEL),
-            false,
-        );
-        incomplete_replay.1.run.calibration_source = Some(corpus_source.display().to_string());
-        incomplete_rows.push(incomplete_replay);
+        for (arrival_label, arrival_multiplier) in [
+            ("below-capacity", 0.5),
+            ("near-capacity", 1.0),
+            ("above-capacity", 2.0),
+        ] {
+            for workers in SUITE_REQUIRED_E5_VERIFY_WORKERS {
+                let mut incomplete_replay = aggregate_mempool_scale_row(
+                    &format!(
+                        "e5-{}-{arrival_label}-w{workers}-proof-corpus-replay",
+                        SUITE_E5_PROOF_CORPUS_ANCHOR_POOL_SIZE
+                    ),
+                    SUITE_E5_PROOF_CORPUS_ANCHOR_POOL_SIZE,
+                    arrival_multiplier,
+                    "calibrated",
+                    workers,
+                    Some(SUITE_E5_PROOF_CORPUS_REPLAY_MODEL),
+                    false,
+                );
+                incomplete_replay.1.run.calibration_source =
+                    Some(corpus_source.display().to_string());
+                incomplete_rows.push(incomplete_replay);
 
-        let mut complete_replay = aggregate_mempool_scale_row(
-            "e5-10000-above-capacity-w1-proof-corpus-replay",
-            10_000,
-            2.0,
-            "calibrated",
-            1,
-            Some(SUITE_E5_PROOF_CORPUS_REPLAY_MODEL),
-            false,
-        );
-        attach_e5_calibration_source(
-            &mut complete_replay,
-            &logical_source,
-            &corpus_source,
-            &corpus_hash,
-            corpus_size,
-        );
-        complete_rows.push(complete_replay);
+                let mut complete_replay = aggregate_mempool_scale_row(
+                    &format!(
+                        "e5-{}-{arrival_label}-w{workers}-proof-corpus-replay",
+                        SUITE_E5_PROOF_CORPUS_ANCHOR_POOL_SIZE
+                    ),
+                    SUITE_E5_PROOF_CORPUS_ANCHOR_POOL_SIZE,
+                    arrival_multiplier,
+                    "calibrated",
+                    workers,
+                    Some(SUITE_E5_PROOF_CORPUS_REPLAY_MODEL),
+                    false,
+                );
+                attach_e5_calibration_source(
+                    &mut complete_replay,
+                    &verifier_source,
+                    &corpus_source,
+                    &corpus_hash,
+                    corpus_size,
+                );
+                complete_rows.push(complete_replay);
+            }
+        }
 
         let incomplete_summary = build_paper_suite_summary(&incomplete_rows);
         let incomplete_e5 = suite_experiment(&incomplete_summary, "E5");
@@ -10702,14 +11025,14 @@ mod tests {
             incomplete_e5
                 .blocker
                 .as_ref()
-                .is_some_and(|blocker| blocker.contains("missing at least one qualifying value"))
+                .is_some_and(|blocker| blocker.contains("missing"))
         );
 
         let complete_summary = build_paper_suite_summary(&complete_rows);
         let complete_e5 = suite_experiment(&complete_summary, "E5");
         assert_eq!(complete_e5.status.as_str(), "present-paper-usable");
         assert!(complete_e5.blocker.is_none());
-        assert_eq!(complete_e5.paper_usable_run_count, 37);
+        assert_eq!(complete_e5.paper_usable_run_count, 48);
         assert_eq!(complete_e5.coverage_requirements[0].status.as_str(), "pass");
         assert_eq!(complete_e5.coverage_requirements[1].status.as_str(), "pass");
         assert_eq!(complete_summary.paper_usable_experiment_count, 1);
@@ -10766,6 +11089,22 @@ mod tests {
         logical.1.run.calibration_source =
             Some(dir.path().join("missing.json").display().to_string());
         assert!(!suite_calibration_metadata_ready(&logical, "logical-delay"));
+
+        let mut modeled = aggregate_mempool_scale_row(
+            "e5-modeled",
+            1_000,
+            0.5,
+            "calibrated",
+            1,
+            Some("modeled-queue"),
+            false,
+        );
+        modeled.1.run.calibration_source = Some(real_logical.display().to_string());
+        assert!(suite_calibration_metadata_ready(&modeled, "modeled-queue"));
+        modeled.1.run.calibration_source = Some(fixture_logical.display().to_string());
+        assert!(!suite_calibration_metadata_ready(&modeled, "modeled-queue"));
+        modeled.1.run.calibration_source = Some(undersampled_logical.display().to_string());
+        assert!(!suite_calibration_metadata_ready(&modeled, "modeled-queue"));
 
         let mut replay = aggregate_mempool_scale_row(
             "e5-replay",

@@ -30,6 +30,7 @@
         {
           "enum": [
             "logical-delay",
+            "modeled-queue",
             "proof-corpus-replay"
           ],
           "type": "string"

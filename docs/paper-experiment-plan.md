@@ -124,22 +124,24 @@ as top-level harness modes. If needed, record them as internal manifest fields:
 
 ```text
 verifier_mode = calibrated
-calibration_model = logical-delay | proof-corpus-replay
+calibration_model = logical-delay | modeled-queue | proof-corpus-replay
 calibration_source = proof-calibration.json
 proof_corpus = target/eval/calibration/sp1-proof-corpus/
 ```
 
 The default large-scale mempool experiment should use `verifier_mode =
-calibrated` with a logical-delay calibration model first. It models queueing and
-backpressure without requiring 100k real proofs. Proof-corpus replay is the
-secondary CPU-contention stress model, not a separate top-level paper mode.
+calibrated` with a `modeled-queue` calibration model first. It models queueing
+and backpressure from real verifier latency samples without requiring 100k real
+proofs or injecting wall-clock sleeps. Proof-corpus replay is a smaller
+real-verification anchor, not a separate top-level paper mode.
 
 Recommended calibrated verifier models:
 
 | Model | Meaning | Claim boundary |
 | --- | --- | --- |
-| `logical-delay` | Draws from measured verifier latency distribution and schedules completion without doing verifier CPU work. | Queueing and backlog model under measured verifier latency. |
-| `proof-corpus-replay` | Replays real verification work over a fixed corpus of 100 to 1000 real proofs while admitting synthetic unique envelopes. | Calibrated CPU-stress evidence, not 100k real-bound proof admission. |
+| `logical-delay` | Draws from measured verifier latency distribution and injects wall-clock verifier delay. | Optional sanity check for wall-clock harness behavior. |
+| `modeled-queue` | Draws from measured verifier latency distribution and emits deterministic queue snapshots without sleeping. | Primary queueing and backlog model under measured verifier latency. |
+| `proof-corpus-replay` | Replays real verification work over a fixed corpus of 100 to 1000 real proofs while admitting synthetic unique envelopes. | 1k real-verification anchor, not 10k/100k real-bound proof admission. |
 
 `proof-corpus-replay` is useful when CPU contention and verifier worker
 saturation matter. It must record corpus size, corpus hash, sampling policy,
@@ -392,7 +394,7 @@ scenario = local-stream-performance
 profile = evaluation
 verifier_mode = calibrated
 proof_calibration = path/to/proof-calibration.json
-calibration_model = logical-delay | proof-corpus-replay
+calibration_model = logical-delay | modeled-queue | proof-corpus-replay
 proof_corpus = path/to/proof-corpus/ # required for proof-corpus-replay
 proof_corpus_sampling = round-robin | seeded-random
 verify_workers = 1, 2, 4, 8, 16
@@ -404,8 +406,11 @@ Workload:
 
 - same arrival-rate and pool-size sweeps as E4;
 - calibrated verifier samples measured verify latency distribution;
-- `proof-corpus-replay` variant verifies real proofs from a fixed corpus while
-  the workload still uses unique synthetic envelopes;
+- `modeled-queue` runs cover the full 1k/10k/100k matrix without wall-clock
+  verifier sleeps;
+- `proof-corpus-replay` variant verifies real proofs from a fixed corpus for
+  the 1k anchor matrix while the workload still uses unique synthetic
+  envelopes;
 - verifier worker semaphore models finite verification parallelism.
 
 Metrics:
@@ -420,15 +425,16 @@ Paper use:
 
 > Large-scale mempool behavior under a measured verifier-overhead model.
 
-With `proof-corpus-replay`, this also supports a secondary stress claim:
+With the 1k `proof-corpus-replay` anchor, this also supports a bounded
+real-verification claim:
 
-> Large-scale mempool behavior when verifier workers perform real verifier CPU
+> 1k-scale mempool behavior when verifier workers perform real verifier CPU
 > work drawn from a fixed proof corpus.
 
 Limitations:
 
 - does not execute 100k real ZK verifications;
-- logical-delay calibration models queueing but not CPU contention;
+- modeled-queue calibration models queueing but not CPU contention;
 - proof-corpus replay does not make synthetic 100k envelopes real proof-bound
   unless every replayed proof is generated for the corresponding envelope.
 
@@ -678,7 +684,7 @@ Required ablations:
 | Ablation | Values | Question |
 | --- | --- | --- |
 | Verifier mode | `fixture`, `calibrated`, `real` | How much of admission cost is proof verification? |
-| Calibration model | `logical-delay`, `proof-corpus-replay` | How much do real verifier CPU contention and queueing differ? |
+| Calibration model | `modeled-queue`, `proof-corpus-replay`, optional `logical-delay` | How much do real verifier CPU contention and queueing differ? |
 | Artifact mode | `full`, `summary` | Does JSONL evidence writing dominate results? |
 | Arrival rate | below, near, above capacity | Where does backlog begin? |
 | Builder capacity | low, medium, high | How does inclusion capacity affect delay? |
@@ -695,8 +701,8 @@ If time is limited, run these first:
 2. E2 proof generation calibration with 100 to 1000 samples.
 3. E3 proof verification calibration with concurrency sweep.
 4. E4 100k-scale mempool experiment with fixture verifier.
-5. E5 100k-scale mempool experiment with calibrated verifier.
-6. E5 proof-corpus-replay stress run if a 100 to 1000 proof corpus is
+5. E5 1k/10k/100k-scale mempool matrix with `modeled-queue` calibrated verifier.
+6. E5 1k proof-corpus-replay anchor matrix if a 100 to 1000 proof corpus is
    available.
 7. E7 adversarial invalid-workload experiment.
 8. Minimal artifact-mode, verifier-mode, and calibration-model ablations.

@@ -28,6 +28,8 @@ pub enum ProofCostController {
     Fixture,
     /// Verify correctness, then report and wait for a calibrated logical delay.
     LogicalDelay(LogicalDelayModel),
+    /// Verify correctness, then report a calibrated service time without sleeping.
+    ModeledQueue(LogicalDelayModel),
     /// Verify correctness, then replay sampled proof-corpus verification.
     ProofCorpusReplay(ProofCorpusReplayController),
 }
@@ -37,6 +39,7 @@ impl fmt::Debug for ProofCostController {
         match self {
             Self::Fixture => f.write_str("Fixture"),
             Self::LogicalDelay(model) => f.debug_tuple("LogicalDelay").field(model).finish(),
+            Self::ModeledQueue(model) => f.debug_tuple("ModeledQueue").field(model).finish(),
             Self::ProofCorpusReplay(controller) => f
                 .debug_tuple("ProofCorpusReplay")
                 .field(controller)
@@ -53,6 +56,13 @@ impl ProofCostController {
         )?))
     }
 
+    /// Construct a deterministic modeled-queue controller.
+    pub fn modeled_queue(latency_ns: Vec<u128>, seed: u64) -> HarnessResult<Self> {
+        Ok(Self::ModeledQueue(LogicalDelayModel::new(
+            latency_ns, seed,
+        )?))
+    }
+
     /// Wrap a concrete verifier with the selected model.
     pub fn wrap_verifier(
         &self,
@@ -61,6 +71,11 @@ impl ProofCostController {
         match self {
             Self::Fixture => Ok(verifier),
             Self::LogicalDelay(model) => Ok(Arc::new(LogicalDelayVerifier {
+                inner: verifier,
+                model: model.clone(),
+                counter: AtomicU64::new(0),
+            })),
+            Self::ModeledQueue(model) => Ok(Arc::new(ModeledQueueVerifier {
                 inner: verifier,
                 model: model.clone(),
                 counter: AtomicU64::new(0),
@@ -451,6 +466,35 @@ impl LeafVerifier for LogicalDelayVerifier {
     }
 }
 
+struct ModeledQueueVerifier {
+    inner: Arc<dyn LeafVerifier>,
+    model: LogicalDelayModel,
+    counter: AtomicU64,
+}
+
+#[async_trait]
+impl LeafVerifier for ModeledQueueVerifier {
+    fn manifest(&self) -> &ProofBackendManifest {
+        self.inner.manifest()
+    }
+
+    async fn verify(
+        &self,
+        proof: &LeafProof,
+        inputs: &LeafPublicInputs,
+    ) -> VerifyResult<ProofReport> {
+        let sample_index = self.counter.fetch_add(1, Ordering::AcqRel);
+        let service_time = self.model.sample_duration(sample_index);
+        let mut report = self.inner.verify(proof, inputs).await?;
+        report.verification_time = service_time;
+        report.warnings.push(format!(
+            "verification_time modeled by deterministic modeled-queue calibration with {} samples; no wall-clock verifier delay was injected",
+            self.model.sample_count()
+        ));
+        Ok(report)
+    }
+}
+
 /// One replayable proof-corpus sample.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProofCorpusEntry {
@@ -692,6 +736,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn modeled_queue_preserves_correctness_and_does_not_sleep() {
+        let verifier = Arc::new(InsecureFixtureVerifier::new());
+        let model = ProofCostController::modeled_queue(vec![5_000_000], 0).unwrap();
+        let wrapped = model.wrap_verifier(verifier.clone()).unwrap();
+        let inputs = test_leaf_inputs(verifier.manifest());
+        let proof =
+            fixtures::make_insecure_leaf_proof_with_manifest(verifier.manifest(), &inputs).unwrap();
+
+        let started = Instant::now();
+        let report = wrapped.verify(&proof, &inputs).await.unwrap();
+
+        assert_eq!(report.proof_size_bytes, proof.data.len());
+        assert_eq!(report.verification_time, Duration::from_millis(5));
+        assert!(started.elapsed() < Duration::from_millis(5));
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("modeled-queue calibration"))
+        );
+    }
+
+    #[tokio::test]
     async fn proof_corpus_replay_preserves_verifier_correctness_and_reports_binding() {
         let verifier = Arc::new(InsecureFixtureVerifier::new());
         let inputs = test_leaf_inputs(verifier.manifest());
@@ -768,6 +835,11 @@ mod tests {
     #[test]
     fn logical_delay_rejects_empty_distribution() {
         assert!(ProofCostController::logical_delay(Vec::new(), 0).is_err());
+    }
+
+    #[test]
+    fn modeled_queue_rejects_empty_distribution() {
+        assert!(ProofCostController::modeled_queue(Vec::new(), 0).is_err());
     }
 
     #[test]

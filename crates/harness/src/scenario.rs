@@ -2332,6 +2332,7 @@ impl Scenario for LocalStreamScenario {
         self.config.validate()?;
 
         let mut steps = Vec::new();
+        let retain_step_details = runtime.recorder.retains_full_records();
         let workload_label = workload.label();
         let domain = runtime.domain();
         let local_stage_events_consumed = workload_has_local_stage_events(&workload.events);
@@ -2561,11 +2562,15 @@ impl Scenario for LocalStreamScenario {
                                 )));
                             };
                             loaded_replay_inputs.insert(tx_key);
-                            steps.push(StepMeasurement::ok(
-                                format!("event-replay-input-{slot}-{tx_key}"),
-                                format!("load replay input record for user-{replay_user_index}"),
-                                Duration::from_nanos(0),
-                            ));
+                            if retain_step_details {
+                                steps.push(StepMeasurement::ok(
+                                    format!("event-replay-input-{slot}-{tx_key}"),
+                                    format!(
+                                        "load replay input record for user-{replay_user_index}"
+                                    ),
+                                    Duration::from_nanos(0),
+                                ));
+                            }
                         }
                         WorkloadEventKind::TxArrival => {
                             let tx_key = event_tx_key(event)?;
@@ -2708,11 +2713,13 @@ impl Scenario for LocalStreamScenario {
                                 return Err(err);
                             }
                             prepared_count += 1;
-                            steps.push(StepMeasurement::ok(
-                                format!("event-proof-ready-{slot}-{tx_key}"),
-                                format!("prepare encrypted tx for {}", pending.user_label),
-                                started.elapsed(),
-                            ));
+                            if retain_step_details {
+                                steps.push(StepMeasurement::ok(
+                                    format!("event-proof-ready-{slot}-{tx_key}"),
+                                    format!("prepare encrypted tx for {}", pending.user_label),
+                                    started.elapsed(),
+                                ));
+                            }
                             let envelope = prepared.envelope.clone();
                             runtime.recorder.record_tx(TxLifecycleRecord::from_envelope(
                                 "prepared",
@@ -2772,11 +2779,13 @@ impl Scenario for LocalStreamScenario {
                                 }
                             };
                             submitted_count += 1;
-                            steps.push(StepMeasurement::ok(
-                                format!("event-verify-ready-{slot}-{tx_key}"),
-                                format!("submit encrypted tx for {}", pending.user_label),
-                                started.elapsed(),
-                            ));
+                            if retain_step_details {
+                                steps.push(StepMeasurement::ok(
+                                    format!("event-verify-ready-{slot}-{tx_key}"),
+                                    format!("submit encrypted tx for {}", pending.user_label),
+                                    started.elapsed(),
+                                ));
+                            }
                             runtime.recorder.record_tx(TxLifecycleRecord::from_envelope(
                                 "submitted",
                                 "ok",
@@ -2909,11 +2918,13 @@ impl Scenario for LocalStreamScenario {
                         return Err(err);
                     }
                     prepared_count += 1;
-                    steps.push(StepMeasurement::ok(
-                        format!("prepare-{slot}-{user_index}"),
-                        format!("prepare encrypted tx for {user_label}"),
-                        started.elapsed(),
-                    ));
+                    if retain_step_details {
+                        steps.push(StepMeasurement::ok(
+                            format!("prepare-{slot}-{user_index}"),
+                            format!("prepare encrypted tx for {user_label}"),
+                            started.elapsed(),
+                        ));
+                    }
                     let envelope = prepared.envelope.clone();
                     runtime.recorder.record_tx(TxLifecycleRecord::from_envelope(
                         "prepared",
@@ -2997,11 +3008,13 @@ impl Scenario for LocalStreamScenario {
                         }
                     };
                     submitted_count += 1;
-                    steps.push(StepMeasurement::ok(
-                        format!("submit-{slot}-{}", pending.user_index),
-                        format!("submit encrypted tx for {}", pending.user_label),
-                        elapsed,
-                    ));
+                    if retain_step_details {
+                        steps.push(StepMeasurement::ok(
+                            format!("submit-{slot}-{}", pending.user_index),
+                            format!("submit encrypted tx for {}", pending.user_label),
+                            elapsed,
+                        ));
+                    }
                     runtime.recorder.record_tx(TxLifecycleRecord::from_envelope(
                         "submitted",
                         "ok",

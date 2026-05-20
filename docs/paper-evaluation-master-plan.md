@@ -41,8 +41,8 @@ The required design inputs are now present:
 - large-scale proof strategy is defined: 100 to 1000 real proofs can form a
   calibration corpus, while 100k transaction experiments stay labeled
   `calibrated` unless every proof is generated for the corresponding envelope;
-- `logical-delay` and `proof-corpus-replay` are internal calibrated verifier
-  models, not top-level paper modes.
+- `logical-delay`, `modeled-queue`, and `proof-corpus-replay` are internal
+  calibrated verifier models, not top-level paper modes.
 
 What remains before implementation is not more research design. The remaining
 work is to turn these requirements into code, schemas, commands, metrics, and
@@ -103,8 +103,11 @@ artifact contract and passes validation.
   synthetic projection.
 - `fixture`, `calibrated`, and `real` results must remain separately labeled in
   manifests, metrics, plots, and claims.
-- `logical-delay` and `proof-corpus-replay` are calibrated model fields, not
-  public proof modes.
+- `logical-delay`, `modeled-queue`, and `proof-corpus-replay` are calibrated
+  model fields, not public proof modes.
+- `modeled-queue` is the primary E5 scale model: it uses real verifier
+  calibration samples to generate deterministic queue evidence without
+  injecting wall-clock verifier sleeps.
 - A `proof-corpus-replay` run remains `calibrated` unless every replayed proof
   is generated for and bound to the matching synthetic envelope.
 
@@ -213,6 +216,8 @@ Work:
 
 - add `ProofCostController` for `fixture`, `real`, and `calibrated`;
 - implement `logical-delay` calibrated verifier model;
+- implement `modeled-queue` calibrated verifier model for deterministic
+  queue-scale sweeps without wall-clock sleep overhead;
 - implement `proof-corpus-replay` over a 100 to 1000 proof corpus;
 - allow verifier calibration sweeps to import an existing proof corpus emitted
   by prover or verifier calibration so concurrency rows measure verifier
@@ -236,7 +241,8 @@ Verification:
 ```text
 cargo test -p ghostpool-harness proof_cost
 cargo run -p ghostpool-harness -- calibrate verifier --samples 10
-cargo run -p ghostpool-harness -- run mempool-scale --verifier-mode calibrated --calibration-model logical-delay
+cargo run -p ghostpool-harness -- run mempool-scale --verifier-mode calibrated --calibration-model logical-delay --calibration-source target/eval/<verifier-calibration-run>/calibration/verifier-calibration.json
+cargo run -p ghostpool-harness -- run mempool-scale --verifier-mode calibrated --calibration-model modeled-queue --calibration-source target/eval/<verifier-calibration-run>/calibration/verifier-calibration.json
 cargo run -p ghostpool-harness -- run mempool-scale --verifier-mode calibrated --calibration-model proof-corpus-replay --calibration-source target/eval/<verifier-calibration-run>/calibration/proof-corpus.jsonl
 ```
 
@@ -315,8 +321,9 @@ Work:
 - measure backlog, candidate snapshot cost, admission delay, inclusion delay,
   pool memory, verifier queue depth, worker saturation, and per-verification
   verifier wait/service distributions;
-- compare fixture, logical-delay calibrated, and proof-corpus-replay calibrated
-  verifier behavior.
+- compare fixture, modeled-queue calibrated, and 1k proof-corpus-replay anchor
+  verifier behavior. `logical-delay` remains available for wall-clock sanity
+  checks, but it is not the primary 10k/100k paper-scale claim path.
 
 Verification:
 
@@ -426,9 +433,11 @@ Implement and validate this package first:
 2. E2 prover calibration with 100 to 1000 samples when feasible.
 3. E3 verifier calibration with concurrency sweep.
 4. E4 100k-scale mempool experiment with fixture verifier.
-5. E5 100k-scale mempool experiment with logical-delay calibrated verifier.
-6. E5 proof-corpus-replay stress run if a 100 to 1000 proof corpus is
-   available.
+5. E5 1k/10k/100k-scale mempool matrix with `modeled-queue` calibrated
+   verifier evidence derived from real verifier calibration samples.
+6. E5 1k proof-corpus-replay anchor matrix if a 100 to 1000 proof corpus is
+   available. Do not claim 10k/100k real proof verification unless those proofs
+   are actually verified for that run.
 7. E6 local-stream e2e latency experiment.
 8. E7 adversarial invalid-workload experiment, including the current
    invalid-opening, duplicate-nullifier, malformed-ciphertext, invalid-proof,
@@ -454,8 +463,10 @@ Allowed claims, if validation passes:
 - encrypted candidate builder selection under public metadata only;
 - fixture-backed non-cryptographic mempool scaling;
 - real prover and verifier micro-cost distributions for measured backends;
-- calibrated large-scale mempool behavior using logical-delay or
-  proof-corpus-replay;
+- calibrated large-scale mempool behavior using `modeled-queue` evidence
+  derived from real verifier calibration samples;
+- 1k real-verification anchor behavior using `proof-corpus-replay`, with
+  explicit corpus size, sampling, and binding metadata;
 - local synthetic end-to-end prepare, submit, include, and confirmation timing;
 - adversarial workload rejection behavior under the implemented local stream;
 - confirmed-nullifier retention and synthetic reorg rollback behavior under the

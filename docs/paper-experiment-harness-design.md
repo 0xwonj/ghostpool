@@ -130,7 +130,7 @@ backend = local-synthetic
 event_source = local-synthetic
 proof_backend = sp1-compressed
 verifier_mode = calibrated
-calibration_model = logical-delay | proof-corpus-replay
+calibration_model = logical-delay | modeled-queue | proof-corpus-replay
 calibration_source = target/eval/calibration/sp1-verify.json
 proof_corpus = target/eval/calibration/sp1-proof-corpus/
 artifact_mode = summary
@@ -396,8 +396,9 @@ Supported calibrated verifier models:
 
 | Model | Behavior | Use |
 | --- | --- | --- |
-| `logical-delay` | Draw latency samples from a real verifier calibration artifact and schedule `VerifyReady` without doing verifier CPU work. | Primary queueing and backlog model for large 100k runs. |
-| `proof-corpus-replay` | For each synthetic admission, verify one proof from a fixed real proof corpus using round-robin or seeded-random sampling. | CPU-contention stress model using real verifier work. |
+| `logical-delay` | Draw latency samples from a real verifier calibration artifact and inject wall-clock verifier delay. | Optional wall-clock sanity check. |
+| `modeled-queue` | Draw latency samples from a real verifier calibration artifact and emit deterministic queue snapshots without sleeping. | Primary queueing and backlog model for large 10k/100k runs. |
+| `proof-corpus-replay` | For each synthetic admission, verify one proof from a fixed real proof corpus using round-robin or seeded-random sampling. | 1k real-verification anchor using real verifier work. |
 
 `proof-corpus-replay` must still be labeled `calibrated` unless every replayed
 proof is generated for, and cryptographically bound to, the corresponding
@@ -736,7 +737,7 @@ series.
 | E2 Proof generation calibration | real prover runner, proof corpus writer, proof size metrics, prover memory capture where available. |
 | E3 Proof verification calibration | real verifier runner, persisted proof corpus, concurrency sweep, calibration artifact writer. |
 | E4 Fixture mempool scale | interval arrivals, large unique envelope generation, fixture verifier, summary artifacts, pool/memory metrics. |
-| E5 Calibrated verifier scale | calibration ingestion, verifier worker queue, logical-delay and proof-corpus-replay models, saturation metrics. |
+| E5 Calibrated verifier scale | calibration ingestion, verifier worker queue, modeled-queue full matrix, 1k proof-corpus-replay anchor, saturation metrics. |
 | E6 End-to-end user latency | per-stage user timers, prover and verifier cost labels, virtual and realtime clock comparison. |
 | E7 Adversarial workloads | invalid mix generator, pre-proof and post-proof rejection metrics, candidate pollution check. |
 | E8 Retention and reorg | block-indexed nullifier store metrics, pruning controls, deterministic reorg injection. |
@@ -772,8 +773,8 @@ The most useful order is:
    modes;
 4. boundary and claim auditors;
 5. proof/prover/verifier calibration artifact writer;
-6. calibrated proof/verifier adapters with logical-delay and proof-corpus-replay
-   worker queues;
+6. calibrated proof/verifier adapters with modeled-queue and proof-corpus-replay
+   worker queues, plus logical-delay as an optional sanity model;
 7. large unique-envelope generator for 100k-scale mempool experiments;
 8. adversarial workload generator;
 9. deterministic reorg and retention workloads;

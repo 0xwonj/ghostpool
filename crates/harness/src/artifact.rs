@@ -131,7 +131,7 @@ const METRIC_UNITS: &[&str] = &[
 const CALIBRATION_MODES: &[&str] = &["fixture", "real"];
 #[cfg(test)]
 const CALIBRATION_BACKENDS: &[&str] = &["insecure-native", "sp1-compressed"];
-const CALIBRATION_MODELS: &[&str] = &["logical-delay", "proof-corpus-replay"];
+const CALIBRATION_MODELS: &[&str] = &["logical-delay", "modeled-queue", "proof-corpus-replay"];
 const PROOF_CORPUS_BINDINGS: &[&str] = &["manifest-hash+public-input-hash"];
 const CHAIN_BACKEND_LABELS: &[&str] = &["local-synthetic", "recorded", "json-rpc", "reth"];
 const PROOF_BACKEND_LABELS: &[&str] = &["insecure-native", "sp1-compressed"];
@@ -523,7 +523,11 @@ impl LifecycleRecorder {
         block_number: u64,
         candidates: &[EncryptedInclusionCandidate],
     ) {
-        self.inner.write().inclusion_candidates.extend(
+        let mut inner = self.inner.write();
+        inner
+            .aggregates
+            .record_inclusion_candidate_surface(candidates.len(), 0);
+        inner.inclusion_candidates.extend(
             candidates
                 .iter()
                 .map(|candidate| InclusionCandidateRecord::from_candidate(block_number, candidate)),
@@ -543,6 +547,25 @@ impl LifecycleRecorder {
             .map(|candidate| candidate.nullifier)
             .collect::<HashSet<_>>();
         let mut inner = self.inner.write();
+        inner
+            .aggregates
+            .record_inclusion_candidate_surface(candidates.len(), selected.len());
+        if !self.options.retain_full_records {
+            inner.inclusion_candidates.extend(
+                candidates
+                    .iter()
+                    .filter(|candidate| selected_nullifiers.contains(&candidate.nullifier))
+                    .map(|candidate| {
+                        InclusionCandidateRecord::from_candidate_with_status(
+                            block_number,
+                            candidate,
+                            "selected",
+                            None,
+                        )
+                    }),
+            );
+            return;
+        }
         inner
             .inclusion_candidates
             .extend(candidates.iter().map(|candidate| {
@@ -646,6 +669,12 @@ pub struct LifecycleAggregates {
     pub witness_records: usize,
     /// Prover proof byte samples.
     pub proof_bytes: Vec<usize>,
+    /// Total candidate-surface rows observed by the recorder.
+    #[serde(default)]
+    pub candidate_records: usize,
+    /// Candidate-surface rows selected by the builder policy.
+    #[serde(default)]
+    pub selected_candidates: usize,
 }
 
 impl LifecycleAggregates {
@@ -663,6 +692,15 @@ impl LifecycleAggregates {
     fn record_witness(&mut self, record: &WitnessLifecycleRecord) {
         self.witness_records += 1;
         self.proof_bytes.push(record.prover_report.proof_size_bytes);
+    }
+
+    fn record_inclusion_candidate_surface(
+        &mut self,
+        candidate_count: usize,
+        selected_count: usize,
+    ) {
+        self.candidate_records += candidate_count;
+        self.selected_candidates += selected_count;
     }
 }
 
@@ -2658,6 +2696,13 @@ pub fn structured_claims(run: &HarnessRunDescriptor, records: &LifecycleRecords)
     if run.verifier_mode == "calibrated" {
         unsupported_claims.push("all transactions verified with matching real proofs".into());
         limitations.push("calibrated verifier results must cite their calibration artifact".into());
+    }
+    if run.calibration_model.as_deref() == Some("modeled-queue") {
+        unsupported_claims.push("wall-clock verifier queue timing".into());
+        limitations.push(
+            "modeled-queue results use deterministic queue simulation from real verifier calibration samples without injecting wall-clock verifier delay"
+                .into(),
+        );
     }
     if local_projection == "nonce-only" {
         limitations
@@ -4783,14 +4828,14 @@ fn validate_run_label_consistency(run: &HarnessRunDescriptor, violations: &mut V
         Some("proof-corpus-replay") => {
             validate_proof_corpus_replay_labels(run, violations);
         }
-        Some("logical-delay") => {
+        Some("logical-delay" | "modeled-queue") => {
             if run.proof_corpus_hash.is_some()
                 || run.proof_corpus_size.is_some()
                 || run.proof_corpus_sampling.is_some()
                 || run.proof_corpus_binding.is_some()
             {
                 violations.push(
-                    "logical-delay calibration must not carry proof-corpus replay metadata".into(),
+                    "logical-delay/modeled-queue calibration must not carry proof-corpus replay metadata".into(),
                 );
             }
         }
@@ -5173,15 +5218,25 @@ fn push_gate(
 }
 
 fn count_reconciliation(records: &LifecycleRecords) -> CountReconciliation {
-    CountReconciliation {
-        prepared: prepared_ok_count(records),
-        submitted: submitted_ok_count(records),
-        candidate_records: records.inclusion_candidates.len(),
-        selected_candidates: records
+    let candidate_records = if records.aggregates.candidate_records > 0 {
+        records.aggregates.candidate_records
+    } else {
+        records.inclusion_candidates.len()
+    };
+    let selected_candidates = if records.aggregates.candidate_records > 0 {
+        records.aggregates.selected_candidates
+    } else {
+        records
             .inclusion_candidates
             .iter()
             .filter(|record| record.candidate_status == "selected")
-            .count(),
+            .count()
+    };
+    CountReconciliation {
+        prepared: prepared_ok_count(records),
+        submitted: submitted_ok_count(records),
+        candidate_records,
+        selected_candidates,
         inclusions: records.inclusions.len(),
         confirmed_artifacts: records
             .filtering
