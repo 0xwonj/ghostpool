@@ -160,6 +160,21 @@ check_executable "e10_live_submit_packer" \
 check_executable "final_suite_launcher" \
   "Harness must expose one fail-closed final suite launcher." \
   "scripts/final_paper_suite.sh"
+if grep -q 'completion_audit_passed' "scripts/final_paper_suite.sh" \
+  && grep -q 'final paper suite audit did not pass' "scripts/final_paper_suite.sh" \
+  && grep -q -- '--no-figures' "scripts/final_paper_suite.sh"; then
+  add_check "final_suite_completion_audit_gate" \
+    "The final suite launcher must run the completion audit even when figure rendering is skipped." \
+    "scripts/final_paper_suite.sh" \
+    "pass" \
+    "final_paper_suite records completion-audit status and exits nonzero when the audit does not pass"
+else
+  add_check "final_suite_completion_audit_gate" \
+    "The final suite launcher must run the completion audit even when figure rendering is skipped." \
+    "scripts/final_paper_suite.sh" \
+    "fail" \
+    "final_paper_suite does not visibly record and enforce the completion audit after final aggregation"
+fi
 check_file "figure_renderer" \
   "Harness must include the final figure renderer." \
   "scripts/render_paper_figures.py"

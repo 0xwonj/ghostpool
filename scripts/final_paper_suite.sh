@@ -27,6 +27,8 @@ Options:
   --figures-out <dir>            Rendered figure output directory.
                                   Default: <aggregate-out>/paper-figures.
   --no-figures                   Skip figure rendering after final aggregation.
+                                  The completion audit still runs and will
+                                  block final completion on missing figures.
   -h, --help                     Show this help.
 
 This script is fail-closed. It does not fabricate E10 evidence. A complete run
@@ -52,7 +54,9 @@ Before long E10 execution, the script runs scripts/e10_operator_run.sh
 --preflight-only so malformed operator live-submit evidence fails before the
 header/prepare/proof path starts. After a complete run renders figures, the
 script runs scripts/audit_paper_goal_completion.sh and writes the completion
-checklist under <suite-root>/operator/paper-goal-completion-audit.json.
+checklist under <suite-root>/operator/paper-goal-completion-audit.json. The
+script exits nonzero if that audit does not pass, including when --no-figures is
+used for aggregate-only debugging.
 USAGE
 }
 
@@ -275,11 +279,28 @@ GHOSTPOOL_E10_SUITE_ROOT="${suite_root}" \
 
 if [[ "${render_figures}" -eq 1 ]]; then
   python3 scripts/render_paper_figures.py "${aggregate_out}" --out "${figures_out}"
-  scripts/audit_paper_goal_completion.sh \
-    --suite-root "${suite_root}" \
-    --final-aggregate "${aggregate_out}" \
-    --figures-dir "${figures_out}" \
-    --out "${operator_dir}/paper-goal-completion-audit.json"
+fi
+
+completion_audit="${operator_dir}/paper-goal-completion-audit.json"
+audit_status=0
+if scripts/audit_paper_goal_completion.sh \
+  --suite-root "${suite_root}" \
+  --final-aggregate "${aggregate_out}" \
+  --figures-dir "${figures_out}" \
+  --out "${completion_audit}"; then
+  completion_audit_passed_json=true
+else
+  audit_status=$?
+  completion_audit_passed_json=false
+fi
+
+completion_audit_status="unknown"
+if command -v jq >/dev/null 2>&1 && [[ -f "${completion_audit}" ]]; then
+  completion_audit_status="$(jq -r '.status // "unknown"' "${completion_audit}")"
+fi
+
+if [[ "${audit_status}" -ne 0 ]]; then
+  echo "final paper suite audit did not pass: ${completion_audit_status}" >&2
 fi
 
 completed_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -300,7 +321,10 @@ trap 'rm -f "${completion_report_tmp}"' EXIT
   printf '  "readiness_report": "%s",\n' "$(json_escape "${readiness_out}")"
   printf '  "aggregate_out": "%s",\n' "$(json_escape "${aggregate_out}")"
   printf '  "figures_out": "%s",\n' "$(json_escape "${figures_out}")"
-  printf '  "figures_rendered": %s\n' "${figures_rendered_json}"
+  printf '  "figures_rendered": %s,\n' "${figures_rendered_json}"
+  printf '  "completion_audit": "%s",\n' "$(json_escape "${completion_audit}")"
+  printf '  "completion_audit_status": "%s",\n' "$(json_escape "${completion_audit_status}")"
+  printf '  "completion_audit_passed": %s\n' "${completion_audit_passed_json}"
   printf '}\n'
 } >"${completion_report_tmp}"
 mv -f "${completion_report_tmp}" "${completion_report}"
@@ -311,3 +335,7 @@ if [[ "${render_figures}" -eq 1 ]]; then
   echo "paper figures: ${figures_out}"
 fi
 echo "completion report: ${completion_report}"
+
+if [[ "${audit_status}" -ne 0 ]]; then
+  exit "${audit_status}"
+fi
