@@ -3485,13 +3485,17 @@ fn artifact_consistency_violations(
                 .into_iter()
                 .flat_map(|summary| summary.reports.iter())
                 .flat_map(|report| report.steps.iter())
-                .map(|step| step.step_id.as_str())
-                .collect::<HashSet<_>>();
+                .map(|step| (step.step_id.as_str(), step))
+                .collect::<HashMap<_, _>>();
             for required_step in RETH_LIVE_SUBMIT_STEP_IDS {
-                if !observed_steps.contains(required_step) {
-                    violations.push(format!(
+                match observed_steps.get(required_step) {
+                    Some(step) if step.elapsed_ns > 0 => {}
+                    Some(_) => violations.push(format!(
+                        "reth-live-submit latency step {required_step} must have positive elapsed_ns"
+                    )),
+                    None => violations.push(format!(
                         "reth-live-submit bundle is missing latency step {required_step}"
-                    ));
+                    )),
                 }
             }
         }
@@ -8906,11 +8910,11 @@ fn schema_properties(path: &str) -> Option<serde_json::Value> {
             "captured_at_unix_ms": positive_integer(),
             "chain_id": integer(),
             "confirmation_observer": { "const": "confirmed-nullifier-event", "type": "string" },
-            "confirmed_nullifier_events": boolean(),
+            "confirmed_nullifier_events": { "const": true, "type": "boolean" },
             "event_source": { "const": "reth-live", "type": "string" },
-            "exact_block_witnesses": boolean(),
+            "exact_block_witnesses": { "const": true, "type": "boolean" },
             "inclusion_observer": { "const": "reth-canonical-chain", "type": "string" },
-            "live_submission_transport": boolean(),
+            "live_submission_transport": { "const": true, "type": "boolean" },
             "operator_notes": string_or_null(),
             "privacy_class": { "const": "aggregate", "type": "string" },
             "reth_database_fingerprint": nonempty_string(),
@@ -10925,6 +10929,26 @@ mod tests {
             .unwrap();
         assert_eq!(consistency.status, ValidationStatus::Fail);
         assert!(consistency.details.contains("must be nonzero"));
+
+        let mut zero_latency_summary = summary.clone();
+        zero_latency_summary.reports[0].steps[0].elapsed_ns = 0;
+        let zero_latency_metrics = build_metrics(&manifest.run, &zero_latency_summary, &records);
+        let zero_latency_claims = structured_claims(&manifest.run, &records);
+        let zero_latency_report = validate_bundle_with_summary(
+            &manifest,
+            Some(&zero_latency_summary),
+            &records,
+            &zero_latency_metrics,
+            &zero_latency_claims,
+            Vec::new(),
+        );
+        let consistency = zero_latency_report
+            .gates
+            .iter()
+            .find(|gate| gate.gate == "consistency")
+            .unwrap();
+        assert_eq!(consistency.status, ValidationStatus::Fail);
+        assert!(consistency.details.contains("positive elapsed_ns"));
 
         let mut missing_source_records = records;
         missing_source_records.live_submission_source = None;

@@ -35,6 +35,7 @@
       "type": "string"
     },
     "confirmed_nullifier_events": {
+      "const": true,
       "type": "boolean"
     },
     "event_source": {
@@ -42,6 +43,7 @@
       "type": "string"
     },
     "exact_block_witnesses": {
+      "const": true,
       "type": "boolean"
     },
     "inclusion_observer": {
@@ -49,6 +51,7 @@
       "type": "string"
     },
     "live_submission_transport": {
+      "const": true,
       "type": "boolean"
     },
     "operator_notes": {

@@ -140,10 +140,12 @@ Status: live implementation checklist for `ghostpool-harness` against
   incomplete, or missing. E4/E5 suite coverage now requires the paper-scale
   pool-size/arrival-rate matrix before counting the experiment as paper-usable;
   E5 additionally requires the full `modeled-queue` verifier-worker matrix with
-  real verifier-calibration metadata, plus a 1k `proof-corpus-replay` anchor
-  matrix with manifest-bound proof-corpus metadata. The E5 gate therefore
-  separates the primary deterministic queue-scale claim from the smaller real
-  verification anchor and does not imply 10k/100k real proof verification.
+  real verifier-calibration metadata, raw prepared/submitted/candidate evidence
+  meeting the derived arrival-rate transaction count for each scale point, plus
+  a 1k `proof-corpus-replay` anchor matrix with manifest-bound proof-corpus
+  metadata. The E5 gate therefore separates the primary deterministic
+  queue-scale claim from the smaller real verification anchor and does not
+  imply 10k/100k real proof verification.
   E8 suite coverage similarly requires the retention/reorg
   confirmed-nullifier batch, retention-horizon, and reorg-depth matrix before
   counting the retention experiment as paper-usable.
@@ -167,13 +169,18 @@ Status: live implementation checklist for `ghostpool-harness` against
   recorded canonical `new-block` events from `reth-live`, exact-witness
   prepare-only evidence from `reth-live-prepare`, and a live
   submit/include/confirm latency bundle with `live_submission_transport=true`,
-  real `txs`, `inclusions`, `filtering`, confirmed-nullifier event artifacts,
-  the required prepare/submit/include/confirm latency steps, and a preserved
-  `evidence/live_submission_source.json` operator source attestation. Header-only
-  and prepare-only bundles therefore cannot complete E10 by themselves. Suite aggregation
-  also supports `--require-complete-suite`, which writes the diagnostic
-  package first and then exits nonzero unless every required E1-E10 experiment
-  is present and paper-usable.
+  real `events`, `txs`, `witnesses`, `replay_inputs`, `inclusions`,
+  `filtering`, confirmed-nullifier event artifacts, the required positive
+  prepare/submit/include/confirm latency steps, and a preserved
+  `evidence/live_submission_source.json` operator source attestation. The
+  source attestation must include the sidecar code revision, command hash,
+  Reth database fingerprint, witness RPC fingerprint, submission endpoint
+  fingerprint, and first/last captured Reth block hashes, and the capture
+  range must match the recorded Reth `new-block` event stream. Header-only and
+  prepare-only bundles therefore cannot complete E10 by themselves. Suite
+  aggregation also supports `--require-complete-suite`, which writes the
+  diagnostic package first and then exits nonzero unless every required E1-E10
+  experiment is present and paper-usable.
 - `ExperimentOrchestrator` matrix expansion for seed lists, measured
   repetitions, warmup runs, nested `runs/<run-id>/` and `warmups/<run-id>/`
   output directories, row-specific commands, `experiment.toml`,
@@ -524,8 +531,10 @@ Status: live implementation checklist for `ghostpool-harness` against
   `modeled-queue` pool/arrival/1/2/4/8-worker matrix plus a 1k-only
   `proof-corpus-replay` anchor matrix. Suite aggregation now refuses to count
   E5 as paper-usable unless the modeled matrix is complete with a real
-  verifier-calibration source and the 1k proof-corpus anchor has hash-matching,
-  manifest-bound proof-corpus metadata. The local
+  verifier-calibration source, each row has raw prepared/submitted/candidate
+  counts meeting its derived arrival-rate transaction count, and the 1k
+  proof-corpus anchor has hash-matching, manifest-bound proof-corpus metadata.
+  The local
   `target/eval/e4-fixture-paper-precheck` aggregate satisfies the E4 fixture
   matrix gate with 9 paper-usable runs. The previous clean E5 partial aggregate
   at

@@ -7200,7 +7200,9 @@ fn suite_coverage_e4_fixture_scale(rows: &[&AggregateRow]) -> Vec<PaperSuiteCove
         if !aggregate_row_paper_usable(aggregate) {
             continue;
         }
-        if let Some((pool_size, arrival_label)) = suite_mempool_scale_point(&aggregate.1, false) {
+        if let Some((pool_size, arrival_label)) = suite_mempool_scale_point(&aggregate.1, false)
+            && suite_mempool_scale_evidence_volume_ready(aggregate, pool_size)
+        {
             observed.insert(format!("pool={pool_size},arrival={arrival_label}"));
         }
     }
@@ -7243,6 +7245,7 @@ fn suite_coverage_e5_calibrated_scale(
         };
         if !SUITE_REQUIRED_E5_VERIFY_WORKERS.contains(&workers)
             || !suite_calibration_metadata_ready(aggregate, model)
+            || !suite_mempool_scale_evidence_volume_ready(aggregate, pool_size)
         {
             continue;
         }
@@ -7439,10 +7442,13 @@ fn suite_coverage_e10_reth_live(rows: &[&AggregateRow]) -> Vec<PaperSuiteCoverag
         {
             continue;
         }
-        let anchors =
-            suite_reth_live_new_block_anchors(&aggregate.0.join("evidence").join("events.jsonl"));
+        let events_path = aggregate.0.join("evidence").join("events.jsonl");
+        let anchors = suite_reth_live_new_block_anchors(&events_path);
         let new_block_events = anchors.len();
-        if aggregate.1.run.scenario == "reth-live" && new_block_events > 0 {
+        if aggregate.1.run.scenario == "reth-live"
+            && new_block_events > 0
+            && validation_artifact_status(&aggregate.4, "evidence/events.jsonl") == "pass"
+        {
             observed.insert("reth-live-canonical-new-block-events".to_owned());
             header_anchors.extend(anchors.iter().cloned());
         }
@@ -7480,6 +7486,7 @@ fn suite_e10_prepare_only_ready(row: &AggregateRow, new_block_events: usize) -> 
         && suite_jsonl_row_count(&row.0.join("evidence").join("witnesses.jsonl")).unwrap_or(0) > 0
         && suite_jsonl_row_count(&row.0.join("evidence").join("replay_inputs.jsonl")).unwrap_or(0)
             > 0
+        && validation_artifact_status(&row.4, "evidence/events.jsonl") == "pass"
         && validation_artifact_status(&row.4, "evidence/witnesses.jsonl") == "pass"
         && validation_artifact_status(&row.4, "evidence/replay_inputs.jsonl") == "pass"
 }
@@ -7489,6 +7496,7 @@ fn suite_e10_live_submission_ready(row: &AggregateRow, new_block_events: usize) 
     let evidence = row.0.join("evidence");
     manifest.run.scenario == "reth-live-submit"
         && new_block_events > 0
+        && suite_reth_live_confirmed_event_count(&evidence.join("events.jsonl")) > 0
         && manifest.run.backend_capabilities.exact_block_witnesses
         && manifest.run.backend_capabilities.live_submission_transport
         && manifest.run.backend_capabilities.confirmed_nullifier_events
@@ -7499,11 +7507,17 @@ fn suite_e10_live_submission_ready(row: &AggregateRow, new_block_events: usize) 
         && suite_count(&row.4, "confirmed_artifacts") > 0
         && suite_count(&row.4, "filtering_records") > 0
         && suite_jsonl_row_count(&evidence.join("txs.jsonl")).unwrap_or(0) > 0
+        && suite_jsonl_row_count(&evidence.join("witnesses.jsonl")).unwrap_or(0) > 0
+        && suite_jsonl_row_count(&evidence.join("replay_inputs.jsonl")).unwrap_or(0) > 0
         && suite_jsonl_row_count(&evidence.join("inclusions.jsonl")).unwrap_or(0) > 0
         && suite_jsonl_row_count(&evidence.join("filtering.jsonl")).unwrap_or(0) > 0
+        && validation_artifact_status(&row.4, "evidence/events.jsonl") == "pass"
+        && validation_artifact_status(&row.4, "evidence/witnesses.jsonl") == "pass"
+        && validation_artifact_status(&row.4, "evidence/replay_inputs.jsonl") == "pass"
         && validation_artifact_status(&row.4, "evidence/txs.jsonl") == "pass"
         && validation_artifact_status(&row.4, "evidence/inclusions.jsonl") == "pass"
         && validation_artifact_status(&row.4, "evidence/filtering.jsonl") == "pass"
+        && validation_artifact_status(&row.4, "evidence/live_submission_source.json") == "pass"
         && validation_artifact_status(&row.4, "plots/latency-summary.csv") == "pass"
 }
 
@@ -7588,6 +7602,21 @@ fn suite_reth_live_new_block_anchors(path: &Path) -> BTreeSet<String> {
         .collect()
 }
 
+fn suite_reth_live_confirmed_event_count(path: &Path) -> usize {
+    let Ok(events) = read_jsonl::<ChainEventRecord>(path) else {
+        return 0;
+    };
+    events
+        .into_iter()
+        .filter(|event| {
+            event.event_kind == "new-block"
+                && event.source == "reth"
+                && event.confirmed_nullifier_count > 0
+                && !event.confirmed_artifacts.is_empty()
+        })
+        .count()
+}
+
 fn suite_e10_shared_anchor_requirement(
     header_anchors: &BTreeSet<String>,
     prepare_anchors: &BTreeSet<String>,
@@ -7652,6 +7681,27 @@ fn suite_mempool_scale_point(
         .or_else(|| (config.txs_per_block > 0).then_some(config.txs_per_block))?;
     let arrival_label = suite_arrival_label(config)?;
     Some((pool_size, arrival_label))
+}
+
+fn suite_mempool_scale_evidence_volume_ready(row: &AggregateRow, pool_size: usize) -> bool {
+    let Some(config) = row.1.run.stream_config.as_ref() else {
+        return false;
+    };
+    let Some(expected_txs) = suite_mempool_scale_expected_tx_count(config, pool_size) else {
+        return false;
+    };
+    suite_count(&row.4, "prepared") >= expected_txs
+        && suite_count(&row.4, "submitted") >= expected_txs
+        && suite_count(&row.4, "candidate_records") >= expected_txs
+}
+
+fn suite_mempool_scale_expected_tx_count(
+    config: &HarnessStreamConfigRecord,
+    pool_size: usize,
+) -> Option<usize> {
+    let arrival_rate_tps = config.arrival_rate_tps.as_deref()?.parse::<f64>().ok()?;
+    let duration_ms = config.blocks.checked_mul(config.block_time_ms)?;
+    Some(rate_duration_tx_count(arrival_rate_tps, duration_ms).min(pool_size))
 }
 
 fn suite_retention_reorg_point(manifest: &HarnessManifest) -> Option<(usize, u64, u64)> {
@@ -9424,6 +9474,25 @@ mod tests {
 
     #[cfg(feature = "reth")]
     #[test]
+    fn reth_live_submit_input_schema_requires_positive_latency_steps() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("operator-evidence.json");
+        let mut evidence = minimal_reth_live_submit_schema_value();
+        evidence["steps"][0]["elapsed_ns"] = serde_json::json!(0);
+        write_json(&path, &evidence).unwrap();
+
+        let err = validate_json_file_against_schema_text(
+            "reth-live-submit-evidence.schema.json",
+            RETH_LIVE_SUBMIT_EVIDENCE_INPUT_SCHEMA,
+            &path,
+        )
+        .unwrap_err();
+        assert!(err.contains("external draft-2020-12 schema validation failed"));
+        assert!(err.contains("elapsed_ns"));
+    }
+
+    #[cfg(feature = "reth")]
+    #[test]
     fn reth_live_submit_input_schema_rejects_untyped_lifecycle_rows() {
         let evidence = minimal_reth_live_submit_schema_value();
 
@@ -10588,6 +10657,14 @@ mod tests {
         row.1.run.calibration_model = calibration_model.map(str::to_owned);
         row.1.run.calibration_source =
             calibration_model.map(|model| format!("target/eval/e3/calibration/{model}.json"));
+        let expected_txs = row
+            .1
+            .run
+            .stream_config
+            .as_ref()
+            .and_then(|config| suite_mempool_scale_expected_tx_count(config, pool_size))
+            .unwrap_or(pool_size);
+        set_validation_counts(&mut row, expected_txs, expected_txs, expected_txs, 0, 0, 0);
         if proof_corpus_ready {
             row.1.run.proof_corpus_hash = Some(format!("0x{:064x}", 1));
             row.1.run.proof_corpus_size = Some(SUITE_MIN_PROOF_CORPUS_SIZE);
@@ -10790,7 +10867,7 @@ mod tests {
         fs::write(run_dir.join("plots").join("rejection-reasons.csv"), csv).unwrap();
 
         let mut row = aggregate_test_row(run_id);
-        row.0 = run_dir;
+        row.0 = run_dir.clone();
         row.1.run.scenario = "adversarial".into();
         row.1.run.stream_config = Some(HarnessStreamConfigRecord {
             blocks: 1,
@@ -10826,11 +10903,20 @@ mod tests {
         }
 
         let mut row = aggregate_test_row(run_id);
-        row.0 = run_dir;
+        row.0 = run_dir.clone();
         row.1.run.scenario = "reth-live".into();
         row.1.run.chain_backend = "reth".into();
         row.1.run.chain_backend_kind = ChainBackendKind::Reth;
         row.1.run.event_source = "reth-live".into();
+        if with_event {
+            row.4["files"]
+                .as_array_mut()
+                .expect("files array")
+                .push(serde_json::json!({
+                    "path": "evidence/events.jsonl",
+                    "status": "pass"
+                }));
+        }
         row
     }
 
@@ -10850,7 +10936,7 @@ mod tests {
         .unwrap();
 
         let mut row = aggregate_test_row(run_id);
-        row.0 = run_dir;
+        row.0 = run_dir.clone();
         row.1.run.scenario = "reth-live-prepare".into();
         row.1.run.chain_backend = "reth".into();
         row.1.run.chain_backend_kind = ChainBackendKind::Reth;
@@ -10864,6 +10950,10 @@ mod tests {
         row.1.run.event_source = "reth-live".into();
         set_validation_counts(&mut row, 1, 0, 0, 0, 0, 0);
         row.4["files"].as_array_mut().expect("files array").extend([
+            serde_json::json!({
+                "path": "evidence/events.jsonl",
+                "status": "pass"
+            }),
             serde_json::json!({
                 "path": "evidence/witnesses.jsonl",
                 "status": "pass"
@@ -10880,10 +10970,19 @@ mod tests {
         let run_dir = root.join(run_id);
         fs::create_dir_all(run_dir.join("evidence")).unwrap();
         fs::create_dir_all(run_dir.join("plots")).unwrap();
-        write_reth_live_event(&run_dir);
         fs::write(
             run_dir.join("evidence").join("txs.jsonl"),
             serde_json::json!({"stage": "submitted", "status": "ok"}).to_string() + "\n",
+        )
+        .unwrap();
+        fs::write(
+            run_dir.join("evidence").join("witnesses.jsonl"),
+            serde_json::json!({"user_label": "reth-live-user-0"}).to_string() + "\n",
+        )
+        .unwrap();
+        fs::write(
+            run_dir.join("evidence").join("replay_inputs.jsonl"),
+            serde_json::json!({"user_label": "reth-live-user-0"}).to_string() + "\n",
         )
         .unwrap();
         fs::write(
@@ -10903,7 +11002,7 @@ mod tests {
         .unwrap();
 
         let mut row = aggregate_test_row(run_id);
-        row.0 = run_dir;
+        row.0 = run_dir.clone();
         row.1.run.scenario = "reth-live-submit".into();
         row.1.run.chain_backend = "reth".into();
         row.1.run.chain_backend_kind = ChainBackendKind::Reth;
@@ -10917,9 +11016,62 @@ mod tests {
         row.1.run.event_source = "reth-live".into();
         set_validation_counts(&mut row, 1, 1, 1, 1, 1, 1);
         row.4["count_reconciliation"]["filtering_records"] = serde_json::json!(1);
+
+        let confirmed_artifact = reth_live_test_confirmed_artifact(&row.1.run);
+        write_reth_live_event_records(
+            &run_dir,
+            &[
+                reth_live_event_record(1, B256::with_last_byte(1), Vec::new()),
+                reth_live_event_record(2, B256::with_last_byte(2), vec![confirmed_artifact]),
+            ],
+        );
+        write_json(
+            run_dir.join("evidence").join("live_submission_source.json"),
+            &serde_json::json!({
+                "privacy_class": "aggregate",
+                "source_kind": "operator-reth-live-submit",
+                "chain_id": row.1.run.chain_id,
+                "event_source": "reth-live",
+                "tx_source": row.1.run.tx_source.clone(),
+                "sidecar_run_id": "operator-sidecar-test",
+                "source_commit": "operator-sidecar-test-commit",
+                "source_command_hash": B256::repeat_byte(0x11).to_string(),
+                "reth_database_fingerprint": "reth-db:test-fingerprint",
+                "witness_rpc_fingerprint": "witness-rpc:test-fingerprint",
+                "submission_endpoint_fingerprint": "submission:test-fingerprint",
+                "capture_start_block": 1,
+                "capture_start_block_hash": B256::with_last_byte(1).to_string(),
+                "capture_end_block": 2,
+                "capture_end_block_hash": B256::with_last_byte(2).to_string(),
+                "captured_at_unix_ms": 1,
+                "capture_duration_ms": 1,
+                "reth_node_label": "reth-devnet",
+                "witness_provider_label": "json-rpc-exact-block",
+                "submission_transport": "live-sidecar",
+                "inclusion_observer": "reth-canonical-chain",
+                "confirmation_observer": "confirmed-nullifier-event",
+                "exact_block_witnesses": true,
+                "live_submission_transport": true,
+                "confirmed_nullifier_events": true,
+                "operator_notes": null
+            }),
+        )
+        .unwrap();
         row.4["files"].as_array_mut().expect("files array").extend([
             serde_json::json!({
+                "path": "evidence/events.jsonl",
+                "status": "pass"
+            }),
+            serde_json::json!({
                 "path": "evidence/txs.jsonl",
+                "status": "pass"
+            }),
+            serde_json::json!({
+                "path": "evidence/witnesses.jsonl",
+                "status": "pass"
+            }),
+            serde_json::json!({
+                "path": "evidence/replay_inputs.jsonl",
                 "status": "pass"
             }),
             serde_json::json!({
@@ -10928,6 +11080,10 @@ mod tests {
             }),
             serde_json::json!({
                 "path": "evidence/filtering.jsonl",
+                "status": "pass"
+            }),
+            serde_json::json!({
+                "path": "evidence/live_submission_source.json",
                 "status": "pass"
             }),
             serde_json::json!({
@@ -10943,30 +11099,63 @@ mod tests {
     }
 
     fn write_reth_live_event_with_hash(run_dir: &Path, block_number: u64, block_hash: B256) {
-        fs::write(
-            run_dir.join("evidence").join("events.jsonl"),
-            serde_json::json!({
-                "event_kind": "new-block",
-                "source": "reth",
-                "cursor": "event-0",
-                "observed_at_unix_ms": 1,
-                "block_number": block_number,
-                "block_hash": block_hash.to_string(),
-                "parent_hash": format!("0x{:064x}", 0),
-                "state_root": format!("0x{:064x}", 2),
-                "timestamp": 1,
-                "base_fee_per_gas": format!("0x{:064x}", 0),
-                "confirmed_nullifier_count": 0,
-                "confirmed_nullifiers": [],
-                "confirmed_artifacts": [],
-                "reorg_split_block": null,
-                "reorg_removed": [],
-                "reorg_added": []
-            })
-            .to_string()
-                + "\n",
+        write_reth_live_event_records(
+            run_dir,
+            &[reth_live_event_record(block_number, block_hash, Vec::new())],
+        );
+    }
+
+    fn write_reth_live_event_records(run_dir: &Path, records: &[ChainEventRecord]) {
+        let text = records
+            .iter()
+            .map(|record| serde_json::to_string(record).unwrap())
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        fs::write(run_dir.join("evidence").join("events.jsonl"), text).unwrap();
+    }
+
+    fn reth_live_event_record(
+        block_number: u64,
+        block_hash: B256,
+        confirmed_artifacts: Vec<ghostpool_primitives::ConfirmedNullifierArtifact>,
+    ) -> ChainEventRecord {
+        let confirmed_nullifiers = confirmed_artifacts
+            .iter()
+            .map(|artifact| artifact.nullifier_index)
+            .collect::<Vec<_>>();
+        ChainEventRecord {
+            event_kind: "new-block".into(),
+            source: "reth".into(),
+            cursor: format!("event-{block_number}"),
+            observed_at_unix_ms: 1,
+            block_number,
+            block_hash,
+            parent_hash: B256::ZERO,
+            state_root: B256::with_last_byte(2),
+            timestamp: 1,
+            base_fee_per_gas: alloy_primitives::U256::ZERO,
+            confirmed_nullifier_count: confirmed_artifacts.len(),
+            confirmed_nullifiers,
+            confirmed_artifacts,
+            reorg_split_block: None,
+            reorg_removed: Vec::new(),
+            reorg_added: Vec::new(),
+        }
+    }
+
+    fn reth_live_test_confirmed_artifact(
+        run: &HarnessRunDescriptor,
+    ) -> ghostpool_primitives::ConfirmedNullifierArtifact {
+        let domain = ghostpool_primitives::DomainBinding::new(run.chain_id);
+        ghostpool_primitives::ConfirmedNullifierArtifact::encrypted_envelope(
+            &domain,
+            run.commitment_suite_id.clone(),
+            run.nullifier_h2c_suite_id.clone(),
+            ghostpool_primitives::NullifierIndex::from_raw(B256::repeat_byte(0x31)),
+            Some(B256::repeat_byte(0x32)),
+            None,
         )
-        .unwrap();
     }
 
     fn aggregate_envelope_size_row(run_id: &str, samples: usize) -> AggregateRow {
@@ -11803,6 +11992,20 @@ mod tests {
                 .is_some_and(|blocker| blocker.contains("missing"))
         );
 
+        let mut weak_volume_rows = complete_rows.clone();
+        weak_volume_rows[0].4["count_reconciliation"]["prepared"] = serde_json::json!(0);
+        weak_volume_rows[0].4["count_reconciliation"]["submitted"] = serde_json::json!(0);
+        weak_volume_rows[0].4["count_reconciliation"]["candidate_records"] = serde_json::json!(0);
+        let weak_volume_summary = build_paper_suite_summary(&weak_volume_rows);
+        let weak_volume_e5 = suite_experiment(&weak_volume_summary, "E5");
+        assert_eq!(weak_volume_e5.status.as_str(), "present-incomplete");
+        assert!(
+            weak_volume_e5
+                .blocker
+                .as_ref()
+                .is_some_and(|blocker| blocker.contains("missing"))
+        );
+
         let complete_summary = build_paper_suite_summary(&complete_rows);
         let complete_e5 = suite_experiment(&complete_summary, "E5");
         assert_eq!(complete_e5.status.as_str(), "present-paper-usable");
@@ -12102,6 +12305,34 @@ mod tests {
                 .is_some_and(|blocker| blocker.contains("missing 2 of 3 required values"))
         );
 
+        let mut missing_source_submit =
+            aggregate_reth_live_submission_row(dir.path(), "e10-missing-source-submit");
+        missing_source_submit
+            .4
+            .get_mut("files")
+            .and_then(serde_json::Value::as_array_mut)
+            .unwrap()
+            .retain(|file| {
+                file.get("path").and_then(serde_json::Value::as_str)
+                    != Some("evidence/live_submission_source.json")
+            });
+        let missing_source_summary = build_paper_suite_summary(&[
+            aggregate_reth_live_row(dir.path(), "e10-missing-source-header", true),
+            aggregate_reth_live_prepare_row(dir.path(), "e10-missing-source-prepare"),
+            missing_source_submit,
+        ]);
+        let missing_source_e10 = suite_experiment(&missing_source_summary, "E10");
+        assert_eq!(missing_source_e10.status.as_str(), "present-incomplete");
+        assert_eq!(
+            missing_source_e10.coverage_requirements[0].status.as_str(),
+            "fail"
+        );
+        assert!(
+            missing_source_e10.coverage_requirements[0]
+                .details
+                .contains("reth-live-submit-include-confirm-latency")
+        );
+
         let complete_rows = vec![
             aggregate_reth_live_row(dir.path(), "e10-complete-header", true),
             aggregate_reth_live_prepare_row(dir.path(), "e10-complete-prepare"),
@@ -12129,7 +12360,17 @@ mod tests {
         let header = aggregate_reth_live_row(dir.path(), "e10-split-header", true);
         let prepare = aggregate_reth_live_prepare_row(dir.path(), "e10-split-prepare");
         let submit = aggregate_reth_live_submission_row(dir.path(), "e10-split-submit");
-        write_reth_live_event_with_hash(&submit.0, 99, B256::with_last_byte(99));
+        write_reth_live_event_records(
+            &submit.0,
+            &[
+                reth_live_event_record(99, B256::with_last_byte(99), Vec::new()),
+                reth_live_event_record(
+                    100,
+                    B256::with_last_byte(100),
+                    vec![reth_live_test_confirmed_artifact(&submit.1.run)],
+                ),
+            ],
+        );
 
         let summary = build_paper_suite_summary(&[header, prepare, submit]);
         let e10 = suite_experiment(&summary, "E10");

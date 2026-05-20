@@ -397,7 +397,7 @@ proof_calibration = path/to/proof-calibration.json
 calibration_model = logical-delay | modeled-queue | proof-corpus-replay
 proof_corpus = path/to/proof-corpus/ # required for proof-corpus-replay
 proof_corpus_sampling = round-robin | seeded-random
-verify_workers = 1, 2, 4, 8, 16
+verify_workers = 1, 2, 4, 8 # 16 is optional stretch coverage
 arrival_model = deterministic | poisson
 artifact_mode = summary
 ```

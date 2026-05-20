@@ -145,7 +145,7 @@
       "additionalProperties": true,
       "properties": {
         "elapsed_ns": {
-          "minimum": 0,
+          "minimum": 1,
           "type": "integer"
         },
         "label": {

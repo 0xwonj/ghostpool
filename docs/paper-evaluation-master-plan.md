@@ -450,8 +450,13 @@ Implement and validate this package first:
     latency evidence imported from operator-produced real sidecar/Reth runs
     when operator infrastructure is available. The import path validates the
     operator JSON against the checked-in draft-2020-12 input schema and
-    validates supplied lifecycle arrays against the checked-in artifact schemas;
-    E10 and suite preset artifacts include the operator schema under
+    validates supplied lifecycle arrays against the checked-in artifact schemas.
+    The live-submit source attestation must preserve operator provenance,
+    endpoint fingerprints, and the captured Reth block range, and suite
+    aggregation must count it only when the source, event, witness,
+    replay-input, transaction, inclusion, filtering, and positive-latency
+    artifacts all validate. E10 and suite preset artifacts include the
+    operator schema under
     `operator-input-schemas/`, an operator schema index, and the nested record
     schemas required for preflight validation before execution.
 11. Minimal artifact-mode, verifier-mode, and calibration-model ablations.
@@ -483,8 +488,9 @@ Allowed claims, if validation passes:
 - live Reth submission, inclusion, confirmation, and latency only from a
   validation-passing live-submission bundle that records
   `live_submission_transport=true`, lifecycle files, confirmed-nullifier event
-  artifacts, required latency steps, and an operator source attestation
-  preserved as `evidence/live_submission_source.json`.
+  artifacts, required positive latency steps, and an operator source attestation
+  preserved as `evidence/live_submission_source.json` with endpoint
+  fingerprints and captured Reth block-range binding.
 
 Disallowed claims until separate evidence exists:
 
