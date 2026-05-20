@@ -168,7 +168,8 @@ Status: live implementation checklist for `ghostpool-harness` against
   prepare-only evidence from `reth-live-prepare`, and a live
   submit/include/confirm latency bundle with `live_submission_transport=true`,
   real `txs`, `inclusions`, `filtering`, confirmed-nullifier event artifacts,
-  and the required prepare/submit/include/confirm latency steps. Header-only
+  the required prepare/submit/include/confirm latency steps, and a preserved
+  `evidence/live_submission_source.json` operator source attestation. Header-only
   and prepare-only bundles therefore cannot complete E10 by themselves. Suite aggregation
   also supports `--require-complete-suite`, which writes the diagnostic
   package first and then exits nonzero unless every required E1-E10 experiment
@@ -457,7 +458,11 @@ Status: live implementation checklist for `ghostpool-harness` against
   sweep, and E10 has a feature-gated executable Reth canonical-header
   observation slice, an opt-in exact-witness client-preparation smoke path, and
   a `--live-submit-evidence <json>` normalization path for operator-produced
-  live submit/include/confirm evidence. E10 preset rows intentionally remain
+  live submit/include/confirm evidence. That imported JSON must now carry a
+  source attestation that is preserved as
+  `evidence/live_submission_source.json` and must bind the sidecar run to the
+  manifest `chain_id`, `event_source`, `tx_source`, exact-witness support, live
+  transport, and confirmed-nullifier extraction. E10 preset rows intentionally remain
   dry-run until an operator supplies `--reth-db` and, for the prepare-only
   path, `--witness-rpc` plus a signing scalar while building with
   `--features "reth json-rpc"`, or supplies a validation-passing live-submit
@@ -569,7 +574,8 @@ Status: live implementation checklist for `ghostpool-harness` against
   experiment family. E10's suite requirement is now fail-closed across Reth
   headers, exact-witness preparation, and live submit/include/confirm latency
   evidence with `live_submission_transport=true`, confirmed-nullifier event
-  artifacts, lifecycle artifact files, and required latency steps present, so
+  artifacts, lifecycle artifact files, required latency steps, and operator
+  source attestation present, so
   header-only and prepare-only artifacts are incomplete by design.
   `aggregate --suite --require-complete-suite` is now the fail-closed final
   package gate: it leaves `paper-package.json` and the blocker summary behind

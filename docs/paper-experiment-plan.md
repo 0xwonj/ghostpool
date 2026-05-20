@@ -648,7 +648,10 @@ Workload:
 
 - real or recorded headers and exact-block account proofs;
 - recorded transaction arrival trace when available;
-- confirmed-nullifier extraction only if implemented.
+- confirmed-nullifier extraction only if implemented;
+- imported live submit/include/confirm evidence only when the operator JSON
+  carries a source attestation that the harness preserves as
+  `evidence/live_submission_source.json`.
 
 Metrics:
 
@@ -666,7 +669,10 @@ Paper use:
 Limitations:
 
 - Reth anchor lookup alone is not txpool or builder integration;
-- no direct payload-builder claim without a matching adapter artifact.
+- no direct payload-builder claim without a matching adapter artifact;
+- no live submission, inclusion, confirmation, or latency claim from an
+  imported bundle that lacks source attestation for exact-block witnesses, live
+  transport, and confirmed-nullifier extraction.
 
 Required figures/tables:
 

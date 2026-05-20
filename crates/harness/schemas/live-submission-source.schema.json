@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "capture_duration_ms": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "captured_at_unix_ms": {
+      "minimum": 1,
+      "type": "integer"
+    },
+    "chain_id": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "confirmation_observer": {
+      "const": "confirmed-nullifier-event",
+      "type": "string"
+    },
+    "confirmed_nullifier_events": {
+      "type": "boolean"
+    },
+    "event_source": {
+      "const": "reth-live",
+      "type": "string"
+    },
+    "exact_block_witnesses": {
+      "type": "boolean"
+    },
+    "inclusion_observer": {
+      "const": "reth-canonical-chain",
+      "type": "string"
+    },
+    "live_submission_transport": {
+      "type": "boolean"
+    },
+    "operator_notes": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "privacy_class": {
+      "const": "aggregate",
+      "type": "string"
+    },
+    "reth_node_label": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "sidecar_run_id": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "source_command_hash": {
+      "anyOf": [
+        {
+          "pattern": "^0x[0-9a-fA-F]+$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "source_commit": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "source_kind": {
+      "const": "operator-reth-live-submit",
+      "type": "string"
+    },
+    "submission_transport": {
+      "const": "live-sidecar",
+      "type": "string"
+    },
+    "tx_source": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "witness_provider_label": {
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "privacy_class",
+    "source_kind",
+    "chain_id",
+    "event_source",
+    "tx_source",
+    "sidecar_run_id",
+    "captured_at_unix_ms",
+    "capture_duration_ms",
+    "reth_node_label",
+    "witness_provider_label",
+    "submission_transport",
+    "inclusion_observer",
+    "confirmation_observer",
+    "exact_block_witnesses",
+    "live_submission_transport",
+    "confirmed_nullifier_events"
+  ],
+  "title": "GhostPool harness evidence/live_submission_source.json",
+  "type": "object"
+}

@@ -477,7 +477,8 @@ Allowed claims, if validation passes:
 - live Reth submission, inclusion, confirmation, and latency only from a
   validation-passing live-submission bundle that records
   `live_submission_transport=true`, lifecycle files, confirmed-nullifier event
-  artifacts, and required latency steps.
+  artifacts, required latency steps, and an operator source attestation
+  preserved as `evidence/live_submission_source.json`.
 
 Disallowed claims until separate evidence exists:
 

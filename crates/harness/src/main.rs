@@ -47,7 +47,8 @@ use ghostpool_harness::{
 use ghostpool_harness::{
     BlockLifecycleRecord, ErrorRecord, FilteringRecord, HarnessUserManifest,
     InclusionCandidateRecord, InclusionRecord, OpenedPayloadDiagnosticRecord,
-    OpeningLifecycleRecord, PoolMetricsRecord, ProjectionLinkRecord, SchedulerDecisionRecord,
+    OpeningLifecycleRecord, PoolMetricsRecord, ProjectionLinkRecord, RethLiveSubmitSourceRecord,
+    SchedulerDecisionRecord,
 };
 #[cfg(feature = "reth")]
 use ghostpool_harness::{RethHarnessBackend, RethLiveConfig, RethLiveScenario};
@@ -2749,8 +2750,10 @@ const RETH_LIVE_PREPARE_PRIORITY_FEE_WEI: u128 = 2_000_000_000;
 
 #[cfg(feature = "reth")]
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RethLiveSubmitEvidenceInput {
     schema_version: u32,
+    source: RethLiveSubmitSourceRecord,
     #[serde(default)]
     workload: Option<String>,
     #[serde(default)]
@@ -2822,6 +2825,7 @@ impl From<RethLiveSubmitEvidenceRecords> for LifecycleRecords {
             account_state: records.account_state,
             pool_metrics: records.pool_metrics,
             verifier_queue: records.verifier_queue,
+            live_submission_source: None,
         }
     }
 }
@@ -3013,6 +3017,73 @@ async fn execute_reth_live_prepare_step(
 }
 
 #[cfg(feature = "reth")]
+fn validate_reth_live_submit_source_input(
+    source: &RethLiveSubmitSourceRecord,
+    common: &CommonRunArgs,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if source.privacy_class != "aggregate" {
+        return Err("reth live submit source privacy_class must be aggregate".into());
+    }
+    if source.source_kind != "operator-reth-live-submit" {
+        return Err("reth live submit source_kind must be operator-reth-live-submit".into());
+    }
+    if source.chain_id != common.chain_id {
+        return Err(format!(
+            "reth live submit source chain_id {} does not match --chain-id {}",
+            source.chain_id, common.chain_id
+        )
+        .into());
+    }
+    if source.event_source != "reth-live" {
+        return Err("reth live submit source event_source must be reth-live".into());
+    }
+    if common.tx_source != "generated" && common.tx_source != source.tx_source {
+        return Err(format!(
+            "reth live submit source tx_source {} does not match explicit --tx-source {}",
+            source.tx_source, common.tx_source
+        )
+        .into());
+    }
+    if source.tx_source.trim().is_empty()
+        || source.sidecar_run_id.trim().is_empty()
+        || source.reth_node_label.trim().is_empty()
+        || source.witness_provider_label.trim().is_empty()
+    {
+        return Err(
+            "reth live submit source must include nonempty tx_source, sidecar_run_id, reth_node_label, and witness_provider_label"
+                .into(),
+        );
+    }
+    if source.captured_at_unix_ms == 0 {
+        return Err("reth live submit source captured_at_unix_ms must be positive".into());
+    }
+    if source.submission_transport != "live-sidecar" {
+        return Err("reth live submit source submission_transport must be live-sidecar".into());
+    }
+    if source.inclusion_observer != "reth-canonical-chain" {
+        return Err(
+            "reth live submit source inclusion_observer must be reth-canonical-chain".into(),
+        );
+    }
+    if source.confirmation_observer != "confirmed-nullifier-event" {
+        return Err(
+            "reth live submit source confirmation_observer must be confirmed-nullifier-event"
+                .into(),
+        );
+    }
+    if !source.exact_block_witnesses
+        || !source.live_submission_transport
+        || !source.confirmed_nullifier_events
+    {
+        return Err(
+            "reth live submit source must attest exact witnesses, live submission transport, and confirmed-nullifier events"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(feature = "reth")]
 async fn execute_reth_live_submit_import_row(
     args: &RethLiveRunArgs,
     row: &ExperimentMatrixRow,
@@ -3035,14 +3106,23 @@ async fn execute_reth_live_submit_import_row(
     }
 
     let evidence: RethLiveSubmitEvidenceInput = read_json(evidence_path)?;
-    if evidence.schema_version != 1 {
+    let RethLiveSubmitEvidenceInput {
+        schema_version,
+        source,
+        workload,
+        users,
+        steps,
+        records,
+    } = evidence;
+    if schema_version != 1 {
         return Err(format!(
             "reth live submit evidence schema_version must be 1, got {}",
-            evidence.schema_version
+            schema_version
         )
         .into());
     }
-    if evidence.users.is_empty() {
+    validate_reth_live_submit_source_input(&source, &common)?;
+    if users.is_empty() {
         return Err("reth live submit evidence must include at least one manifest user".into());
     }
 
@@ -3054,13 +3134,15 @@ async fn execute_reth_live_submit_import_row(
         common_sp1_elf(&common),
     )
     .await?;
-    let workload = evidence.workload.unwrap_or_else(|| {
+    let workload = workload.unwrap_or_else(|| {
         format!(
             "reth-live:operator-submit-include-confirm:{}",
             evidence_path.display()
         )
     });
-    let records: LifecycleRecords = evidence.records.into();
+    let tx_source = source.tx_source.clone();
+    let mut records: LifecycleRecords = records.into();
+    records.live_submission_source = Some(source);
     let run = HarnessRunDescriptor {
         run_id: row.run_id.clone(),
         scenario: "reth-live-submit".into(),
@@ -3078,7 +3160,7 @@ async fn execute_reth_live_submit_import_row(
             confirmed_nullifier_events: true,
         },
         event_source: common.event_source.unwrap_or_else(|| "reth-live".into()),
-        tx_source: common.tx_source,
+        tx_source,
         prover_mode: common.prover_mode.as_str().into(),
         verifier_mode: common.verifier_mode.as_str().into(),
         proof_backend: prover.label().into(),
@@ -3104,7 +3186,7 @@ async fn execute_reth_live_submit_import_row(
         commitment_suite_id: prover.manifest().commitment_suite_id.clone(),
         nullifier_h2c_suite_id: prover.manifest().nullifier_h2c_suite_id.clone(),
         encryption_binding_suite_id: prover.manifest().encryption_binding_suite_id.clone(),
-        users: evidence.users,
+        users,
     };
     let manifest = HarnessManifest::from_descriptor(std::env::args().collect(), run, &records);
     let summary = HarnessSummary {
@@ -3114,7 +3196,7 @@ async fn execute_reth_live_submit_import_row(
             scenario: "reth-live-submit".into(),
             workload,
             status: "completed".into(),
-            steps: evidence.steps,
+            steps,
         }],
     };
     let out_dir = Path::new(&row.out_dir);

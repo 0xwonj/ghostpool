@@ -747,6 +747,55 @@ pub struct LifecycleRecords {
     pub pool_metrics: Vec<PoolMetricsRecord>,
     /// Per-verification queue measurements.
     pub verifier_queue: Vec<VerifierQueueRecord>,
+    /// Operator provenance for imported Reth live-submission evidence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_submission_source: Option<RethLiveSubmitSourceRecord>,
+}
+
+/// Operator provenance for a Reth live submit/include/confirm evidence import.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RethLiveSubmitSourceRecord {
+    /// Artifact privacy class.
+    pub privacy_class: String,
+    /// Source contract label.
+    pub source_kind: String,
+    /// EVM chain ID observed by the operator sidecar.
+    pub chain_id: u64,
+    /// Event source label used by the imported lifecycle records.
+    pub event_source: String,
+    /// Transaction source label used by the imported lifecycle records.
+    pub tx_source: String,
+    /// Operator-side run ID.
+    pub sidecar_run_id: String,
+    /// Optional operator-side code revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_commit: Option<String>,
+    /// Optional hash of the operator-side command/config.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_command_hash: Option<String>,
+    /// Capture timestamp in milliseconds since Unix epoch.
+    pub captured_at_unix_ms: u128,
+    /// Capture duration in milliseconds.
+    pub capture_duration_ms: u64,
+    /// Non-secret Reth node/database label.
+    pub reth_node_label: String,
+    /// Non-secret witness-provider label.
+    pub witness_provider_label: String,
+    /// Live submission transport label.
+    pub submission_transport: String,
+    /// Inclusion observer label.
+    pub inclusion_observer: String,
+    /// Confirmation observer label.
+    pub confirmation_observer: String,
+    /// Whether exact-block witnesses were captured.
+    pub exact_block_witnesses: bool,
+    /// Whether the source used live submission transport.
+    pub live_submission_transport: bool,
+    /// Whether confirmed-nullifier events were extracted from canonical chain data.
+    pub confirmed_nullifier_events: bool,
+    /// Optional operator note.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operator_notes: Option<String>,
 }
 
 /// JSONL record for one observed chain event.
@@ -2130,6 +2179,11 @@ pub fn write_artifact_bundle(
         evidence_dir.join("verifier_queue.jsonl"),
         &records.verifier_queue,
     )?;
+    if manifest.run.scenario == "reth-live-submit"
+        && let Some(source) = &records.live_submission_source
+    {
+        write_json(evidence_dir.join("live_submission_source.json"), source)?;
+    }
     write_jsonl(evidence_dir.join("filtering.jsonl"), &records.filtering)?;
     write_jsonl(evidence_dir.join("errors.jsonl"), &records.errors)?;
     write_jsonl(
@@ -3243,6 +3297,7 @@ fn artifact_consistency_violations(
         }
         if run.scenario == "reth-live-submit" {
             let counts = count_reconciliation(records);
+            validate_reth_live_submit_source(run, records, &mut violations);
             if run.artifact_mode != "full" {
                 violations.push(
                     "reth-live-submit evidence must use artifact_mode=full so lifecycle files are retained"
@@ -5741,6 +5796,103 @@ fn exact_anchor_violations(run: &HarnessRunDescriptor, records: &LifecycleRecord
     violations
 }
 
+fn validate_reth_live_submit_source(
+    run: &HarnessRunDescriptor,
+    records: &LifecycleRecords,
+    violations: &mut Vec<String>,
+) {
+    let Some(source) = records.live_submission_source.as_ref() else {
+        violations.push(
+            "reth-live-submit bundle must include evidence/live_submission_source.json".into(),
+        );
+        return;
+    };
+    if source.privacy_class != "aggregate" {
+        violations.push(format!(
+            "reth-live-submit source privacy_class {} must be aggregate",
+            source.privacy_class
+        ));
+    }
+    if source.source_kind != "operator-reth-live-submit" {
+        violations.push(format!(
+            "reth-live-submit source_kind {} must be operator-reth-live-submit",
+            source.source_kind
+        ));
+    }
+    if source.chain_id != run.chain_id {
+        violations.push(format!(
+            "reth-live-submit source chain_id {} does not match manifest chain_id {}",
+            source.chain_id, run.chain_id
+        ));
+    }
+    if source.event_source != run.event_source {
+        violations.push(format!(
+            "reth-live-submit source event_source {} does not match manifest event_source {}",
+            source.event_source, run.event_source
+        ));
+    }
+    if source.tx_source != run.tx_source {
+        violations.push(format!(
+            "reth-live-submit source tx_source {} does not match manifest tx_source {}",
+            source.tx_source, run.tx_source
+        ));
+    }
+    if source.sidecar_run_id.trim().is_empty() {
+        violations.push("reth-live-submit source sidecar_run_id must be nonempty".into());
+    }
+    if source.captured_at_unix_ms == 0 {
+        violations.push("reth-live-submit source captured_at_unix_ms must be positive".into());
+    }
+    if source.reth_node_label.trim().is_empty() {
+        violations.push("reth-live-submit source reth_node_label must be nonempty".into());
+    }
+    if source.witness_provider_label.trim().is_empty() {
+        violations.push("reth-live-submit source witness_provider_label must be nonempty".into());
+    }
+    if source.submission_transport != "live-sidecar" {
+        violations.push(format!(
+            "reth-live-submit source submission_transport {} must be live-sidecar",
+            source.submission_transport
+        ));
+    }
+    if source.inclusion_observer != "reth-canonical-chain" {
+        violations.push(format!(
+            "reth-live-submit source inclusion_observer {} must be reth-canonical-chain",
+            source.inclusion_observer
+        ));
+    }
+    if source.confirmation_observer != "confirmed-nullifier-event" {
+        violations.push(format!(
+            "reth-live-submit source confirmation_observer {} must be confirmed-nullifier-event",
+            source.confirmation_observer
+        ));
+    }
+    if !source.exact_block_witnesses
+        || source.exact_block_witnesses != run.backend_capabilities.exact_block_witnesses
+    {
+        violations.push(
+            "reth-live-submit source must attest exact_block_witnesses matching manifest capabilities"
+                .into(),
+        );
+    }
+    if !source.live_submission_transport
+        || source.live_submission_transport != run.backend_capabilities.live_submission_transport
+    {
+        violations.push(
+            "reth-live-submit source must attest live_submission_transport matching manifest capabilities"
+                .into(),
+        );
+    }
+    if !source.confirmed_nullifier_events
+        || source.confirmed_nullifier_events != run.backend_capabilities.confirmed_nullifier_events
+    {
+        violations.push(
+            "reth-live-submit source must attest confirmed_nullifier_events matching manifest capabilities"
+                .into(),
+        );
+    }
+}
+
 fn deterministic_replay_hash(records: &LifecycleRecords) -> B256 {
     let value = serde_json::json!({
         "events": records.events,
@@ -5751,6 +5903,7 @@ fn deterministic_replay_hash(records: &LifecycleRecords) -> B256 {
         "filtering": records.filtering,
         "pool_metrics": records.pool_metrics,
         "verifier_queue": records.verifier_queue,
+        "live_submission_source": records.live_submission_source,
     });
     let bytes = serde_json::to_vec(&value).unwrap_or_default();
     keccak256(bytes)
@@ -5999,6 +6152,24 @@ const REPLAY_INPUT_REQUIRED: &[&str] = &[
     "account_proof",
     "witness_report",
     "expected_envelope",
+];
+const RETH_LIVE_SUBMIT_SOURCE_REQUIRED: &[&str] = &[
+    "privacy_class",
+    "source_kind",
+    "chain_id",
+    "event_source",
+    "tx_source",
+    "sidecar_run_id",
+    "captured_at_unix_ms",
+    "capture_duration_ms",
+    "reth_node_label",
+    "witness_provider_label",
+    "submission_transport",
+    "inclusion_observer",
+    "confirmation_observer",
+    "exact_block_witnesses",
+    "live_submission_transport",
+    "confirmed_nullifier_events",
 ];
 const INCLUSION_REQUIRED: &[&str] = &[
     "privacy_class",
@@ -6249,6 +6420,14 @@ const ARTIFACT_CONTRACTS: &[ArtifactContract] = &[
         false,
         USER_REQUIRED,
         Some("restricted-diagnostic"),
+    ),
+    ArtifactContract::json_for_scenario(
+        "evidence/live_submission_source.json",
+        "live-submission-source.schema.json",
+        "aggregate",
+        false,
+        "reth-live-submit",
+        RETH_LIVE_SUBMIT_SOURCE_REQUIRED,
     ),
     ArtifactContract::jsonl(
         "evidence/events.jsonl",
@@ -6728,6 +6907,10 @@ fn validate_semantic_artifact_payload(
         "evidence/users.jsonl" => {
             compare_expected_text(path, artifact_path, render_jsonl(&run.users))
         }
+        "evidence/live_submission_source.json" => match records.live_submission_source.as_ref() {
+            Some(source) => compare_expected_text(path, artifact_path, render_json(source)),
+            None => Err("reth-live-submit missing live submission source record".into()),
+        },
         "evidence/events.jsonl" => {
             compare_expected_text(path, artifact_path, render_jsonl(&records.events))
         }
@@ -7572,6 +7755,9 @@ fn checked_in_schema_text(schema: &str) -> Option<&'static str> {
             Some(include_str!("../schemas/inclusion-candidates.schema.json"))
         }
         "inclusions.schema.json" => Some(include_str!("../schemas/inclusions.schema.json")),
+        "live-submission-source.schema.json" => Some(include_str!(
+            "../schemas/live-submission-source.schema.json"
+        )),
         "manifest.schema.json" => Some(include_str!("../schemas/manifest.schema.json")),
         "metrics-csv.schema.json" => Some(include_str!("../schemas/metrics-csv.schema.json")),
         "metrics.schema.json" => Some(include_str!("../schemas/metrics.schema.json")),
@@ -8495,6 +8681,27 @@ fn schema_properties(path: &str) -> Option<serde_json::Value> {
             "nonce_plan": string(),
             "privacy_class": { "const": "restricted-diagnostic", "type": "string" },
             "tx_source": string()
+        })),
+        "evidence/live_submission_source.json" => Some(serde_json::json!({
+            "capture_duration_ms": integer(),
+            "captured_at_unix_ms": positive_integer(),
+            "chain_id": integer(),
+            "confirmation_observer": { "const": "confirmed-nullifier-event", "type": "string" },
+            "confirmed_nullifier_events": boolean(),
+            "event_source": { "const": "reth-live", "type": "string" },
+            "exact_block_witnesses": boolean(),
+            "inclusion_observer": { "const": "reth-canonical-chain", "type": "string" },
+            "live_submission_transport": boolean(),
+            "operator_notes": string_or_null(),
+            "privacy_class": { "const": "aggregate", "type": "string" },
+            "reth_node_label": nonempty_string(),
+            "sidecar_run_id": nonempty_string(),
+            "source_command_hash": hex_string_or_null(),
+            "source_commit": string_or_null(),
+            "source_kind": { "const": "operator-reth-live-submit", "type": "string" },
+            "submission_transport": { "const": "live-sidecar", "type": "string" },
+            "tx_source": nonempty_string(),
+            "witness_provider_label": nonempty_string()
         })),
         "evidence/events.jsonl" => Some(serde_json::json!({
             "base_fee_per_gas": hex_string(),
@@ -10385,6 +10592,27 @@ mod tests {
             pool_size_before: 1,
             pool_size_after: 0,
         });
+        records.live_submission_source = Some(RethLiveSubmitSourceRecord {
+            privacy_class: "aggregate".into(),
+            source_kind: "operator-reth-live-submit".into(),
+            chain_id: run.chain_id,
+            event_source: run.event_source.clone(),
+            tx_source: run.tx_source.clone(),
+            sidecar_run_id: "operator-e10-live-submit-test".into(),
+            source_commit: Some("test-sidecar-commit".into()),
+            source_command_hash: None,
+            captured_at_unix_ms: 1,
+            capture_duration_ms: 1,
+            reth_node_label: "test-reth-node".into(),
+            witness_provider_label: "test-json-rpc-witness".into(),
+            submission_transport: "live-sidecar".into(),
+            inclusion_observer: "reth-canonical-chain".into(),
+            confirmation_observer: "confirmed-nullifier-event".into(),
+            exact_block_witnesses: true,
+            live_submission_transport: true,
+            confirmed_nullifier_events: true,
+            operator_notes: None,
+        });
         let summary = HarnessSummary {
             runs: 1,
             successful_runs: 1,
@@ -10420,6 +10648,30 @@ mod tests {
         assert!(report.paper_usable);
         assert_eq!(report.count_reconciliation.submitted, 1);
         assert_eq!(claims.chain_evidence_label, "reth-live-submit");
+
+        let mut missing_source_records = records;
+        missing_source_records.live_submission_source = None;
+        let missing_metrics = build_metrics(&manifest.run, &summary, &missing_source_records);
+        let missing_claims = structured_claims(&manifest.run, &missing_source_records);
+        let missing_report = validate_bundle_with_summary(
+            &manifest,
+            Some(&summary),
+            &missing_source_records,
+            &missing_metrics,
+            &missing_claims,
+            Vec::new(),
+        );
+        let consistency = missing_report
+            .gates
+            .iter()
+            .find(|gate| gate.gate == "consistency")
+            .unwrap();
+        assert_eq!(consistency.status, ValidationStatus::Fail);
+        assert!(
+            consistency
+                .details
+                .contains("evidence/live_submission_source.json")
+        );
     }
 
     #[test]

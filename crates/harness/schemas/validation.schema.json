@@ -96,6 +96,7 @@
               "plots/resource-summary.csv",
               "plots/rejection-reasons.csv",
               "evidence/users.jsonl",
+              "evidence/live_submission_source.json",
               "evidence/events.jsonl",
               "evidence/workload_events.jsonl",
               "evidence/blocks.jsonl",
@@ -149,6 +150,7 @@
               "plot-resource-summary.schema.json",
               "plot-rejection-reasons.schema.json",
               "users.schema.json",
+              "live-submission-source.schema.json",
               "events.schema.json",
               "workload-events.schema.json",
               "blocks.schema.json",
@@ -187,8 +189,8 @@
         ],
         "type": "object"
       },
-      "maxItems": 38,
-      "minItems": 38,
+      "maxItems": 39,
+      "minItems": 39,
       "type": "array"
     },
     "gates": {

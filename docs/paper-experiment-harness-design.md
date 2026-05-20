@@ -744,7 +744,7 @@ series.
 | E7 Adversarial workloads | invalid mix generator, pre-proof and post-proof rejection metrics, candidate pollution check. |
 | E8 Retention and reorg | block-indexed nullifier store metrics, pruning controls, deterministic reorg injection. |
 | E9 Bandwidth and artifact size | envelope/proof/public-input size extraction, backend-specific size summaries. |
-| E10 Reth/live integration | exact-block live witness path, event recorder, replay path, explicit live/replay claim labels. |
+| E10 Reth/live integration | exact-block live witness path, event recorder, live-submit source attestation import, replay path, explicit live/replay claim labels. |
 
 ## Verification Gates
 
