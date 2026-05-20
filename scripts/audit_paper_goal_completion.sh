@@ -327,7 +327,38 @@ figures_manifest="${figures_dir}/manifest.json"
 if [[ -f "${figures_manifest}" ]] && jq_available; then
   figure_count="$(jq -r '(.outputs // []) | length' "${figures_manifest}")"
   figure_package="$(jq -r '.paper_package // ""' "${figures_manifest}")"
-  if [[ "${figure_count}" -gt 0 && "${figure_package}" == "${expected_figure_package:-${final_package}}" ]]; then
+  figure_file_failures=0
+  figure_file_problem=""
+  while IFS= read -r manifest_figure_path; do
+    if [[ -z "${manifest_figure_path}" ]]; then
+      figure_file_failures=$((figure_file_failures + 1))
+      if [[ -z "${figure_file_problem}" ]]; then
+        figure_file_problem="manifest output is missing path"
+      fi
+      continue
+    fi
+    figure_path="${manifest_figure_path}"
+    if [[ "${figure_path}" != /* ]]; then
+      figure_path="${figures_dir}/${figure_path}"
+    fi
+    if [[ ! -s "${figure_path}" ]]; then
+      figure_file_failures=$((figure_file_failures + 1))
+      if [[ -z "${figure_file_problem}" ]]; then
+        figure_file_problem="figure file is missing or empty: ${figure_path}"
+      fi
+    elif [[ "${figure_path}" != *.svg ]]; then
+      figure_file_failures=$((figure_file_failures + 1))
+      if [[ -z "${figure_file_problem}" ]]; then
+        figure_file_problem="figure output is not an SVG file: ${figure_path}"
+      fi
+    elif ! grep -q '<svg' "${figure_path}"; then
+      figure_file_failures=$((figure_file_failures + 1))
+      if [[ -z "${figure_file_problem}" ]]; then
+        figure_file_problem="figure output does not contain an SVG root: ${figure_path}"
+      fi
+    fi
+  done < <(jq -r '(.outputs // [])[] | .path // ""' "${figures_manifest}")
+  if [[ "${figure_count}" -gt 0 && "${figure_package}" == "${expected_figure_package:-${final_package}}" && "${figure_file_failures}" -eq 0 ]]; then
     add_check "paper_figures" \
       "Paper figures must be rendered from the admitted final strict aggregate." \
       "${figures_manifest}" \
@@ -338,7 +369,7 @@ if [[ -f "${figures_manifest}" ]] && jq_available; then
       "Paper figures must be rendered from the admitted final strict aggregate." \
       "${figures_manifest}" \
       "fail" \
-      "unexpected figure manifest: outputs=${figure_count}, paper_package=${figure_package:-missing}"
+      "unexpected figure manifest: outputs=${figure_count}, paper_package=${figure_package:-missing}, figure_file_failures=${figure_file_failures}${figure_file_problem:+, first_problem=${figure_file_problem}}"
   fi
 else
   add_check "paper_figures" \

@@ -180,9 +180,11 @@ paper-evaluation flow:
   unless the master plan, harness-structure audit script, harness scripts,
   assembled suite root, concrete E10 operator handoff bundle, clean E1-E9
   pre-E10 package, ready E10 inputs, final strict E1-E10 aggregate, and rendered
-  figures all exist and agree. Against the current suite root it passes the
-  harness-structure items and blocks on E10 readiness, the absent final strict
-  aggregate, and absent final figures.
+  figures all exist and agree. The figure gate checks that the manifest points
+  back to the admitted final package and that every listed SVG output exists and
+  is nonempty. Against the current suite root it passes the harness-structure
+  items and blocks on E10 readiness, the absent final strict aggregate, and
+  absent final figures.
 - `scripts/audit_harness_structure_completion.sh` is the separate milestone
   audit for this session boundary. It verifies the source-of-truth documents,
   harness launchers, final-suite-ready E1-E9 root, fail-closed complete-suite
@@ -1029,7 +1031,9 @@ Implement and validate this package first:
     After rendering figures, it runs
     `scripts/audit_paper_goal_completion.sh` so a successful final run leaves a
     machine-readable prompt-to-artifact completion checklist under
-    `operator/paper-goal-completion-audit.json`.
+    `operator/paper-goal-completion-audit.json`; that checklist dereferences the
+    rendered figure manifest and verifies the listed SVG files, rather than
+    trusting the manifest alone.
 11. Minimal artifact-mode, verifier-mode, and calibration-model ablations.
 
 This supports the paper claim that GhostPool preserves the required
