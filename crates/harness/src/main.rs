@@ -48,7 +48,7 @@ use ghostpool_harness::{
     BlockLifecycleRecord, ErrorRecord, FilteringRecord, HarnessUserManifest,
     InclusionCandidateRecord, InclusionRecord, OpenedPayloadDiagnosticRecord,
     OpeningLifecycleRecord, PoolMetricsRecord, ProjectionLinkRecord, RethLiveSubmitSourceRecord,
-    SchedulerDecisionRecord,
+    SchedulerDecisionRecord, validate_json_file_against_schema_text,
 };
 #[cfg(feature = "reth")]
 use ghostpool_harness::{RethHarnessBackend, RethLiveConfig, RethLiveScenario};
@@ -3104,6 +3104,13 @@ async fn execute_reth_live_submit_import_row(
     {
         return Err("--event-source for reth-live submit evidence must be reth-live".into());
     }
+
+    validate_json_file_against_schema_text(
+        "reth-live-submit-evidence.schema.json",
+        RETH_LIVE_SUBMIT_EVIDENCE_INPUT_SCHEMA,
+        evidence_path,
+    )
+    .map_err(|err| format!("reth live submit evidence input failed schema validation: {err}"))?;
 
     let evidence: RethLiveSubmitEvidenceInput = read_json(evidence_path)?;
     let RethLiveSubmitEvidenceInput {
@@ -8981,6 +8988,92 @@ mod tests {
             }
             _ => panic!("expected reth-live run command"),
         }
+    }
+
+    #[cfg(feature = "reth")]
+    fn minimal_reth_live_submit_schema_value() -> serde_json::Value {
+        serde_json::json!({
+            "schema_version": 1,
+            "source": {
+                "privacy_class": "aggregate",
+                "source_kind": "operator-reth-live-submit",
+                "chain_id": 31337,
+                "event_source": "reth-live",
+                "tx_source": "operator-sidecar",
+                "sidecar_run_id": "operator-sidecar-test",
+                "captured_at_unix_ms": 1,
+                "capture_duration_ms": 1,
+                "reth_node_label": "reth-devnet",
+                "witness_provider_label": "eip1898-json-rpc",
+                "submission_transport": "live-sidecar",
+                "inclusion_observer": "reth-canonical-chain",
+                "confirmation_observer": "confirmed-nullifier-event",
+                "exact_block_witnesses": true,
+                "live_submission_transport": true,
+                "confirmed_nullifier_events": true
+            },
+            "users": [{
+                "privacy_class": "restricted-diagnostic",
+                "label": "operator-user-0",
+                "address": "0x1111111111111111111111111111111111111111",
+                "tx_source": "operator-sidecar",
+                "nonce_plan": "operator-live-submit"
+            }],
+            "steps": [
+                {
+                    "step_id": "prepare-reth-live-exact-witness-tx",
+                    "label": "prepare",
+                    "elapsed_ns": 1,
+                    "status": "ok"
+                },
+                {
+                    "step_id": "submit-reth-live-envelope",
+                    "label": "submit",
+                    "elapsed_ns": 1,
+                    "status": "ok"
+                },
+                {
+                    "step_id": "observe-reth-live-builder-inclusion",
+                    "label": "include",
+                    "elapsed_ns": 1,
+                    "status": "ok"
+                },
+                {
+                    "step_id": "observe-reth-live-confirmation",
+                    "label": "confirm",
+                    "elapsed_ns": 1,
+                    "status": "ok"
+                }
+            ],
+            "records": {
+                "events": [{}],
+                "txs": [{}],
+                "witnesses": [{}],
+                "replay_inputs": [{}],
+                "filtering": [{}],
+                "inclusion_candidates": [{}],
+                "inclusions": [{}]
+            }
+        })
+    }
+
+    #[cfg(feature = "reth")]
+    #[test]
+    fn reth_live_submit_input_schema_rejects_nested_contract_drift() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("operator-evidence.json");
+        let mut evidence = minimal_reth_live_submit_schema_value();
+        evidence["records"]["unknown_lifecycle_file"] = serde_json::json!([]);
+        write_json(&path, &evidence).unwrap();
+
+        let err = validate_json_file_against_schema_text(
+            "reth-live-submit-evidence.schema.json",
+            RETH_LIVE_SUBMIT_EVIDENCE_INPUT_SCHEMA,
+            &path,
+        )
+        .unwrap_err();
+        assert!(err.contains("external draft-2020-12 schema validation failed"));
+        assert!(err.contains("unknown_lifecycle_file"));
     }
 
     #[cfg(feature = "json-rpc")]

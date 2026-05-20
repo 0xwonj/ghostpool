@@ -5,7 +5,7 @@ use std::{
     fs::{self, File},
     io::{BufWriter, Write},
     path::Path,
-    process::Command,
+    process::{Command, Stdio},
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -308,6 +308,90 @@ elif artifact_format == "csv":
 else:
     fail(str(artifact_path), f"unsupported artifact format {artifact_format}")
 "#;
+
+const EXTERNAL_JSON_SCHEMA_TEXT_VALIDATOR: &str = r#"
+import json
+import sys
+from pathlib import Path
+
+from jsonschema.validators import validator_for
+
+artifact_path = Path(sys.argv[1])
+
+schema = json.loads(sys.stdin.read())
+
+validator_cls = validator_for(schema)
+validator_cls.check_schema(schema)
+validator = validator_cls(schema)
+
+with artifact_path.open("r", encoding="utf-8") as handle:
+    instance = json.load(handle)
+
+errors = sorted(validator.iter_errors(instance), key=lambda error: list(error.path))
+if errors:
+    error = errors[0]
+    path = "$"
+    for part in error.path:
+        if isinstance(part, int):
+            path += f"[{part}]"
+        else:
+            path += f".{part}"
+    print(f"{path}: {error.message}", file=sys.stderr)
+    raise SystemExit(1)
+"#;
+
+pub fn validate_json_file_against_schema_text(
+    schema_name: &str,
+    schema_text: &str,
+    artifact_path: &Path,
+) -> Result<(), String> {
+    let python =
+        std::env::var("GHOSTPOOL_HARNESS_JSONSCHEMA_PYTHON").unwrap_or_else(|_| "python3".into());
+    let mut child = Command::new(&python)
+        .arg("-c")
+        .arg(EXTERNAL_JSON_SCHEMA_TEXT_VALIDATOR)
+        .arg(artifact_path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err| {
+            format!(
+                "external draft-2020-12 schema validator failed to start via {python} for {schema_name}: {err}"
+            )
+        })?;
+    child
+        .stdin
+        .as_mut()
+        .ok_or_else(|| {
+            format!("external draft-2020-12 schema validator stdin unavailable for {schema_name}")
+        })?
+        .write_all(schema_text.as_bytes())
+        .map_err(|err| {
+            format!("external draft-2020-12 schema validator failed to read {schema_name}: {err}")
+        })?;
+    drop(child.stdin.take());
+
+    let output = child.wait_with_output().map_err(|err| {
+        format!("external draft-2020-12 schema validator failed for {schema_name}: {err}")
+    })?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let detail = if !stderr.trim().is_empty() {
+            stderr.trim()
+        } else {
+            stdout.trim()
+        };
+        return Err(format!(
+            "external draft-2020-12 schema validation failed for {} against {}: {}",
+            artifact_path.display(),
+            schema_name,
+            detail
+        ));
+    }
+    Ok(())
+}
 
 /// One timed scenario step.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
