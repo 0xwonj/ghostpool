@@ -3654,7 +3654,20 @@ struct PaperPresetMetadata {
     warmup_run_count: usize,
     operator_input_schema_index: Option<String>,
     operator_input_schemas: Vec<String>,
+    operator_actions: Vec<OperatorAction>,
     notes: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct OperatorAction {
+    action_id: String,
+    title: String,
+    evidence_role: String,
+    command_template: String,
+    required_features: Vec<String>,
+    required_operator_inputs: Vec<String>,
+    expected_artifacts: Vec<String>,
+    paper_admission_gate: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -3754,6 +3767,7 @@ fn preset_command(command: PresetCommand) -> Result<(), Box<dyn std::error::Erro
         warmup_run_count: plan.warmup_rows().count(),
         operator_input_schema_index,
         operator_input_schemas,
+        operator_actions: preset_operator_actions(command.experiment),
         notes: preset_notes(&command),
     };
     write_json(out.join("preset.json"), &metadata)?;
@@ -3874,6 +3888,111 @@ fn write_preset_operator_input_schemas(
     };
     write_json(out.join(index_path), &index)?;
     Ok(paths)
+}
+
+fn preset_operator_actions(experiment: PaperPresetArg) -> Vec<OperatorAction> {
+    if !matches!(
+        experiment,
+        PaperPresetArg::E10RethLive | PaperPresetArg::Suite
+    ) {
+        return Vec::new();
+    }
+
+    vec![
+        OperatorAction {
+            action_id: "e10-reth-canonical-headers".into(),
+            title: "Observe canonical Reth headers".into(),
+            evidence_role: "reth-live canonical-header coverage".into(),
+            command_template: [
+                "cargo run -p ghostpool-harness --features reth --",
+                "run reth-live",
+                "--backend reth",
+                "--event-source reth-live",
+                "--reth-db <RETH_DB>",
+                "--block-count <BLOCK_COUNT>",
+                "--profile evidence",
+                "--artifact-mode full",
+                "--run-id <E10_CANONICAL_RUN_ID>",
+                "--out <E10_CANONICAL_OUT_DIR>",
+            ]
+            .join(" "),
+            required_features: vec!["reth".into()],
+            required_operator_inputs: vec![
+                "read-only Reth MDBX database path".into(),
+                "captured canonical block range or latest-N block policy".into(),
+            ],
+            expected_artifacts: vec![
+                "evidence/events.jsonl with source=reth contiguous new-block records".into(),
+                "manifest.json with backend=reth and event_source=reth-live".into(),
+                "validation.json with paper_usable=true".into(),
+            ],
+            paper_admission_gate: "counts only as the E10 canonical-header piece; it cannot satisfy prepare-only or live-submit latency coverage".into(),
+        },
+        OperatorAction {
+            action_id: "e10-reth-exact-witness-prepare".into(),
+            title: "Prepare one exact-witness Reth client transaction".into(),
+            evidence_role: "reth-live-prepare exact-block witness and prepared transaction coverage".into(),
+            command_template: [
+                "cargo run -p ghostpool-harness --features 'reth json-rpc' --",
+                "run reth-live",
+                "--backend reth",
+                "--event-source reth-live",
+                "--reth-db <RETH_DB>",
+                "--witness-rpc <WITNESS_RPC>",
+                "--prepare-signing-scalar <PREPARE_SIGNING_SCALAR_HEX>",
+                "--block-count <BLOCK_COUNT>",
+                "--profile evidence",
+                "--artifact-mode full",
+                "--run-id <E10_PREPARE_RUN_ID>",
+                "--out <E10_PREPARE_OUT_DIR>",
+            ]
+            .join(" "),
+            required_features: vec!["reth".into(), "json-rpc".into()],
+            required_operator_inputs: vec![
+                "read-only Reth MDBX database path".into(),
+                "JSON-RPC endpoint serving eth_getProof for the same canonical range".into(),
+                "operator-controlled secp256k1 signing scalar for a disposable local prepare transaction".into(),
+            ],
+            expected_artifacts: vec![
+                "evidence/witnesses.jsonl retained by artifact_mode=full".into(),
+                "evidence/replay_inputs.jsonl retained by artifact_mode=full".into(),
+                "evidence/txs.jsonl with prepared transaction diagnostics".into(),
+                "validation.json with paper_usable=true".into(),
+            ],
+            paper_admission_gate: "counts only as the E10 prepare-only piece; it must not support live submission, inclusion, confirmation, or latency claims".into(),
+        },
+        OperatorAction {
+            action_id: "e10-reth-live-submit-import".into(),
+            title: "Import operator live submit/include/confirm evidence".into(),
+            evidence_role: "reth-live-submit transport, inclusion, confirmation, and latency coverage".into(),
+            command_template: [
+                "cargo run -p ghostpool-harness --features reth --",
+                "run reth-live",
+                "--backend reth",
+                "--event-source reth-live",
+                "--live-submit-evidence <RETH_LIVE_SUBMIT_EVIDENCE_JSON>",
+                "--profile evidence",
+                "--artifact-mode full",
+                "--run-id <E10_SUBMIT_RUN_ID>",
+                "--out <E10_SUBMIT_OUT_DIR>",
+            ]
+            .join(" "),
+            required_features: vec!["reth".into()],
+            required_operator_inputs: vec![
+                "operator JSON matching operator-input-schemas/reth-live-submit-evidence.schema.json".into(),
+                "nested lifecycle arrays matching operator-input-schemas/records/*.schema.json".into(),
+                "source.evidence_records_hash computed with measure reth-live-submit-evidence-hash".into(),
+                "source attestation with endpoint fingerprints and a contiguous captured Reth block range".into(),
+            ],
+            expected_artifacts: vec![
+                "evidence/live_submission_source.json with live_submission_transport=true".into(),
+                "lifecycle evidence for submit, inclusion, confirmation, filtering, and confirmed-nullifier events".into(),
+                "positive submit/include/confirm latency steps in summary.json".into(),
+                "validation.json with paper_usable=true".into(),
+            ],
+            paper_admission_gate: "counts as the E10 live-submit piece only after schema validation, source hash binding, contiguous Reth event-range validation, lifecycle validation, and positive latency checks all pass".into(),
+        },
+    ]
 }
 
 fn build_suite_preset_rows(
@@ -10670,6 +10789,53 @@ mod tests {
                 .iter()
                 .any(|path| path == "operator-input-schemas/records/txs.schema.json")
         );
+        let actions = preset["operator_actions"].as_array().unwrap();
+        assert_eq!(actions.len(), 3);
+        let action_ids = actions
+            .iter()
+            .map(|action| action["action_id"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            action_ids,
+            vec![
+                "e10-reth-canonical-headers",
+                "e10-reth-exact-witness-prepare",
+                "e10-reth-live-submit-import"
+            ]
+        );
+        let prepare = actions
+            .iter()
+            .find(|action| action["action_id"] == "e10-reth-exact-witness-prepare")
+            .unwrap();
+        assert!(
+            prepare["command_template"]
+                .as_str()
+                .unwrap()
+                .contains("--witness-rpc <WITNESS_RPC>")
+        );
+        assert!(
+            prepare["command_template"]
+                .as_str()
+                .unwrap()
+                .contains("--features 'reth json-rpc'")
+        );
+        let submit = actions
+            .iter()
+            .find(|action| action["action_id"] == "e10-reth-live-submit-import")
+            .unwrap();
+        assert!(
+            submit["command_template"]
+                .as_str()
+                .unwrap()
+                .contains("--live-submit-evidence <RETH_LIVE_SUBMIT_EVIDENCE_JSON>")
+        );
+        assert!(
+            submit["required_operator_inputs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|input| input.as_str().unwrap().contains("evidence_records_hash"))
+        );
         let preset_schema_path = dir
             .path()
             .join("planning-schemas")
@@ -10681,12 +10847,31 @@ mod tests {
             preset_schema["properties"]["operator_input_schema_index"]["type"][1],
             "null"
         );
+        assert_eq!(
+            preset_schema["properties"]["operator_actions"]["type"],
+            "array"
+        );
         ghostpool_harness::validate_json_file_against_schema_text(
             "preset.schema.json",
             PRESET_METADATA_SCHEMA,
             &dir.path().join("preset.json"),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn suite_preset_exports_e10_operator_action_contract() {
+        let actions = preset_operator_actions(PaperPresetArg::Suite);
+
+        assert_eq!(actions.len(), 3);
+        assert_eq!(actions[0].action_id, "e10-reth-canonical-headers");
+        assert_eq!(actions[1].action_id, "e10-reth-exact-witness-prepare");
+        assert_eq!(actions[2].action_id, "e10-reth-live-submit-import");
+        assert!(
+            actions[2]
+                .paper_admission_gate
+                .contains("contiguous Reth event-range")
+        );
     }
 
     #[test]

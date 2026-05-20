@@ -1,6 +1,6 @@
 # GhostPool Paper Evaluation Harness Gap Checklist
 
-Date: 2026-05-19
+Date: 2026-05-20
 
 Status: live implementation checklist for `ghostpool-harness` against
 [`paper-evaluation-master-plan.md`](./paper-evaluation-master-plan.md).
@@ -33,8 +33,6 @@ the following remain true:
 
 The remaining work after this milestone is experiment production:
 
-- produce the full E5 `modeled-queue` matrix from real verifier calibration;
-- produce the E5 1k `proof-corpus-replay` verifier-cost anchor matrix;
 - import a real validation-passing E10 operator/Reth live-submit bundle;
 - run the final required E1-E10 aggregate;
 - generate and review paper-grade figures from the admitted figure inputs.
@@ -59,6 +57,12 @@ support stronger claims than its label allows.
   - `ghostpool-harness calibrate verifier ...`
   - `ghostpool-harness measure envelope-size ...`
   - `ghostpool-harness aggregate ...`
+- E10 and suite presets now publish `operator_actions` in `preset.json`.
+  These templates describe the three external operator steps required by suite
+  admission: canonical Reth header observation, exact-witness prepare-only
+  evidence, and live-submit evidence import. They are metadata templates rather
+  than fake `run-matrix.json` rows, so generated matrices stay executable while
+  the external evidence contract remains machine-visible.
 - Normalized run labels in `manifest.json`:
   `run_id`, `profile`, `artifact_mode`, `prover_mode`, `verifier_mode`,
   `calibration_model`, and calibration/proof-corpus fields.
@@ -70,15 +74,22 @@ support stronger claims than its label allows.
 - `measure envelope-size` now normalizes summary rows to
   `scenario=envelope-size-analysis` and `workload=samples:<N>`, so generated
   measurement bundles satisfy the manifest/summary consistency gate.
-- Clean local E1/E2/E3/E4/E6/E7/E8/E9 paper artifacts have now been
-  regenerated with `dirty_worktree=false`. The current combined clean local
-  suite package at `target/eval/local-clean-suite-947917c-20260519/aggregate`
-  contains 74 validation-passing paper-usable runs and marks E1, E2, E3, E4,
-  E6, E7, E8, and E9 `present-paper-usable`. The final fail-closed gate at
-  `target/eval/local-clean-suite-947917c-20260519/aggregate-required` exits
-  nonzero with `8/10 required experiments are paper-usable`; the remaining
-  blockers are E5 calibrated mempool-scale coverage and E10 Reth-backed live
-  submission evidence.
+- Clean local E1 through E9 paper artifacts are now available with
+  `dirty_worktree=false`. The current combined clean suite package at
+  `target/eval/combined-e1-e9-plus-e5-28ee3c9-20260520/aggregate-f07fcfc`
+  contains 122 validation-passing paper-usable runs and marks E1, E2, E3, E4,
+  E5, E6, E7, E8, and E9 `present-paper-usable`. The final fail-closed gate
+  still reports `9/10 required experiments are paper-usable`; the remaining
+  blocker is E10 Reth-backed live submission evidence.
+- The clean E5 calibrated mempool-scale paper matrix has been produced at
+  `target/eval/e5-sp1-modeled-paper-seed0-55d0169-20260520/aggregate-28ee3c9`.
+  It contains 48 validation-passing paper-usable runs: the 36-row
+  `modeled-queue` matrix across 1k/10k/100k pool sizes, below/near/above
+  capacity-relative arrival rates, and 1/2/4/8 verifier workers, plus the
+  12-row 1k `proof-corpus-replay` verifier-cost anchor matrix across the same
+  arrival and worker axes. Suite admission now requires and validates the
+  calibration/corpus metadata for both tracks before marking E5
+  `present-paper-usable`.
 - The clean local E1/E6/E7/E8/E9 paper artifacts were regenerated on revision
   `db5fec5dacdcaff23a8ff1f062160ddbdaca6cdc` with
   `dirty_worktree=false`; the earlier combined package at
@@ -651,18 +662,18 @@ support stronger claims than its label allows.
   package gate: it leaves `paper-package.json` and the blocker summary behind
   for diagnosis, then fails unless the suite summary is complete. The latest
   local clean package at
-  `target/eval/local-clean-suite-947917c-20260519/aggregate` reaches 8/10
-  paper-usable experiments, and the required-suite gate fails only on E5 and
-  E10. The top-level `preset suite` command now plans the full suite and final
+  `target/eval/combined-e1-e9-plus-e5-28ee3c9-20260520/aggregate-f07fcfc`
+  reaches 9/10 paper-usable experiments, and the required-suite gate fails only
+  on E10. The top-level `preset suite` command now plans the full suite and final
   aggregate command, but it still only produces a runnable plan; paper-ready
   completeness requires executing or replacing the claim-gated rows with real
   artifacts. Real E2/E3 SP1 compressed calibration artifacts are now available
-  in this workspace and satisfy the suite-level E2/E3 gates, but the final gate
-  still cannot pass unless the full E5 modeled-queue calibrated matrix, the
-  1k proof-corpus replay anchor matrix, and an operator-produced Reth-backed
-  E10 live-submission bundle are supplied alongside the
-  local/evidence bundles; the current `reth-live-prepare` path is exact-witness
-  prepare-only evidence, not live-submission evidence.
+  in this workspace and satisfy the suite-level E2/E3 gates, and the E5
+  modeled-queue plus 1k proof-corpus replay anchor package now satisfies the
+  suite-level E5 gate. The final gate still cannot pass until an
+  operator-produced Reth-backed E10 live-submission bundle is supplied alongside
+  the local/evidence bundles; the current `reth-live-prepare` path is
+  exact-witness prepare-only evidence, not live-submission evidence.
 
 ## Current Verification Commands
 

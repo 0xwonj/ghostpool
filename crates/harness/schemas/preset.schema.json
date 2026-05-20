@@ -32,6 +32,63 @@
       },
       "type": "array"
     },
+    "operator_actions": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "command_template": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "evidence_role": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "expected_artifacts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "paper_admission_gate": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "required_features": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "required_operator_inputs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id",
+          "title",
+          "evidence_role",
+          "command_template",
+          "required_features",
+          "required_operator_inputs",
+          "expected_artifacts",
+          "paper_admission_gate"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
     "preset": {
       "minLength": 1,
       "type": "string"
@@ -72,6 +129,7 @@
     "warmup_run_count",
     "operator_input_schema_index",
     "operator_input_schemas",
+    "operator_actions",
     "notes"
   ],
   "title": "GhostPool harness preset.json",

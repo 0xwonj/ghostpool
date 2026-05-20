@@ -105,6 +105,30 @@ support modeled scale claims, proof-corpus replay can anchor verifier cost at
 the 1k level, and real Reth claims require real operator/Reth evidence. The
 artifact pipeline exists to keep these evidence classes separated.
 
+### Current Harness Status
+
+As of the 2026-05-20 checkpoint, the harness structure supports the planned
+paper-evaluation flow:
+
+- E1 through E9 have validation-passing, paper-usable local artifacts in the
+  current clean aggregate checkpoint;
+- E5 now has both the modeled-queue scale matrix and the 1k
+  proof-corpus-replay verifier-cost anchor admitted by suite aggregation;
+- aggregate figure bundling separates incompatible CSV headers instead of
+  merging heterogeneous sources;
+- E10 suite admission already requires three distinct evidence pieces:
+  canonical Reth headers, exact-witness prepare-only evidence, and
+  live-submit/include/confirm evidence;
+- E10 presets export operator schemas and operator action templates for those
+  external evidence-production steps, while the executable run matrix remains
+  limited to rows that can run without fake placeholder inputs.
+
+The remaining gap after the harness milestone is therefore experiment
+production, not an unresolved harness-design question: an operator must produce
+a real validation-passing E10 Reth live-submit bundle, the final E1-E10 suite
+aggregate must be run with that bundle included, and the admitted figure inputs
+must be rendered and reviewed as paper figures.
+
 ### Fairness Contract
 
 All comparative paper claims must be evaluated under a shared experiment
@@ -243,6 +267,9 @@ Implementation:
   schemas, and operator-input schemas are emitted where needed;
 - keep E10 operator schema export coupled to the preset so external evidence is
   produced against the same contract the harness imports;
+- keep E10 operator action templates in `preset.json` so the canonical-header,
+  exact-witness prepare, and live-submit import steps are visible without
+  polluting `run-matrix.json` with non-executable placeholder rows;
 - keep long calibration support resumable through partial streams rather than
   manual artifact surgery.
 
@@ -299,8 +326,8 @@ Implementation:
 
 - update [`paper-evaluation-gap-checklist.md`](./paper-evaluation-gap-checklist.md)
   with the harness milestone status;
-- record that complete paper results still require the full E5 matrix, real E10
-  operator/Reth evidence, final E1-E10 aggregation, and paper-grade figures;
+- record that complete paper results still require real E10 operator/Reth
+  evidence, final E1-E10 aggregation, and paper-grade figures;
 - commit the docs/code checkpoint from a clean worktree.
 
 Review:
@@ -332,9 +359,9 @@ This harness milestone is complete when:
 - the checkpoint is committed.
 
 This milestone is not the full paper-complete evaluation. The full evaluation
-is complete only after a later clean experiment session produces the full E5
-calibrated matrix, imports a real E10 operator/Reth live-submit bundle, runs the
-final E1-E10 suite aggregate, and generates the paper figures.
+is complete only after a later clean experiment session imports a real E10
+operator/Reth live-submit bundle, runs the final E1-E10 suite aggregate, and
+generates the paper figures.
 
 ## Target Shape
 
