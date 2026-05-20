@@ -851,6 +851,10 @@ Implement and validate this package first:
     exposes `ghostpool-harness measure reth-live-submit-evidence-hash --input
     <json> --out <patched-json>` so operators can compute the exact source
     `evidence_records_hash` without reimplementing the artifact hash framing.
+    `scripts/e10_operator_run.sh` is the checked-in operator workflow wrapper
+    for the real-environment path: it runs the header observation, SP1
+    prepare-only evidence, optional live-submit evidence patch/import, and
+    optional final strict suite aggregate from environment-supplied paths.
 11. Minimal artifact-mode, verifier-mode, and calibration-model ablations.
 
 This supports the paper claim that GhostPool preserves the required

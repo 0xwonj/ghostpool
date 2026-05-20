@@ -563,7 +563,11 @@ that must stay outside final paper claims until the matching evidence exists.
   path, `--witness-rpc` plus a signing scalar while building with
   `--features "reth json-rpc sp1"` and a compiled SP1 ELF for the
   paper-preferred real-proof path, or supplies a validation-passing live-submit
-  evidence JSON for the import path. A fixture/native prepare smoke remains a
+  evidence JSON for the import path. `scripts/e10_operator_run.sh` is the
+  executable operator handoff for that workflow: it checks the required
+  environment, runs canonical-header observation, runs SP1 prepare-only
+  evidence, optionally hashes/imports live-submit evidence, and optionally runs
+  the final strict suite aggregate. A fixture/native prepare smoke remains a
   control-plane check only and must not be cited as ZK proof-generation
   evidence.
 - Full event-driven scenario execution for every event kind. The current
@@ -739,6 +743,11 @@ cargo run -p ghostpool-harness -- aggregate target/eval/<run-id>
 cargo run -p ghostpool-harness -- aggregate target/eval/<suite-root> --suite
 cargo run -p ghostpool-harness -- aggregate target/eval/<suite-root> --suite --paper-admission strict --require-complete-suite
 python3 scripts/render_paper_figures.py target/eval/<suite-root>/aggregate
+GHOSTPOOL_RETH_DB=<reth-db> \
+GHOSTPOOL_WITNESS_RPC=<rpc> \
+GHOSTPOOL_E10_SIGNING_SCALAR=<hex> \
+GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf \
+scripts/e10_operator_run.sh
 ```
 
 ## Claim Discipline

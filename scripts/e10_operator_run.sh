@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<'USAGE'
+Run the E10 operator/Reth evidence workflow.
+
+Required environment:
+  GHOSTPOOL_RETH_DB                  Read-only Reth MDBX database path.
+  GHOSTPOOL_WITNESS_RPC             JSON-RPC endpoint serving EIP-1898 eth_getProof.
+  GHOSTPOOL_E10_SIGNING_SCALAR      Disposable secp256k1 scalar for prepare-only tx.
+  GHOSTPOOL_SP1_ELF                 SP1 leaf ELF path, usually target/sp1/ghostpool-sp1-leaf.
+
+Optional environment:
+  GHOSTPOOL_E10_ROOT                Output root. Default: target/eval/e10-operator-<utc>.
+  GHOSTPOOL_E10_RUN_ID              Run-id prefix. Default: e10-operator-<utc>.
+  GHOSTPOOL_E10_FEATURES            Cargo features. Default: reth json-rpc sp1.
+  GHOSTPOOL_LIVE_SUBMIT_EVIDENCE    Operator live-submit JSON to hash and import.
+  GHOSTPOOL_E10_SUITE_ROOT          Existing E1-E9/E10 suite root to aggregate after import.
+  GHOSTPOOL_E10_SUITE_OUT           Strict aggregate output path.
+
+The script does not fabricate E10 live-submit evidence. If
+GHOSTPOOL_LIVE_SUBMIT_EVIDENCE is absent, it still produces the canonical-header
+and SP1 prepare-only bundles, then stops before the live-submit import.
+USAGE
+}
+
+if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
+  usage
+  exit 0
+fi
+
+require_env() {
+  local name="$1"
+  if [[ -z "${!name:-}" ]]; then
+    echo "missing required environment: ${name}" >&2
+    usage >&2
+    exit 2
+  fi
+}
+
+require_env GHOSTPOOL_RETH_DB
+require_env GHOSTPOOL_WITNESS_RPC
+require_env GHOSTPOOL_E10_SIGNING_SCALAR
+require_env GHOSTPOOL_SP1_ELF
+
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+root="${GHOSTPOOL_E10_ROOT:-target/eval/e10-operator-${stamp}}"
+run_id="${GHOSTPOOL_E10_RUN_ID:-e10-operator-${stamp}}"
+features="${GHOSTPOOL_E10_FEATURES:-reth json-rpc sp1}"
+header_out="${root}/runs/${run_id}-header"
+prepare_out="${root}/runs/${run_id}-sp1-prepare"
+operator_dir="${root}/operator"
+import_out="${root}/runs/${run_id}-live-submit-import"
+
+mkdir -p "${operator_dir}"
+
+echo "E10 output root: ${root}"
+echo "Running canonical Reth header observation..."
+cargo run -p ghostpool-harness --features "${features}" -- \
+  run reth-live \
+  --backend reth \
+  --profile evaluation \
+  --artifact-mode full \
+  --reth-db "${GHOSTPOOL_RETH_DB}" \
+  --run-id "${run_id}-header" \
+  --out "${header_out}"
+
+echo "Running Reth exact-witness SP1 prepare-only evidence..."
+cargo run -p ghostpool-harness --features "${features}" -- \
+  run reth-live \
+  --backend reth \
+  --profile evaluation \
+  --artifact-mode full \
+  --reth-db "${GHOSTPOOL_RETH_DB}" \
+  --witness-rpc "${GHOSTPOOL_WITNESS_RPC}" \
+  --prepare-signing-scalar "${GHOSTPOOL_E10_SIGNING_SCALAR}" \
+  --proof-backend sp1-compressed \
+  --sp1-elf "${GHOSTPOOL_SP1_ELF}" \
+  --run-id "${run_id}-sp1-prepare" \
+  --out "${prepare_out}"
+
+if [[ -n "${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE:-}" ]]; then
+  patched_evidence="${operator_dir}/reth-live-submit-evidence.patched.json"
+  echo "Hashing and patching operator live-submit evidence..."
+  cargo run -p ghostpool-harness -- \
+    measure reth-live-submit-evidence-hash \
+    --input "${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE}" \
+    --out "${patched_evidence}"
+
+  echo "Importing operator live-submit evidence..."
+  cargo run -p ghostpool-harness --features "${features}" -- \
+    run reth-live \
+    --backend reth \
+    --profile evaluation \
+    --artifact-mode full \
+    --live-submit-evidence "${patched_evidence}" \
+    --run-id "${run_id}-live-submit-import" \
+    --out "${import_out}"
+else
+  echo "GHOSTPOOL_LIVE_SUBMIT_EVIDENCE is not set; live-submit import skipped."
+fi
+
+if [[ -n "${GHOSTPOOL_E10_SUITE_ROOT:-}" ]]; then
+  suite_out="${GHOSTPOOL_E10_SUITE_OUT:-${GHOSTPOOL_E10_SUITE_ROOT}/aggregate-strict-e10-${stamp}}"
+  echo "Running strict suite aggregate..."
+  cargo run -p ghostpool-harness -- \
+    aggregate "${GHOSTPOOL_E10_SUITE_ROOT}" \
+    --suite \
+    --paper-admission strict \
+    --require-complete-suite \
+    --out "${suite_out}"
+else
+  echo "GHOSTPOOL_E10_SUITE_ROOT is not set; strict suite aggregate skipped."
+fi
