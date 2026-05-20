@@ -59,7 +59,9 @@ support stronger claims than its label allows.
   - `ghostpool-harness calibrate verifier ...`
   - `ghostpool-harness measure envelope-size ...`
   - `ghostpool-harness aggregate ...`
-- E10 and suite presets now publish `operator_actions` in `preset.json`.
+- E10 and suite presets now publish `operator_actions` in `preset.json` and a
+  generated `operator-input-schemas/README.md` runbook alongside the live-submit
+  schemas.
   These templates describe the three external operator steps required by suite
   admission: canonical Reth header observation, exact-witness prepare-only
   evidence, and live-submit evidence import. They are metadata templates rather
@@ -565,8 +567,9 @@ that must stay outside final paper claims until the matching evidence exists.
   prepare, submit, inclusion, and confirmation steps. E10 and suite
   presets write
   `operator-input-schemas/reth-live-submit-evidence.schema.json`,
-  `operator-input-schemas/schema-index.json`, and the nested row schemas under
-  `operator-input-schemas/records/` alongside `run-matrix.json` so the
+  `operator-input-schemas/schema-index.json`, the nested row schemas under
+  `operator-input-schemas/records/`, and a generated
+  `operator-input-schemas/README.md` runbook alongside `run-matrix.json` so the
   operator-side JSON contract is part of the planned artifact set. Operators can
   run `ghostpool-harness measure reth-live-submit-evidence-check --input <json>
   --allow-hash-patch` to preflight the full live-submit JSON contract, nested

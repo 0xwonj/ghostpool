@@ -139,9 +139,10 @@ paper-evaluation flow:
   summary now records the observed E10 evidence tiers (`reth-header`,
   `reth-exact-witness-prepare`, `reth-sp1-prepare`,
   `reth-live-submit-operator`) and the active admission mode;
-- E10 presets export operator schemas and operator action templates for those
-  external evidence-production steps, while the executable run matrix remains
-  limited to rows that can run without fake placeholder inputs.
+- E10 presets export operator schemas, a generated operator README, and
+  operator action templates for those external evidence-production steps, while
+  the executable run matrix remains limited to rows that can run without fake
+  placeholder inputs.
 
 The remaining gap after the harness milestone is therefore experiment
 production, not an unresolved harness-design question: an operator must produce
@@ -345,9 +346,10 @@ Implementation:
 - keep `preset suite`, `preset e5`, and `preset e10` aligned with this fairness
   contract;
 - ensure `run-matrix.json`, `experiment.toml`, `reproduce.sh`, planning
-  schemas, and operator-input schemas are emitted where needed;
-- keep E10 operator schema export coupled to the preset so external evidence is
-  produced against the same contract the harness imports;
+  schemas, operator-input schemas, and operator runbooks are emitted where
+  needed;
+- keep E10 operator schema and runbook export coupled to the preset so external
+  evidence is produced against the same contract the harness imports;
 - keep E10 operator action templates in `preset.json` so the canonical-header,
   exact-witness prepare, and live-submit import steps are visible without
   polluting `run-matrix.json` with non-executable placeholder rows;
@@ -896,8 +898,9 @@ Implement and validate this package first:
     positive-latency artifacts all validate. E10 and suite
     preset artifacts include the
     operator schema under
-    `operator-input-schemas/`, an operator schema index, and the nested record
-    schemas required for preflight validation before execution. The harness also
+    `operator-input-schemas/`, an operator schema index, a generated
+    `operator-input-schemas/README.md` runbook, and the nested record schemas
+    required for preflight validation before execution. The harness also
     exposes `ghostpool-harness measure reth-live-submit-evidence-check --input
     <json> --allow-hash-patch` so operators can preflight the full JSON,
     nested lifecycle schemas, source attestation, capture range, users, latency

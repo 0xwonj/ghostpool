@@ -32,6 +32,12 @@
       },
       "type": "array"
     },
+    "operator_docs": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "operator_actions": {
       "items": {
         "additionalProperties": false,
@@ -129,6 +135,7 @@
     "warmup_run_count",
     "operator_input_schema_index",
     "operator_input_schemas",
+    "operator_docs",
     "operator_actions",
     "notes"
   ],
