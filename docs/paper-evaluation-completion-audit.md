@@ -2,7 +2,9 @@
 
 Date: 2026-05-20
 
-Audited code revision before this update: `ad17a65`
+This audit is maintained as a living completion checklist for the current
+paper-evaluation harness checkpoints. Use the git history for the exact commit
+that introduced each checkpointed change.
 
 Status: full paper-result objective is not complete. The harness-structure
 milestone is complete, but the full active objective still requires real E10
