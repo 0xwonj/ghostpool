@@ -1111,6 +1111,18 @@ async fn run_reth_live(args: RethLiveRunArgs) -> Result<(), Box<dyn std::error::
     let (orchestrator, plan) =
         build_orchestration_plan(&args.common, scenario_label, &experiment_id, &out)?;
     if args.dry_run {
+        #[cfg(feature = "reth")]
+        if let Some(evidence_path) = args.live_submit_evidence.as_deref() {
+            validate_reth_live_submit_common_args(&args.common)?;
+            read_reth_live_submit_evidence_input(&args.common, evidence_path)?;
+        }
+        #[cfg(not(feature = "reth"))]
+        if args.live_submit_evidence.is_some() {
+            return Err(
+                "reth-live submit evidence dry-run preflight requires building ghostpool-harness with --features reth"
+                    .into(),
+            );
+        }
         orchestrator.write_artifacts(&plan)?;
         println!(
             "ghostpool harness dry run recorded: scenario={} artifacts={}",
@@ -3135,52 +3147,17 @@ async fn execute_reth_live_submit_import_row(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut common = args.common.clone();
     apply_row_common(&mut common, row);
-    if common.artifact_mode != ArtifactModeArg::Full {
-        return Err(
-            "reth-live submit evidence import requires --artifact-mode full so txs.jsonl, witnesses.jsonl, inclusions.jsonl, and filtering.jsonl are retained"
-                .into(),
-        );
-    }
-    if common
-        .event_source
-        .as_deref()
-        .is_some_and(|source| source != "reth-live")
-    {
-        return Err("--event-source for reth-live submit evidence must be reth-live".into());
-    }
+    validate_reth_live_submit_common_args(&common)?;
 
-    validate_json_file_against_schema_text(
-        "reth-live-submit-evidence.schema.json",
-        RETH_LIVE_SUBMIT_EVIDENCE_INPUT_SCHEMA,
-        evidence_path,
-    )
-    .map_err(|err| format!("reth live submit evidence input failed schema validation: {err}"))?;
-    let evidence_value: serde_json::Value = read_json(evidence_path)?;
-    validate_reth_live_submit_record_arrays_against_artifact_schemas(
-        &evidence_path.display().to_string(),
-        &evidence_value,
-    )?;
-
-    let evidence: RethLiveSubmitEvidenceInput = serde_json::from_value(evidence_value)?;
+    let evidence = read_reth_live_submit_evidence_input(&common, evidence_path)?;
     let RethLiveSubmitEvidenceInput {
-        schema_version,
         source,
         workload,
         users,
         steps,
         records,
+        ..
     } = evidence;
-    if schema_version != 1 {
-        return Err(format!(
-            "reth live submit evidence schema_version must be 1, got {}",
-            schema_version
-        )
-        .into());
-    }
-    validate_reth_live_submit_source_input(&source, &common)?;
-    if users.is_empty() {
-        return Err("reth live submit evidence must include at least one manifest user".into());
-    }
 
     let domain = ghostpool_primitives::DomainBinding::new(common.chain_id);
     let prover = build_prover(
@@ -3259,6 +3236,64 @@ async fn execute_reth_live_submit_import_row(
     write_artifact_bundle(out_dir, &manifest, &summary, &records)?;
     ensure_passing_validation(out_dir, "reth-live submit evidence import")?;
     Ok(())
+}
+
+#[cfg(feature = "reth")]
+fn validate_reth_live_submit_common_args(
+    common: &CommonRunArgs,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if common.artifact_mode != ArtifactModeArg::Full {
+        return Err(
+            "reth-live submit evidence import requires --artifact-mode full so txs.jsonl, witnesses.jsonl, inclusions.jsonl, and filtering.jsonl are retained"
+                .into(),
+        );
+    }
+    if common
+        .event_source
+        .as_deref()
+        .is_some_and(|source| source != "reth-live")
+    {
+        return Err("--event-source for reth-live submit evidence must be reth-live".into());
+    }
+    Ok(())
+}
+
+#[cfg(feature = "reth")]
+fn read_reth_live_submit_evidence_input(
+    common: &CommonRunArgs,
+    evidence_path: &Path,
+) -> Result<RethLiveSubmitEvidenceInput, Box<dyn std::error::Error>> {
+    validate_json_file_against_schema_text(
+        "reth-live-submit-evidence.schema.json",
+        RETH_LIVE_SUBMIT_EVIDENCE_INPUT_SCHEMA,
+        evidence_path,
+    )
+    .map_err(|err| format!("reth live submit evidence input failed schema validation: {err}"))?;
+    let evidence_value: serde_json::Value = read_json(evidence_path)?;
+    validate_reth_live_submit_record_arrays_against_artifact_schemas(
+        &evidence_path.display().to_string(),
+        &evidence_value,
+    )?;
+
+    let evidence: RethLiveSubmitEvidenceInput = serde_json::from_value(evidence_value)?;
+    let RethLiveSubmitEvidenceInput {
+        schema_version,
+        ref source,
+        ref users,
+        ..
+    } = evidence;
+    if schema_version != 1 {
+        return Err(format!(
+            "reth live submit evidence schema_version must be 1, got {}",
+            schema_version
+        )
+        .into());
+    }
+    validate_reth_live_submit_source_input(source, common)?;
+    if users.is_empty() {
+        return Err("reth live submit evidence must include at least one manifest user".into());
+    }
+    Ok(evidence)
 }
 
 #[cfg(feature = "reth")]
@@ -9224,6 +9259,35 @@ mod tests {
         )
         .unwrap_err()
         .to_string();
+        assert!(err.contains("records.events"));
+        assert!(err.contains("event_kind"));
+    }
+
+    #[cfg(feature = "reth")]
+    #[tokio::test]
+    async fn reth_live_submit_dry_run_preflights_evidence_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let evidence_path = dir.path().join("operator-evidence.json");
+        write_json(&evidence_path, &minimal_reth_live_submit_schema_value()).unwrap();
+
+        let parsed = cli(&[
+            "run",
+            "reth-live",
+            "--backend",
+            "reth",
+            "--artifact-mode",
+            "full",
+            "--dry-run",
+            "--live-submit-evidence",
+            evidence_path.to_str().unwrap(),
+            "--out",
+            dir.path().join("dry-run").to_str().unwrap(),
+        ])
+        .unwrap();
+        let Command::Run(command) = parsed.command else {
+            panic!("expected run command");
+        };
+        let err = run_command(command).await.unwrap_err().to_string();
         assert!(err.contains("records.events"));
         assert!(err.contains("event_kind"));
     }
