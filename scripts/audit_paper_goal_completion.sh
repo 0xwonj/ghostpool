@@ -345,19 +345,20 @@ readiness_report="${suite_root}/operator/e10-readiness-report-final.json"
 if [[ -f "${readiness_report}" ]] && jq_available; then
   readiness_status="$(jq -r '.status // "unknown"' "${readiness_report}")"
   readiness_failures="$(jq -r '[.checks[] | select(.status=="fail") | .id] | join(",")' "${readiness_report}")"
+  readiness_warnings="$(jq -r '[.checks[] | select(.status=="warn") | .id] | join(",")' "${readiness_report}")"
   readiness_reth_access="$(jq -r '((.checks // [])[] | select(.id=="reth_db_canonical_access") | .status) // "missing"' "${readiness_report}")"
   if [[ "${readiness_status}" == "ready" && "${readiness_reth_access}" == "pass" ]]; then
     add_check "e10_readiness" \
       "E10 external inputs must be ready before real Reth/operator evidence can be produced." \
       "${readiness_report}" \
       "pass" \
-      "E10 readiness report is ready and Reth canonical-header DB access passed"
+      "E10 readiness report is ready, Reth canonical-header DB access passed, and warnings=${readiness_warnings:-none}"
   else
     add_check "e10_readiness" \
       "E10 external inputs must be ready before real Reth/operator evidence can be produced." \
       "${readiness_report}" \
       "fail" \
-      "E10 readiness status is ${readiness_status}; reth_db_canonical_access=${readiness_reth_access}; failures=${readiness_failures:-none}"
+      "E10 readiness status is ${readiness_status}; reth_db_canonical_access=${readiness_reth_access}; failures=${readiness_failures:-none}; warnings=${readiness_warnings:-none}"
   fi
 else
   add_check "e10_readiness" \

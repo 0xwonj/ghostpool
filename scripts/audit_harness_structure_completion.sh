@@ -356,6 +356,7 @@ readiness_report="${suite_root}/operator/e10-readiness-report-final.json"
 if [[ -f "${readiness_report}" ]] && jq_available; then
   readiness_status="$(jq -r '.status // "unknown"' "${readiness_report}")"
   readiness_reth_access="$(jq -r '((.checks // [])[] | select(.id=="reth_db_canonical_access") | .status) // "missing"' "${readiness_report}")"
+  readiness_warnings="$(jq -r '[.checks[] | select(.status=="warn") | .id] | join(",")' "${readiness_report}")"
   unexpected_readiness_failures="$(jq -r '
     [
       .checks[] | select(.status == "fail") | .id
@@ -374,19 +375,19 @@ if [[ -f "${readiness_report}" ]] && jq_available; then
       "E10 readiness may be blocked only by external real-environment inputs." \
       "${readiness_report}" \
       "pass" \
-      "readiness status=ready; reth_db_canonical_access=pass"
+      "readiness status=ready; reth_db_canonical_access=pass; warnings=${readiness_warnings:-none}"
   elif [[ "${readiness_status}" != "ready" && -z "${unexpected_readiness_failures}" ]]; then
     add_check "e10_readiness_boundary" \
       "E10 readiness may be blocked only by external real-environment inputs." \
       "${readiness_report}" \
       "pass" \
-      "readiness status=${readiness_status}; external blockers=${expected_readiness_failures:-none}; reth_db_canonical_access=${readiness_reth_access}"
+      "readiness status=${readiness_status}; external blockers=${expected_readiness_failures:-none}; warnings=${readiness_warnings:-none}; reth_db_canonical_access=${readiness_reth_access}"
   else
     add_check "e10_readiness_boundary" \
       "E10 readiness may be blocked only by external real-environment inputs." \
       "${readiness_report}" \
       "fail" \
-      "readiness status=${readiness_status}; reth_db_canonical_access=${readiness_reth_access}; unexpected failures=${unexpected_readiness_failures:-none}"
+      "readiness status=${readiness_status}; reth_db_canonical_access=${readiness_reth_access}; unexpected failures=${unexpected_readiness_failures:-none}; warnings=${readiness_warnings:-none}"
   fi
 else
   add_check "e10_readiness_boundary" \
