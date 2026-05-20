@@ -221,9 +221,13 @@ paper-evaluation flow:
   launcher for the harness milestone. It first checks that the required E4, E5,
   E10, and dirty-provenance test names are still present in
   `cargo test -- --list`, then runs the actual filtered test gates, shell
-  syntax checks, whitespace check, full-goal audit, and harness-structure audit.
+  syntax checks, whitespace check, diagnostic pre-E10 SVG rendering, full-goal
+  audit, and harness-structure audit. The diagnostic figure check renders the
+  strict pre-E10 package only with `--allow-incomplete`, verifies the generated
+  SVG outputs, and confirms that the same package is rejected without that flag.
   This prevents a stale cargo test filter from looking like a successful
-  focused verification run after running zero tests.
+  focused verification run after running zero tests, and prevents figure
+  renderer readiness from being inferred only from code inspection.
 - `scripts/e10_live_submit_pack.sh` packages operator-produced E10 live-submit
   source, user, step, and lifecycle record files into the checked-in
   `reth-live-submit-evidence.schema.json` input shape. It accepts JSON arrays or

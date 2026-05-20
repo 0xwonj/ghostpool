@@ -215,6 +215,23 @@ else
     "figure rendering can still accept incomplete packages on the final-suite path"
 fi
 
+if grep -q 'diagnostic-paper-figures' "scripts/verify_harness_structure.sh" \
+  && grep -q -- '--allow-incomplete' "scripts/verify_harness_structure.sh" \
+  && grep -q 'paper figures require a complete strict suite package' "scripts/verify_harness_structure.sh" \
+  && grep -q 'diagnostic_figure_count' "scripts/verify_harness_structure.sh"; then
+  add_check "figure_renderer_diagnostic_smoke_gate" \
+    "Focused harness verification must exercise figure rendering while preserving the fail-closed final path." \
+    "scripts/verify_harness_structure.sh" \
+    "pass" \
+    "verification launcher renders diagnostic SVGs from the strict pre-E10 package and confirms the renderer rejects that incomplete package without --allow-incomplete"
+else
+  add_check "figure_renderer_diagnostic_smoke_gate" \
+    "Focused harness verification must exercise figure rendering while preserving the fail-closed final path." \
+    "scripts/verify_harness_structure.sh" \
+    "fail" \
+    "verification launcher does not visibly exercise diagnostic figure rendering and incomplete-suite rejection"
+fi
+
 if grep -q 'GHOSTPOOL_LIVE_SUBMIT_EVIDENCE=""' "scripts/final_paper_suite.sh" \
   && grep -q 'not readable yet' "scripts/e10_readiness_report.sh"; then
   add_check "e10_prepare_only_live_submit_boundary" \

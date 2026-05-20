@@ -70,6 +70,7 @@ require_command() {
 require_command cargo
 require_command git
 require_command jq
+require_command python3
 
 required_tests=(
   "tests::aggregate_suite_accepts_complete_e4_fixture_matrix"
@@ -84,8 +85,13 @@ required_tests=(
   "tests::aggregate_keeps_dirty_runs_out_of_paper_usable_outputs"
 )
 
+tmp_files=()
+cleanup() {
+  rm -f "${tmp_files[@]}"
+}
 test_list="$(mktemp)"
-trap 'rm -f "${test_list}"' EXIT
+tmp_files+=("${test_list}")
+trap cleanup EXIT
 
 echo "+ cargo test -p ghostpool-harness -- --list"
 cargo test -p ghostpool-harness -- --list >"${test_list}"
@@ -102,6 +108,44 @@ run cargo test -p ghostpool-harness dirty_runs
 run bash -n scripts/audit_paper_goal_completion.sh
 run bash -n scripts/audit_harness_structure_completion.sh
 run git diff --check
+
+pre_e10_aggregate="${suite_root}/aggregate-strict-pre-e10"
+diagnostic_figures="${pre_e10_aggregate}/diagnostic-paper-figures"
+diagnostic_manifest="${diagnostic_figures}/manifest.json"
+run python3 scripts/render_paper_figures.py "${pre_e10_aggregate}" --out "${diagnostic_figures}" --allow-incomplete
+diagnostic_allow_incomplete="$(jq -r '.allow_incomplete // false | tostring' "${diagnostic_manifest}")"
+diagnostic_figure_count="$(jq -r '(.outputs // []) | length' "${diagnostic_manifest}")"
+if [[ "${diagnostic_allow_incomplete}" != "true" || "${diagnostic_figure_count}" -le 0 ]]; then
+  echo "diagnostic figure manifest is not an explicit nonempty incomplete-suite smoke render: ${diagnostic_manifest}" >&2
+  exit 1
+fi
+while IFS= read -r figure_path; do
+  if [[ ! -s "${figure_path}" ]]; then
+    echo "diagnostic figure output is missing or empty: ${figure_path}" >&2
+    exit 1
+  fi
+  if ! grep -q '<svg' "${figure_path}"; then
+    echo "diagnostic figure output does not contain an SVG root: ${figure_path}" >&2
+    exit 1
+  fi
+done < <(jq -r '(.outputs // [])[] | .path // ""' "${diagnostic_manifest}")
+
+figure_fail_output="$(mktemp)"
+tmp_files+=("${figure_fail_output}")
+echo "+ python3 scripts/render_paper_figures.py ${pre_e10_aggregate} --out ${diagnostic_figures}/should-not-render"
+set +e
+python3 scripts/render_paper_figures.py "${pre_e10_aggregate}" --out "${diagnostic_figures}/should-not-render" >"${figure_fail_output}" 2>&1
+figure_default_status=$?
+set -e
+if [[ "${figure_default_status}" -eq 0 ]]; then
+  echo "figure renderer accepted incomplete suite without --allow-incomplete" >&2
+  exit 1
+fi
+if ! grep -q 'paper figures require a complete strict suite package' "${figure_fail_output}"; then
+  echo "figure renderer failed without the expected incomplete-suite diagnostic" >&2
+  cat "${figure_fail_output}" >&2
+  exit 1
+fi
 
 echo "+ bash scripts/audit_paper_goal_completion.sh --suite-root ${suite_root}"
 set +e
