@@ -168,7 +168,9 @@ paper-evaluation flow:
   treated as an external operator input. When a candidate Reth DB marker exists,
   the readiness report also opens that DB through
   `ghostpool-harness measure reth-db-check` and verifies canonical header access
-  before reporting the DB as ready.
+  before reporting the DB as ready. The report always emits a
+  `reth_db_canonical_access` check, so missing prerequisites are visible as a
+  skipped/warned DB-open gate rather than an absent field.
 - `scripts/final_paper_suite.sh` is the checked-in end-to-end final-suite
   launcher. It either reuses an assembled suite root or calls
   `scripts/assemble_final_suite.sh`, runs the E10 readiness gate, runs the

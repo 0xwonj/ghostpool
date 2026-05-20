@@ -638,8 +638,10 @@ that must stay outside final paper claims until the matching evidence exists.
   exists, the readiness report opens the database through
   `ghostpool-harness measure reth-db-check` and records a
   `reth_db_canonical_access` result, so a readable `mdbx.dat` marker is not
-  enough for final readiness. The operator preflight rejects arbitrary existing
-  directories before cargo execution and then runs the same `reth-db-check` path
+  enough for final readiness. When prerequisites are absent, the same check is
+  recorded as a warning instead of disappearing from the readiness artifact. The
+  operator preflight rejects arbitrary existing directories before cargo
+  execution and then runs the same `reth-db-check` path
   before SP1 prepare work.
   Operators may use `--allow-missing-live-submit` before the live-submit
   transcript exists, but the final E1-E10 admission check must run without that

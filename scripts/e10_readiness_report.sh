@@ -281,6 +281,8 @@ if [[ "${reth_status}" == "has-mdbx-dat" ]] \
     reth_check_tail="$(last_nonempty_line "${reth_check_output}")"
     add_check "reth_db_canonical_access" "fail" "Reth DB marker exists but canonical-header access failed: ${reth_check_tail}"
   fi
+else
+  add_check "reth_db_canonical_access" "warn" "not attempted because Reth DB, feature, chain id, or block range prerequisites are not ready"
 fi
 
 if [[ -z "${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE:-}" ]]; then
