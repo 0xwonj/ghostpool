@@ -192,11 +192,13 @@ paper-evaluation flow:
   render paper figures unless `paper-package.json` reports passing validation,
   paper-usable rows, all required experiments present, and all required
   experiments paper-usable under `admission_mode=strict`, with the canonical
-  ten-experiment suite count. Its output set includes visible paper-specific
-  figures for E2 real prover latency, E3 verifier latency/throughput, E8
-  mixed plaintext-DLEQ/encrypted nullifier namespace evidence, and E9
-  per-transaction artifact size, so these claims are not only hidden in the
-  JSON manifest. The explicit `--allow-incomplete` flag is reserved for diagnostic smoke figures and is not used by
+  ten-experiment suite count. Its output set includes named paper-specific
+  figures for suite admission, E2 real prover latency, E3 verifier
+  latency/throughput, E4/E5 mempool scale, E5 modeled queue depth, E7
+  adversarial rejection coverage, E8 mixed plaintext-DLEQ/encrypted nullifier
+  namespace evidence, E9 per-transaction artifact size, and stage-latency p95,
+  so these claims are not only hidden in the JSON manifest. The explicit
+  `--allow-incomplete` flag is reserved for diagnostic smoke figures and is not used by
   `scripts/final_paper_suite.sh`.
 - `scripts/audit_paper_goal_completion.sh` is the machine-readable full-goal
   completion audit. It maps the objective to concrete artifacts and fails
@@ -213,7 +215,8 @@ paper-evaluation flow:
   absent final figures. The final figure check rejects manifests rendered with
   `--allow-incomplete` and requires the manifest's embedded suite summary to
   report `admission_mode=strict`, E10 paper usability, the canonical
-  ten-experiment suite count, and complete required coverage.
+  ten-experiment suite count, complete required coverage, and the named
+  paper-specific figure kinds.
 - `scripts/audit_harness_structure_completion.sh` is the separate milestone
   audit for this session boundary. It verifies the source-of-truth documents,
   harness launchers, final-suite-ready E1-E9 root, fail-closed complete-suite
@@ -227,8 +230,8 @@ paper-evaluation flow:
   syntax checks, whitespace check, diagnostic pre-E10 SVG rendering, full-goal
   audit, and harness-structure audit. The diagnostic figure check renders the
   strict pre-E10 package only with `--allow-incomplete`, verifies the generated
-  SVG outputs, requires the visible E2/E3/E8/E9 paper-specific figures, and
-  confirms that the same package is rejected without that flag.
+  SVG outputs, requires the visible named paper-specific figures, and confirms
+  that the same package is rejected without that flag.
   This prevents a stale cargo test filter from looking like a successful
   focused verification run after running zero tests, and prevents figure
   renderer readiness from being inferred only from code inspection.

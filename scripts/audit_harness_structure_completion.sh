@@ -223,22 +223,27 @@ if grep -q 'diagnostic-paper-figures' "scripts/verify_harness_structure.sh" \
   && grep -q -- '--allow-incomplete' "scripts/verify_harness_structure.sh" \
   && grep -q 'paper figures require a complete strict suite package' "scripts/verify_harness_structure.sh" \
   && grep -q 'diagnostic_figure_count' "scripts/verify_harness_structure.sh" \
+  && grep -q 'suite_coverage' "scripts/verify_harness_structure.sh" \
   && grep -q 'e2_prover_latency_cdf' "scripts/verify_harness_structure.sh" \
   && grep -q 'e3_verifier_latency' "scripts/verify_harness_structure.sh" \
   && grep -q 'e3_verifier_throughput' "scripts/verify_harness_structure.sh" \
+  && grep -q 'e4_e5_mempool_scale_prepared' "scripts/verify_harness_structure.sh" \
+  && grep -q 'e5_modeled_queue_depth' "scripts/verify_harness_structure.sh" \
+  && grep -q 'e7_rejection_coverage' "scripts/verify_harness_structure.sh" \
   && grep -q 'e8_retention_namespace' "scripts/verify_harness_structure.sh" \
-  && grep -q 'e9_envelope_size_breakdown' "scripts/verify_harness_structure.sh"; then
+  && grep -q 'e9_envelope_size_breakdown' "scripts/verify_harness_structure.sh" \
+  && grep -q 'latency_p95_by_stage' "scripts/verify_harness_structure.sh"; then
   add_check "figure_renderer_diagnostic_smoke_gate" \
     "Focused harness verification must exercise figure rendering while preserving the fail-closed final path." \
     "scripts/verify_harness_structure.sh" \
     "pass" \
-    "verification launcher renders diagnostic SVGs from the strict pre-E10 package, requires E2/E3/E8/E9 paper-specific figures, and confirms the renderer rejects that incomplete package without --allow-incomplete"
+    "verification launcher renders diagnostic SVGs from the strict pre-E10 package, requires named paper-specific figure kinds, and confirms the renderer rejects that incomplete package without --allow-incomplete"
 else
   add_check "figure_renderer_diagnostic_smoke_gate" \
     "Focused harness verification must exercise figure rendering while preserving the fail-closed final path." \
     "scripts/verify_harness_structure.sh" \
     "fail" \
-    "verification launcher does not visibly exercise diagnostic figure rendering, E2/E3/E8/E9 paper-specific rendering, and incomplete-suite rejection"
+    "verification launcher does not visibly exercise diagnostic figure rendering, named paper-specific rendering, and incomplete-suite rejection"
 fi
 
 if grep -q 'scripts/e10_operator_provenance.sh' "scripts/verify_harness_structure.sh" \

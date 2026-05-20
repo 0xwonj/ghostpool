@@ -149,11 +149,16 @@ if [[ "${diagnostic_allow_incomplete}" != "true" || "${diagnostic_figure_count}"
   exit 1
 fi
 for required_figure_kind in \
+  suite_coverage \
   e2_prover_latency_cdf \
   e3_verifier_latency \
   e3_verifier_throughput \
+  e4_e5_mempool_scale_prepared \
+  e5_modeled_queue_depth \
+  e7_rejection_coverage \
   e8_retention_namespace \
-  e9_envelope_size_breakdown; do
+  e9_envelope_size_breakdown \
+  latency_p95_by_stage; do
   required_figure_count="$(jq -r --arg kind "${required_figure_kind}" '[.outputs[]? | select(.kind == $kind)] | length' "${diagnostic_manifest}")"
   if [[ "${required_figure_count}" -ne 1 ]]; then
     echo "diagnostic figures do not include required figure kind: ${required_figure_kind}" >&2

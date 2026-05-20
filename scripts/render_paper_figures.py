@@ -789,7 +789,7 @@ def mempool_scale_counts(path: Path, rows: list[dict[str, str]]) -> dict | None:
     series = []
     for label, color in [("E4 fixture", COLORS["blue"]), ("E5 modeled queue", COLORS["teal"])]:
         series.append((label, [selected.get((label, pool), 0.0) for pool in pools], color))
-    return grouped_bar_chart(
+    rendered = grouped_bar_chart(
         path,
         "Mempool Scale Prepared Transactions",
         "Near-capacity rows, one verifier worker; values come from validation-passing aggregate count bundles.",
@@ -798,6 +798,8 @@ def mempool_scale_counts(path: Path, rows: list[dict[str, str]]) -> dict | None:
         "transactions",
         "Scope: local synthetic scale evidence, not live Reth txpool throughput.",
     )
+    rendered["kind"] = "e4_e5_mempool_scale_prepared"
+    return rendered
 
 
 def e5_queue_heatmap(path: Path, rows: list[dict[str, str]]) -> dict | None:
@@ -846,7 +848,11 @@ def e5_queue_heatmap(path: Path, rows: list[dict[str, str]]) -> dict | None:
             body.append(text(x + (cell_w - 8) / 2, y + cell_h / 2 + 4, fmt_value(value), 15, COLORS["ink"], "middle", "700"))
     body.append(text(left, height - 40, "Darker cells indicate higher modeled verifier backlog under calibrated service times.", 12, COLORS["muted"]))
     write_svg(path, width, height, body)
-    return {"path": str(path), "kind": "heatmap", "title": "E5 Modeled Verifier Queue Depth"}
+    return {
+        "path": str(path),
+        "kind": "e5_modeled_queue_depth",
+        "title": "E5 Modeled Verifier Queue Depth",
+    }
 
 
 def rejection_coverage(path: Path, rows: list[dict[str, str]]) -> dict | None:
@@ -859,7 +865,7 @@ def rejection_coverage(path: Path, rows: list[dict[str, str]]) -> dict | None:
     if not totals:
         return None
     labels = sorted(totals)
-    return grouped_bar_chart(
+    rendered = grouped_bar_chart(
         path,
         "E7 Adversarial Rejection Coverage",
         "Validation-passing local adversarial rows; each required rejection class is represented.",
@@ -868,6 +874,8 @@ def rejection_coverage(path: Path, rows: list[dict[str, str]]) -> dict | None:
         "count",
         "Scope: local synthetic negative controls, not live mixed-rate adversarial traffic.",
     )
+    rendered["kind"] = "e7_rejection_coverage"
+    return rendered
 
 
 def latency_p95(path: Path, rows: list[dict[str, str]]) -> dict | None:
@@ -890,7 +898,7 @@ def latency_p95(path: Path, rows: list[dict[str, str]]) -> dict | None:
         return None
     labels = [label for label, _value in summarized]
     values = [value for _label, value in summarized]
-    return grouped_bar_chart(
+    rendered = grouped_bar_chart(
         path,
         "Stage Latency P95",
         "Mean p95 by scenario/stage over admitted latency-summary rows.",
@@ -899,6 +907,8 @@ def latency_p95(path: Path, rows: list[dict[str, str]]) -> dict | None:
         "milliseconds",
         "Scope: harness-local timing unless the row's chain evidence label states otherwise.",
     )
+    rendered["kind"] = "latency_p95_by_stage"
+    return rendered
 
 
 def render_all(aggregate_dir: Path, out_dir: Path, allow_incomplete: bool) -> dict:
