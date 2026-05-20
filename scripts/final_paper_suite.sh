@@ -71,6 +71,16 @@ require_value() {
   fi
 }
 
+json_escape() {
+  local value="$1"
+  value="${value//\\/\\\\}"
+  value="${value//\"/\\\"}"
+  value="${value//$'\n'/\\n}"
+  value="${value//$'\r'/\\r}"
+  value="${value//$'\t'/\\t}"
+  printf '%s' "${value}"
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --suite-root)
@@ -263,17 +273,22 @@ if [[ "${render_figures}" -eq 1 ]]; then
 else
   figures_rendered_json=false
 fi
-cat >"${completion_report}" <<EOF
+completion_report_base="$(basename "${completion_report}")"
+completion_report_tmp="$(mktemp "${operator_dir}/.${completion_report_base}.tmp.XXXXXX")"
+trap 'rm -f "${completion_report_tmp}"' EXIT
 {
-  "schema_version": 1,
-  "completed_at": "${completed_at}",
-  "suite_root": "${suite_root}",
-  "readiness_report": "${readiness_out}",
-  "aggregate_out": "${aggregate_out}",
-  "figures_out": "${figures_out}",
-  "figures_rendered": ${figures_rendered_json}
-}
-EOF
+  printf '{\n'
+  printf '  "schema_version": 1,\n'
+  printf '  "completed_at": "%s",\n' "$(json_escape "${completed_at}")"
+  printf '  "suite_root": "%s",\n' "$(json_escape "${suite_root}")"
+  printf '  "readiness_report": "%s",\n' "$(json_escape "${readiness_out}")"
+  printf '  "aggregate_out": "%s",\n' "$(json_escape "${aggregate_out}")"
+  printf '  "figures_out": "%s",\n' "$(json_escape "${figures_out}")"
+  printf '  "figures_rendered": %s\n' "${figures_rendered_json}"
+  printf '}\n'
+} >"${completion_report_tmp}"
+mv -f "${completion_report_tmp}" "${completion_report}"
+trap - EXIT
 
 echo "final strict aggregate: ${aggregate_out}"
 if [[ "${render_figures}" -eq 1 ]]; then
