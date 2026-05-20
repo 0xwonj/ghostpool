@@ -590,7 +590,11 @@ that must stay outside final paper claims until the matching evidence exists.
   path, `--witness-rpc` plus a signing scalar while building with
   `--features "reth json-rpc sp1"` and a compiled SP1 ELF for the
   paper-preferred real-proof path, or supplies a validation-passing live-submit
-  evidence JSON for the import path. `scripts/e10_operator_run.sh` is the
+  evidence JSON for the import path. `scripts/e10_live_submit_pack.sh` now
+  packages operator-produced source, user, step, and lifecycle record files into
+  that live-submit JSON, accepts JSON arrays or JSONL rows, patches
+  `source.evidence_records_hash` through the harness, and validates the patched
+  JSON before import. `scripts/e10_operator_run.sh` is the
   executable operator handoff for that workflow: it checks the required
   environment, runs canonical-header observation, runs SP1 prepare-only
   evidence with explicit real prover/verifier modes, optionally hashes/imports
@@ -832,6 +836,19 @@ GHOSTPOOL_WITNESS_RPC=<rpc> \
 GHOSTPOOL_E10_SIGNING_SCALAR=<hex> \
 GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf \
 scripts/e10_readiness_report.sh --suite-root target/eval/<suite-root> --allow-missing-live-submit
+scripts/e10_live_submit_pack.sh \
+  --source <source.json> \
+  --users <users.jsonl> \
+  --steps <steps.json> \
+  --events <events.jsonl> \
+  --txs <txs.jsonl> \
+  --witnesses <witnesses.jsonl> \
+  --replay-inputs <replay-inputs.jsonl> \
+  --filtering <filtering.jsonl> \
+  --inclusion-candidates <inclusion-candidates.jsonl> \
+  --inclusions <inclusions.jsonl> \
+  --out target/eval/<suite-root>/operator/reth-live-submit-evidence.raw.json \
+  --patched-out target/eval/<suite-root>/operator/reth-live-submit-evidence.patched.json
 GHOSTPOOL_RETH_DB=<reth-db> \
 GHOSTPOOL_WITNESS_RPC=<rpc> \
 GHOSTPOOL_E10_SIGNING_SCALAR=<hex> \

@@ -159,6 +159,9 @@ check_executable "e10_operator_workflow" \
 check_executable "e10_readiness_gate" \
   "The harness must fail closed before E10 when external inputs are absent." \
   "scripts/e10_readiness_report.sh"
+check_executable "e10_live_submit_packer" \
+  "The harness must package operator live-submit component records without manual JSON assembly." \
+  "scripts/e10_live_submit_pack.sh"
 check_executable "final_suite_launcher" \
   "The harness must provide one top-level final suite command." \
   "scripts/final_paper_suite.sh"

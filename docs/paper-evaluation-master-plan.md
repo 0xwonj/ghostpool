@@ -176,6 +176,13 @@ paper-evaluation flow:
   figures all exist and agree. Against the current suite root it passes the
   harness-structure items and blocks on E10 readiness, the absent final strict
   aggregate, and absent final figures.
+- `scripts/e10_live_submit_pack.sh` packages operator-produced E10 live-submit
+  source, user, step, and lifecycle record files into the checked-in
+  `reth-live-submit-evidence.schema.json` input shape. It accepts JSON arrays or
+  JSONL rows, runs the existing harness preflight with `--allow-hash-patch`,
+  writes the patched `source.evidence_records_hash`, and validates the patched
+  JSON before import. It does not synthesize evidence; it only reduces manual
+  JSON assembly risk for the real operator sidecar output.
 
 The remaining gap after the harness milestone is therefore experiment
 production, not an unresolved harness-design question: an operator must produce
@@ -972,6 +979,10 @@ Implement and validate this package first:
     strict aggregate, and renders figures from that aggregate. It is
     fail-closed: if E10 readiness fails, the script stops before E10 execution;
     if strict aggregation fails, figure rendering is skipped.
+    `scripts/e10_live_submit_pack.sh` is the operator-side packaging helper for
+    the live-submit JSON consumed by that workflow; it composes source/users/
+    steps/records files, patches the evidence-record hash through the harness,
+    and rejects schema or lifecycle drift before import.
     After rendering figures, it runs
     `scripts/audit_paper_goal_completion.sh` so a successful final run leaves a
     machine-readable prompt-to-artifact completion checklist under
