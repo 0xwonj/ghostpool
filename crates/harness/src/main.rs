@@ -7985,7 +7985,7 @@ fn suite_proof_corpus_metadata_matches_source(
     if entries.len() != recorded_size {
         return Ok(false);
     }
-    if !suite_proof_corpus_entries_match_manifest(manifest, &entries) {
+    if !suite_proof_corpus_entries_have_internal_binding(manifest, &entries) {
         return Ok(false);
     }
     let computed_hash = proof_corpus_hash(&entries)?.to_string();
@@ -7998,7 +7998,7 @@ fn suite_proof_corpus_metadata_matches_source(
     Ok(recorded_hash == computed_hash)
 }
 
-fn suite_proof_corpus_entries_match_manifest(
+fn suite_proof_corpus_entries_have_internal_binding(
     manifest: &HarnessManifest,
     entries: &[ProofCorpusEntry],
 ) -> bool {
@@ -8008,7 +8008,6 @@ fn suite_proof_corpus_entries_match_manifest(
     entries.iter().enumerate().all(|(expected_index, entry)| {
         entry.schema_version == 1
             && entry.sample_index == expected_index
-            && entry.manifest_hash == manifest.run.proof_manifest_hash
             && entry.public_inputs.chain_id == manifest.run.chain_id
             && entry.public_inputs.protocol_version == manifest.run.protocol_version
             && entry.public_input_hash == suite.leaf_public_inputs_hash(&entry.public_inputs)
@@ -12428,6 +12427,12 @@ mod tests {
             &replay,
             "proof-corpus-replay"
         ));
+        replay.1.run.proof_manifest_hash = B256::repeat_byte(0x42);
+        assert!(suite_calibration_metadata_ready(
+            &replay,
+            "proof-corpus-replay"
+        ));
+        replay.1.run.proof_manifest_hash = B256::repeat_byte(0x11);
         replay.1.run.proof_corpus_sampling = Some("deterministic-seeded-round-robin:1".into());
         assert!(!suite_calibration_metadata_ready(
             &replay,
