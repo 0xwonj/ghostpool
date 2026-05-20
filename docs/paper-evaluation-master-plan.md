@@ -218,7 +218,9 @@ contract:
   10k/100k synthetic envelope carried a matching real proof;
 - E5 calibrated rows count only when their referenced verifier calibration or
   proof corpus source belongs to a clean, validation-passing
-  `verifier-calibration` artifact bundle;
+  `verifier-calibration` artifact bundle, and proof-corpus replay rows bind
+  every corpus entry to the run's proof backend manifest hash plus the
+  public-input hash and proof-size fields;
 - E10 live submission, inclusion, confirmation, and latency claims require a
   real operator-produced Reth live-submit bundle, not a header-only or
   prepare-only run.
@@ -239,7 +241,7 @@ Allowed claim classes after the harness milestone:
 | Fixture mempool scale | E4 full pool-size x arrival matrix | Non-cryptographic scaling and artifact-contract stress | Not ZK proof-cost evidence |
 | Real prover/verifier micro-cost | E2/E3 real calibration artifacts with sample floors and clean provenance | Backend micro-cost distributions | Not system-level 100k proof-bound admission by itself |
 | Calibrated large-scale verifier pressure | E5 modeled-queue matrix sourced from a clean, validation-passing real verifier-calibration bundle | Deterministic queue-scale behavior at 1k/10k/100k | Not wall-clock real verification for every transaction |
-| 1k verifier-cost anchor | E5 1k proof-corpus-replay matrix with validation-passing corpus source and manifest/public-input/proof-size binding | Real proof verification replay anchor for verifier pressure | Not proof-envelope matching for generated workload unless separately proven |
+| 1k verifier-cost anchor | E5 1k proof-corpus-replay matrix with validation-passing corpus source and proof-backend-manifest/public-input/proof-size binding | Real proof verification replay anchor for verifier pressure | Not proof-envelope matching for generated workload unless separately proven |
 | Local e2e latency | E6 local-stream-e2e lifecycle and latency artifacts | Local prepare/submit/include/confirm timing | Not live-network latency |
 | Adversarial rejection behavior | E7 required rejection classes and pressure points | Implemented local adversarial controls | Not live mixed-rate adversarial network traffic |
 | Retention and reorg behavior | E8 batch x horizon x depth matrix | Local confirmed-nullifier retention and synthetic reorg rollback | Not live L1/L2 reorg economics |

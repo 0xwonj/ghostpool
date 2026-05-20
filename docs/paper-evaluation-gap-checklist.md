@@ -398,7 +398,9 @@ support stronger claims than its label allows.
   verifier-calibration, or calibration-directory sources. Corpus entries are
   bound by backend manifest hash, public-input hash, and proof payload size;
   runs record corpus hash, size, deterministic sampling policy, and binding
-  policy in `manifest.json` and `claims.json`. Insecure-native corpora remain
+  policy in `manifest.json` and `claims.json`, and suite admission rejects
+  corpus entries whose backend manifest hash does not match the run manifest.
+  Insecure-native corpora remain
   fixture/reference evidence only. The replay controller rejects non-contiguous
   sample indices and proof-size drift, and the suite gate only counts canonical
   `deterministic-seeded-round-robin:<u64 seed>` sampling labels whose seed
@@ -413,8 +415,8 @@ support stronger claims than its label allows.
   belongs to a clean validation-passing verifier-calibration bundle whose
   `calibration/proof-corpus.jsonl` file validation passed, has at least 100
   schema-valid rows, has zero-based contiguous sample indices bound to the
-  manifest/public-input/proof size fields, and hashes exactly to the
-  `manifest.json` proof-corpus hash.
+  run proof-backend manifest/public-input/proof-size fields, and hashes exactly
+  to the `manifest.json` proof-corpus hash.
 - Metrics now include pool/candidate/submission/inclusion summaries across
   blocks, configured verifier queue-depth estimates, measured harness
   verifier-worker queue depth/active-worker/saturation snapshots,

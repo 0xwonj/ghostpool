@@ -8719,6 +8719,7 @@ fn suite_proof_corpus_entries_have_internal_binding(
     entries.iter().enumerate().all(|(expected_index, entry)| {
         entry.schema_version == 1
             && entry.sample_index == expected_index
+            && entry.manifest_hash == manifest.run.proof_manifest_hash
             && entry.public_inputs.chain_id == manifest.run.chain_id
             && entry.public_inputs.protocol_version == manifest.run.protocol_version
             && entry.public_input_hash == suite.leaf_public_inputs_hash(&entry.public_inputs)
@@ -13857,12 +13858,19 @@ mod tests {
             &replay,
             "proof-corpus-replay"
         ));
-        replay.1.run.proof_manifest_hash = B256::repeat_byte(0x42);
+        let corpus_manifest_hash =
+            read_jsonl::<ProofCorpusEntry>(&corpus_source).unwrap()[0].manifest_hash;
+        replay.1.run.proof_manifest_hash = corpus_manifest_hash;
         assert!(suite_calibration_metadata_ready(
             &replay,
             "proof-corpus-replay"
         ));
         replay.1.run.proof_manifest_hash = B256::repeat_byte(0x11);
+        assert!(!suite_calibration_metadata_ready(
+            &replay,
+            "proof-corpus-replay"
+        ));
+        replay.1.run.proof_manifest_hash = corpus_manifest_hash;
         replay.1.run.proof_corpus_sampling = Some("deterministic-seeded-round-robin:1".into());
         assert!(!suite_calibration_metadata_ready(
             &replay,
