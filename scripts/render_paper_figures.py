@@ -81,18 +81,26 @@ def read_json(path: Path) -> dict:
 def require_complete_package(package: dict, package_path: Path, allow_incomplete: bool) -> None:
     validation_summary = package.get("validation_summary") or {}
     suite_summary = package.get("suite_summary") or {}
+    admission_mode = suite_summary.get("admission_mode") == "strict"
     validation_passed = validation_summary.get("all_validation_passed") is True
     paper_usable = validation_summary.get("all_paper_usable") is True
     required_present = suite_summary.get("all_required_present") is True
     required_paper = suite_summary.get("all_required_paper_usable") is True
-    if validation_passed and paper_usable and required_present and required_paper:
+    if (
+        admission_mode
+        and validation_passed
+        and paper_usable
+        and required_present
+        and required_paper
+    ):
         return
     if allow_incomplete:
         return
     raise SystemExit(
         "paper figures require a complete strict suite package; "
         f"{package_path} is incomplete "
-        f"(validation={validation_passed}, paper={paper_usable}, "
+        f"(admission_mode={suite_summary.get('admission_mode')}, "
+        f"validation={validation_passed}, paper={paper_usable}, "
         f"all_required_present={required_present}, "
         f"all_required_paper_usable={required_paper}). "
         "Use --allow-incomplete only for diagnostic smoke figures."

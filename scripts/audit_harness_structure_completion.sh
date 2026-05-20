@@ -180,12 +180,13 @@ check_file "figure_renderer" \
   "scripts/render_paper_figures.py"
 if grep -q -- '--allow-incomplete' "scripts/render_paper_figures.py" \
   && grep -q 'all_required_paper_usable' "scripts/render_paper_figures.py" \
+  && grep -q 'admission_mode' "scripts/render_paper_figures.py" \
   && ! grep -q -- '--allow-incomplete' "scripts/final_paper_suite.sh"; then
   add_check "figure_renderer_completion_gate" \
     "The figure renderer must fail closed on incomplete suites unless explicitly used for diagnostics." \
     "scripts/render_paper_figures.py" \
     "pass" \
-    "render_paper_figures requires a complete suite by default and final_paper_suite does not pass --allow-incomplete"
+    "render_paper_figures requires strict complete suite admission by default and final_paper_suite does not pass --allow-incomplete"
 else
   add_check "figure_renderer_completion_gate" \
     "The figure renderer must fail closed on incomplete suites unless explicitly used for diagnostics." \

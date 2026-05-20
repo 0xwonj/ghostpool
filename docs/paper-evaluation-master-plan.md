@@ -191,8 +191,9 @@ paper-evaluation flow:
 - `scripts/render_paper_figures.py` is fail-closed by default: it refuses to
   render paper figures unless `paper-package.json` reports passing validation,
   paper-usable rows, all required experiments present, and all required
-  experiments paper-usable. The explicit `--allow-incomplete` flag is reserved
-  for diagnostic smoke figures and is not used by `scripts/final_paper_suite.sh`.
+  experiments paper-usable under `admission_mode=strict`. The explicit
+  `--allow-incomplete` flag is reserved for diagnostic smoke figures and is not
+  used by `scripts/final_paper_suite.sh`.
 - `scripts/audit_paper_goal_completion.sh` is the machine-readable full-goal
   completion audit. It maps the objective to concrete artifacts and fails
   unless the master plan, harness-structure audit script, harness scripts,
@@ -204,7 +205,7 @@ paper-evaluation flow:
   items and blocks on E10 readiness, the absent final strict aggregate, and
   absent final figures. The final figure check rejects manifests rendered with
   `--allow-incomplete` and requires the manifest's embedded suite summary to
-  report complete required coverage.
+  report `admission_mode=strict` plus complete required coverage.
 - `scripts/audit_harness_structure_completion.sh` is the separate milestone
   audit for this session boundary. It verifies the source-of-truth documents,
   harness launchers, final-suite-ready E1-E9 root, fail-closed complete-suite

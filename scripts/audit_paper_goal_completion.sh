@@ -194,12 +194,13 @@ check_file "figure_renderer" \
   "scripts/render_paper_figures.py"
 if grep -q -- '--allow-incomplete' "scripts/render_paper_figures.py" \
   && grep -q 'all_required_paper_usable' "scripts/render_paper_figures.py" \
+  && grep -q 'admission_mode' "scripts/render_paper_figures.py" \
   && ! grep -q -- '--allow-incomplete' "scripts/final_paper_suite.sh"; then
   add_check "figure_renderer_completion_gate" \
     "The figure renderer must fail closed on incomplete suites unless explicitly used for diagnostics." \
     "scripts/render_paper_figures.py" \
     "pass" \
-    "render_paper_figures requires a complete suite by default and final_paper_suite does not pass --allow-incomplete"
+    "render_paper_figures requires strict complete suite admission by default and final_paper_suite does not pass --allow-incomplete"
 else
   add_check "figure_renderer_completion_gate" \
     "The figure renderer must fail closed on incomplete suites unless explicitly used for diagnostics." \
@@ -435,22 +436,23 @@ if [[ -f "${final_package}" ]] && jq_available; then
   expected_figure_package="$(cd "$(dirname "${final_package}")" && pwd -P)/$(basename "${final_package}")"
   final_validation="$(jq -r '.validation_summary.all_validation_passed | tostring' "${final_package}")"
   final_paper="$(jq -r '.validation_summary.all_paper_usable | tostring' "${final_package}")"
+  final_admission_mode="$(jq -r '.suite_summary.admission_mode // "unknown"' "${final_package}")"
   required_present="$(jq -r '.suite_summary.all_required_present | tostring' "${final_package}")"
   required_paper="$(jq -r '.suite_summary.all_required_paper_usable | tostring' "${final_package}")"
   final_count="$(jq -r '.suite_summary.paper_usable_experiment_count // "unknown"' "${final_package}")"
   e10_final_status="$(jq -r '((.suite_summary.experiments // [])[] | select(.experiment=="E10") | .status) // "unknown"' "${final_package}")"
-  if [[ "${final_validation}" == "true" && "${final_paper}" == "true" && "${required_present}" == "true" && "${required_paper}" == "true" && "${final_count}" == "10" && "${e10_final_status}" == "present-paper-usable" ]]; then
+  if [[ "${final_admission_mode}" == "strict" && "${final_validation}" == "true" && "${final_paper}" == "true" && "${required_present}" == "true" && "${required_paper}" == "true" && "${final_count}" == "10" && "${e10_final_status}" == "present-paper-usable" ]]; then
     add_check "final_strict_suite" \
       "The final strict aggregate must admit all E1-E10 experiments as paper-usable." \
       "${final_package}" \
       "pass" \
-      "final strict aggregate admits all required experiments including E10"
+      "final strict aggregate admits all required experiments including E10 under strict admission"
   else
     add_check "final_strict_suite" \
       "The final strict aggregate must admit all E1-E10 experiments as paper-usable." \
       "${final_package}" \
       "fail" \
-      "unexpected final state: validation=${final_validation}, paper=${final_paper}, all_present=${required_present}, all_paper=${required_paper}, paper_usable_experiments=${final_count}, E10=${e10_final_status}"
+      "unexpected final state: admission_mode=${final_admission_mode}, validation=${final_validation}, paper=${final_paper}, all_present=${required_present}, all_paper=${required_paper}, paper_usable_experiments=${final_count}, E10=${e10_final_status}"
   fi
 else
   add_check "final_strict_suite" \
@@ -465,6 +467,7 @@ if [[ -f "${figures_manifest}" ]] && jq_available; then
   figure_count="$(jq -r '(.outputs // []) | length' "${figures_manifest}")"
   figure_package="$(jq -r '.paper_package // ""' "${figures_manifest}")"
   figure_allow_incomplete="$(jq -r '.allow_incomplete // false | tostring' "${figures_manifest}")"
+  figure_admission_mode="$(jq -r '.suite_summary.admission_mode // "unknown"' "${figures_manifest}")"
   figure_required_present="$(jq -r '.suite_summary.all_required_present // false | tostring' "${figures_manifest}")"
   figure_required_paper="$(jq -r '.suite_summary.all_required_paper_usable // false | tostring' "${figures_manifest}")"
   figure_file_failures=0
@@ -498,7 +501,7 @@ if [[ -f "${figures_manifest}" ]] && jq_available; then
       fi
     fi
   done < <(jq -r '(.outputs // [])[] | .path // ""' "${figures_manifest}")
-  if [[ "${figure_count}" -gt 0 && "${figure_package}" == "${expected_figure_package:-${final_package}}" && "${figure_allow_incomplete}" == "false" && "${figure_required_present}" == "true" && "${figure_required_paper}" == "true" && "${figure_file_failures}" -eq 0 ]]; then
+  if [[ "${figure_count}" -gt 0 && "${figure_package}" == "${expected_figure_package:-${final_package}}" && "${figure_allow_incomplete}" == "false" && "${figure_admission_mode}" == "strict" && "${figure_required_present}" == "true" && "${figure_required_paper}" == "true" && "${figure_file_failures}" -eq 0 ]]; then
     add_check "paper_figures" \
       "Paper figures must be rendered from the admitted final strict aggregate." \
       "${figures_manifest}" \
@@ -509,7 +512,7 @@ if [[ -f "${figures_manifest}" ]] && jq_available; then
       "Paper figures must be rendered from the admitted final strict aggregate." \
       "${figures_manifest}" \
       "fail" \
-      "unexpected figure manifest: outputs=${figure_count}, paper_package=${figure_package:-missing}, allow_incomplete=${figure_allow_incomplete}, manifest_all_required_present=${figure_required_present}, manifest_all_required_paper_usable=${figure_required_paper}, figure_file_failures=${figure_file_failures}${figure_file_problem:+, first_problem=${figure_file_problem}}"
+      "unexpected figure manifest: outputs=${figure_count}, paper_package=${figure_package:-missing}, allow_incomplete=${figure_allow_incomplete}, manifest_admission_mode=${figure_admission_mode}, manifest_all_required_present=${figure_required_present}, manifest_all_required_paper_usable=${figure_required_paper}, figure_file_failures=${figure_file_failures}${figure_file_problem:+, first_problem=${figure_file_problem}}"
   fi
 else
   add_check "paper_figures" \
