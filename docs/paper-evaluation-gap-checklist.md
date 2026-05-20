@@ -623,7 +623,10 @@ that must stay outside final paper claims until the matching evidence exists.
   fail-closed strict aggregate, and renders paper figures only after the
   complete E1-E10 aggregate passes. Its `--preflight-only` and
   `--prepare-only` modes are partial workflow aids; neither mode completes the
-  paper result suite.
+  paper result suite. The final launcher also runs
+  `scripts/audit_paper_goal_completion.sh` after figure rendering. That audit
+  writes a prompt-to-artifact checklist and fails unless E10 readiness, final
+  strict E1-E10 admission, and figure rendering are all satisfied.
 - Full event-driven scenario execution for every event kind. The current
   `mempool-scale` execution consumes generated `TxArrival`, `ProofReady`,
   `VerifyReady`, `BlockSlot`, `ChainEventReady`, and trace-local `ReplayInput`
@@ -848,6 +851,7 @@ GHOSTPOOL_E10_SIGNING_SCALAR=<hex> \
 GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf \
 GHOSTPOOL_LIVE_SUBMIT_EVIDENCE=target/eval/<suite-root>/operator/<live-submit>.json \
 scripts/final_paper_suite.sh --suite-root target/eval/<suite-root>
+scripts/audit_paper_goal_completion.sh --suite-root target/eval/<suite-root>
 ```
 
 ## Claim Discipline

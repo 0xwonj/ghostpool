@@ -42,6 +42,9 @@ Use --preflight-only --allow-missing-live-submit before the live-submit sidecar
 JSON exists. Use --prepare-only only when the Reth DB, witness RPC, signing
 scalar, and SP1 ELF are available and the operator intentionally wants to
 produce the header/prepare bundles before the live-submit import.
+After a complete run renders figures, the script runs
+scripts/audit_paper_goal_completion.sh and writes the completion checklist under
+<suite-root>/operator/paper-goal-completion-audit.json.
 USAGE
 }
 
@@ -222,6 +225,11 @@ GHOSTPOOL_E10_SUITE_ROOT="${suite_root}" \
 
 if [[ "${render_figures}" -eq 1 ]]; then
   python3 scripts/render_paper_figures.py "${aggregate_out}" --out "${figures_out}"
+  scripts/audit_paper_goal_completion.sh \
+    --suite-root "${suite_root}" \
+    --final-aggregate "${aggregate_out}" \
+    --figures-dir "${figures_out}" \
+    --out "${operator_dir}/paper-goal-completion-audit.json"
 fi
 
 completed_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"

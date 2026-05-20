@@ -1,0 +1,363 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<'USAGE'
+Audit whether the full GhostPool paper-evaluation goal is actually complete.
+
+Usage:
+  scripts/audit_paper_goal_completion.sh --suite-root <dir> [options]
+
+Options:
+  --suite-root <dir>       Suite root to audit.
+  --final-aggregate <dir>  Final strict aggregate directory.
+                            Default: <suite-root>/aggregate-strict-final.
+  --figures-dir <dir>      Rendered paper figures directory.
+                            Default: <final-aggregate>/paper-figures.
+  --out <json>             Audit report path.
+                            Default: <suite-root>/operator/paper-goal-completion-audit.json.
+  -h, --help               Show this help.
+
+The audit is intentionally fail-closed. It treats the objective as incomplete
+unless the final aggregate admits all E1-E10 experiments under strict suite
+admission and paper figures have been rendered from that aggregate.
+USAGE
+}
+
+suite_root=""
+final_aggregate=""
+figures_dir=""
+out=""
+
+require_value() {
+  local option="$1"
+  local value="${2:-}"
+  if [[ -z "${value}" ]]; then
+    echo "${option} requires a value" >&2
+    exit 2
+  fi
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --suite-root)
+      require_value "$1" "${2:-}"
+      suite_root="$2"
+      shift 2
+      ;;
+    --final-aggregate)
+      require_value "$1" "${2:-}"
+      final_aggregate="$2"
+      shift 2
+      ;;
+    --figures-dir)
+      require_value "$1" "${2:-}"
+      figures_dir="$2"
+      shift 2
+      ;;
+    --out)
+      require_value "$1" "${2:-}"
+      out="$2"
+      shift 2
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "unknown argument: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ -z "${suite_root}" ]]; then
+  echo "--suite-root is required" >&2
+  usage >&2
+  exit 2
+fi
+
+if [[ -z "${final_aggregate}" ]]; then
+  final_aggregate="${suite_root}/aggregate-strict-final"
+fi
+
+if [[ -z "${figures_dir}" ]]; then
+  figures_dir="${final_aggregate}/paper-figures"
+fi
+
+if [[ -z "${out}" ]]; then
+  out="${suite_root}/operator/paper-goal-completion-audit.json"
+fi
+
+ids=()
+requirements=()
+evidence=()
+statuses=()
+details=()
+
+add_check() {
+  ids+=("$1")
+  requirements+=("$2")
+  evidence+=("$3")
+  statuses+=("$4")
+  details+=("$5")
+}
+
+json_escape() {
+  local value="$1"
+  value="${value//\\/\\\\}"
+  value="${value//\"/\\\"}"
+  value="${value//$'\n'/\\n}"
+  value="${value//$'\r'/\\r}"
+  value="${value//$'\t'/\\t}"
+  printf '%s' "${value}"
+}
+
+jq_available() {
+  command -v jq >/dev/null 2>&1
+}
+
+git_clean_status() {
+  git status --short --untracked-files=no 2>/dev/null || true
+}
+
+check_file() {
+  local id="$1"
+  local requirement="$2"
+  local path="$3"
+  if [[ -f "${path}" ]]; then
+    add_check "${id}" "${requirement}" "${path}" "pass" "file exists"
+  else
+    add_check "${id}" "${requirement}" "${path}" "fail" "file is missing"
+  fi
+}
+
+check_executable() {
+  local id="$1"
+  local requirement="$2"
+  local path="$3"
+  if [[ -x "${path}" ]]; then
+    add_check "${id}" "${requirement}" "${path}" "pass" "executable exists"
+  else
+    add_check "${id}" "${requirement}" "${path}" "fail" "executable is missing"
+  fi
+}
+
+check_file "master_plan" \
+  "The implementation must follow docs/paper-evaluation-master-plan.md." \
+  "docs/paper-evaluation-master-plan.md"
+check_file "completion_audit_doc" \
+  "The repo must retain a durable completion audit and blocker record." \
+  "docs/paper-evaluation-completion-audit.md"
+check_executable "assemble_final_suite" \
+  "The harness must assemble E1-E9 plus refreshed E5 into a final suite root." \
+  "scripts/assemble_final_suite.sh"
+check_executable "e10_operator_workflow" \
+  "The harness must expose the real Reth/SP1/operator E10 workflow." \
+  "scripts/e10_operator_run.sh"
+check_executable "e10_readiness_gate" \
+  "The harness must fail closed before E10 when external inputs are absent." \
+  "scripts/e10_readiness_report.sh"
+check_executable "final_suite_launcher" \
+  "The harness must provide one top-level final suite command." \
+  "scripts/final_paper_suite.sh"
+check_file "figure_renderer" \
+  "The harness must render paper figures from admitted aggregate inputs." \
+  "scripts/render_paper_figures.py"
+
+if [[ -d "${suite_root}/runs" ]]; then
+  run_count="$(find "${suite_root}/runs" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
+  add_check "suite_root" \
+    "A concrete suite root with run artifacts must exist." \
+    "${suite_root}/runs" \
+    "pass" \
+    "runs directory exists with ${run_count} run directories"
+else
+  add_check "suite_root" \
+    "A concrete suite root with run artifacts must exist." \
+    "${suite_root}/runs" \
+    "fail" \
+    "runs directory is missing"
+fi
+
+if [[ -f "${suite_root}/assembly-manifest.json" ]]; then
+  add_check "assembly_manifest" \
+    "Suite assembly provenance must be recorded." \
+    "${suite_root}/assembly-manifest.json" \
+    "pass" \
+    "assembly manifest exists"
+else
+  add_check "assembly_manifest" \
+    "Suite assembly provenance must be recorded." \
+    "${suite_root}/assembly-manifest.json" \
+    "fail" \
+    "assembly manifest is missing"
+fi
+
+pre_e10_package="${suite_root}/aggregate-strict-pre-e10/paper-package.json"
+if [[ -f "${pre_e10_package}" ]] && jq_available; then
+  pre_validation="$(jq -r '.validation_summary.all_validation_passed | tostring' "${pre_e10_package}")"
+  pre_paper="$(jq -r '.validation_summary.all_paper_usable | tostring' "${pre_e10_package}")"
+  pre_count="$(jq -r '.suite_summary.paper_usable_experiment_count // "unknown"' "${pre_e10_package}")"
+  e10_status="$(jq -r '((.suite_summary.experiments // [])[] | select(.experiment=="E10") | .status) // "unknown"' "${pre_e10_package}")"
+  missing_e1_e9="$(jq -r '[.suite_summary.experiments[] | select(.experiment != "E10" and .status != "present-paper-usable") | .experiment] | join(",")' "${pre_e10_package}")"
+  if [[ "${pre_validation}" == "true" && "${pre_paper}" == "true" && "${pre_count}" == "9" && "${e10_status}" == "missing" && -z "${missing_e1_e9}" ]]; then
+    add_check "pre_e10_suite" \
+      "E1-E9 local/calibrated evidence must be clean and paper-usable before E10." \
+      "${pre_e10_package}" \
+      "pass" \
+      "strict pre-E10 package admits E1-E9 as paper-usable and records E10 as missing"
+  else
+    add_check "pre_e10_suite" \
+      "E1-E9 local/calibrated evidence must be clean and paper-usable before E10." \
+      "${pre_e10_package}" \
+      "fail" \
+      "unexpected pre-E10 state: validation=${pre_validation}, paper=${pre_paper}, paper_usable_experiments=${pre_count}, E10=${e10_status}, nonusable=${missing_e1_e9:-none}"
+  fi
+else
+  add_check "pre_e10_suite" \
+    "E1-E9 local/calibrated evidence must be clean and paper-usable before E10." \
+    "${pre_e10_package}" \
+    "fail" \
+    "pre-E10 package is missing or jq is unavailable"
+fi
+
+readiness_report="${suite_root}/operator/e10-readiness-report-final.json"
+if [[ -f "${readiness_report}" ]] && jq_available; then
+  readiness_status="$(jq -r '.status // "unknown"' "${readiness_report}")"
+  readiness_failures="$(jq -r '[.checks[] | select(.status=="fail") | .id] | join(",")' "${readiness_report}")"
+  if [[ "${readiness_status}" == "ready" ]]; then
+    add_check "e10_readiness" \
+      "E10 external inputs must be ready before real Reth/operator evidence can be produced." \
+      "${readiness_report}" \
+      "pass" \
+      "E10 readiness report is ready"
+  else
+    add_check "e10_readiness" \
+      "E10 external inputs must be ready before real Reth/operator evidence can be produced." \
+      "${readiness_report}" \
+      "fail" \
+      "E10 readiness status is ${readiness_status}; failures=${readiness_failures:-none}"
+  fi
+else
+  add_check "e10_readiness" \
+    "E10 external inputs must be ready before real Reth/operator evidence can be produced." \
+    "${readiness_report}" \
+    "fail" \
+    "readiness report is missing or jq is unavailable"
+fi
+
+final_package="${final_aggregate}/paper-package.json"
+if [[ -f "${final_package}" ]] && jq_available; then
+  expected_figure_package="$(cd "$(dirname "${final_package}")" && pwd -P)/$(basename "${final_package}")"
+  final_validation="$(jq -r '.validation_summary.all_validation_passed | tostring' "${final_package}")"
+  final_paper="$(jq -r '.validation_summary.all_paper_usable | tostring' "${final_package}")"
+  required_present="$(jq -r '.suite_summary.all_required_present | tostring' "${final_package}")"
+  required_paper="$(jq -r '.suite_summary.all_required_paper_usable | tostring' "${final_package}")"
+  final_count="$(jq -r '.suite_summary.paper_usable_experiment_count // "unknown"' "${final_package}")"
+  e10_final_status="$(jq -r '((.suite_summary.experiments // [])[] | select(.experiment=="E10") | .status) // "unknown"' "${final_package}")"
+  if [[ "${final_validation}" == "true" && "${final_paper}" == "true" && "${required_present}" == "true" && "${required_paper}" == "true" && "${final_count}" == "10" && "${e10_final_status}" == "present-paper-usable" ]]; then
+    add_check "final_strict_suite" \
+      "The final strict aggregate must admit all E1-E10 experiments as paper-usable." \
+      "${final_package}" \
+      "pass" \
+      "final strict aggregate admits all required experiments including E10"
+  else
+    add_check "final_strict_suite" \
+      "The final strict aggregate must admit all E1-E10 experiments as paper-usable." \
+      "${final_package}" \
+      "fail" \
+      "unexpected final state: validation=${final_validation}, paper=${final_paper}, all_present=${required_present}, all_paper=${required_paper}, paper_usable_experiments=${final_count}, E10=${e10_final_status}"
+  fi
+else
+  add_check "final_strict_suite" \
+    "The final strict aggregate must admit all E1-E10 experiments as paper-usable." \
+    "${final_package}" \
+    "fail" \
+    "final strict paper-package.json is missing or jq is unavailable"
+fi
+
+figures_manifest="${figures_dir}/manifest.json"
+if [[ -f "${figures_manifest}" ]] && jq_available; then
+  figure_count="$(jq -r '(.outputs // []) | length' "${figures_manifest}")"
+  figure_package="$(jq -r '.paper_package // ""' "${figures_manifest}")"
+  if [[ "${figure_count}" -gt 0 && "${figure_package}" == "${expected_figure_package:-${final_package}}" ]]; then
+    add_check "paper_figures" \
+      "Paper figures must be rendered from the admitted final strict aggregate." \
+      "${figures_manifest}" \
+      "pass" \
+      "rendered ${figure_count} figure outputs from ${figure_package}"
+  else
+    add_check "paper_figures" \
+      "Paper figures must be rendered from the admitted final strict aggregate." \
+      "${figures_manifest}" \
+      "fail" \
+      "unexpected figure manifest: outputs=${figure_count}, paper_package=${figure_package:-missing}"
+  fi
+else
+  add_check "paper_figures" \
+    "Paper figures must be rendered from the admitted final strict aggregate." \
+    "${figures_manifest}" \
+    "fail" \
+    "figure manifest is missing or jq is unavailable"
+fi
+
+dirty_status="$(git_clean_status)"
+if [[ -z "${dirty_status}" ]]; then
+  add_check "worktree_clean" \
+    "Completion evidence should be reproducible from a clean tracked worktree." \
+    "git status --short --untracked-files=no" \
+    "pass" \
+    "tracked worktree is clean"
+else
+  add_check "worktree_clean" \
+    "Completion evidence should be reproducible from a clean tracked worktree." \
+    "git status --short --untracked-files=no" \
+    "warn" \
+    "tracked worktree has changes: ${dirty_status}"
+fi
+
+overall_status="complete"
+for status in "${statuses[@]}"; do
+  if [[ "${status}" == "fail" ]]; then
+    overall_status="blocked"
+    break
+  elif [[ "${status}" == "warn" && "${overall_status}" == "complete" ]]; then
+    overall_status="needs-review"
+  fi
+done
+
+generated_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+mkdir -p "$(dirname "${out}")"
+{
+  printf '{\n'
+  printf '  "schema_version": 1,\n'
+  printf '  "generated_at": "%s",\n' "$(json_escape "${generated_at}")"
+  printf '  "objective": "%s",\n' "$(json_escape "Implement the full GhostPool paper-evaluation harness and experiments from docs/paper-evaluation-master-plan.md with evidence strong enough for top-tier security-conference claims.")"
+  printf '  "status": "%s",\n' "$(json_escape "${overall_status}")"
+  printf '  "suite_root": "%s",\n' "$(json_escape "${suite_root}")"
+  printf '  "final_aggregate": "%s",\n' "$(json_escape "${final_aggregate}")"
+  printf '  "figures_dir": "%s",\n' "$(json_escape "${figures_dir}")"
+  printf '  "checks": [\n'
+  for index in "${!ids[@]}"; do
+    if [[ "${index}" -gt 0 ]]; then
+      printf ',\n'
+    fi
+    printf '    {"id": "%s", "requirement": "%s", "evidence": "%s", "status": "%s", "detail": "%s"}' \
+      "$(json_escape "${ids[$index]}")" \
+      "$(json_escape "${requirements[$index]}")" \
+      "$(json_escape "${evidence[$index]}")" \
+      "$(json_escape "${statuses[$index]}")" \
+      "$(json_escape "${details[$index]}")"
+  done
+  printf '\n  ]\n'
+  printf '}\n'
+} >"${out}"
+
+echo "paper goal completion audit written: ${out}"
+echo "paper goal completion status: ${overall_status}"
+
+if [[ "${overall_status}" == "blocked" ]]; then
+  exit 1
+fi

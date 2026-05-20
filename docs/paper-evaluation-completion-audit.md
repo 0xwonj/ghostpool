@@ -55,6 +55,7 @@ Concrete success criteria:
 | E10 operator workflow wrapper | `scripts/e10_operator_run.sh`; shell syntax, help, and preflight checks | Passed for harness structure. The wrapper now routes E10 outputs into `GHOSTPOOL_E10_SUITE_ROOT` when final aggregation is requested, rejects split output/suite roots, passes explicit `reth-live` event-source labels, exposes chain ID, optional exact `tx_source`, and block-range controls, runs the SP1 prepare path with `--prover-mode real --verifier-mode real`, and supports `--preflight-only` for path, feature, scalar, range, live-submit contract, ordered step timestamps, and suite-root validation before long E10 commands. |
 | E10 readiness report | `scripts/e10_readiness_report.sh`; `target/eval/final-suite-ready-e10-9891326-20260521/operator/e10-readiness-report.json` | Passed for harness structure. The report passes the suite root, assembly manifest, operator wrapper, pre-E10 aggregate, and fail-closed aggregate checks, then exits nonzero with explicit missing-input failures for the real Reth database, witness RPC, disposable signing scalar, SP1 ELF unless configured, and operator live-submit evidence. With `GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf`, only the external Reth/operator inputs remain missing. |
 | Final paper-suite launcher | `scripts/final_paper_suite.sh`; `scripts/assemble_final_suite.sh` generated README/manifest commands | Passed for harness structure. The top-level launcher reuses or assembles the suite root, runs the E10 readiness gate, runs the real E10 operator workflow only after required external inputs exist, executes the strict fail-closed aggregate, and renders figures only after the complete E1-E10 package is admitted. `--preflight-only` and `--prepare-only` are explicit partial modes and do not complete the paper suite. |
+| Full-goal completion audit | `scripts/audit_paper_goal_completion.sh`; `target/eval/final-suite-ready-e10-9891326-20260521/operator/paper-goal-completion-audit.json` | Passed for harness structure and correctly blocked for full-goal completion. The audit maps the prompt to concrete artifacts, passes the master plan, harness scripts, suite root, assembly manifest, and pre-E10 E1-E9 package checks, then fails on E10 readiness, the absent final strict aggregate, and absent final figures. |
 | Final paper figures | Figure input generation and renderer exist; final strict aggregate absent | Not complete. Rendering paper figures before a complete strict aggregate would produce incomplete paper evidence. |
 
 ## Evidence Commands Run
@@ -80,6 +81,8 @@ bash -n scripts/e10_readiness_report.sh
 bash scripts/e10_readiness_report.sh --help
 bash -n scripts/final_paper_suite.sh
 bash scripts/final_paper_suite.sh --help
+bash -n scripts/audit_paper_goal_completion.sh
+bash scripts/audit_paper_goal_completion.sh --help
 GHOSTPOOL_RETH_DB=/tmp GHOSTPOOL_WITNESS_RPC=http://127.0.0.1:8545 GHOSTPOOL_E10_SIGNING_SCALAR=0x0000000000000000000000000000000000000000000000000000000000000007 GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf bash scripts/e10_operator_run.sh --preflight-only
 GHOSTPOOL_RETH_DB=/tmp GHOSTPOOL_WITNESS_RPC=http://127.0.0.1:8545 GHOSTPOOL_E10_SIGNING_SCALAR=0x0000000000000000000000000000000000000000000000000000000000000007 GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf GHOSTPOOL_E10_CHAIN_ID=abc bash scripts/e10_operator_run.sh --preflight-only
 cargo test -p ghostpool-harness --features reth
@@ -103,6 +106,7 @@ jq '{validation_summary, suite_summary:{present_experiment_count:.suite_summary.
 scripts/e10_readiness_report.sh --suite-root target/eval/final-suite-ready-e10-9891326-20260521 --out target/eval/final-suite-ready-e10-9891326-20260521/operator/e10-readiness-report.json
 GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf scripts/e10_readiness_report.sh --suite-root target/eval/final-suite-ready-e10-9891326-20260521 --out target/eval/final-suite-ready-e10-9891326-20260521/operator/e10-readiness-report-sp1.json
 scripts/final_paper_suite.sh --suite-root target/eval/final-suite-ready-e10-9891326-20260521 --preflight-only --allow-missing-live-submit
+scripts/audit_paper_goal_completion.sh --suite-root target/eval/final-suite-ready-e10-9891326-20260521
 ```
 
 The invalid `GHOSTPOOL_E10_CHAIN_ID=abc` preflight is an expected-failure check
@@ -135,6 +139,9 @@ state `blocked` until the external Reth/operator inputs are supplied.
 The final paper-suite launcher preserves the same boundary at the workflow
 level: in this shell it exits during readiness rather than running a partial
 aggregate or rendering incomplete figures.
+The full-goal audit records that same conclusion as a machine-readable
+prompt-to-artifact checklist: the current blockers are E10 readiness, the final
+strict E1-E10 aggregate, and final figures.
 
 ## Missing Work
 

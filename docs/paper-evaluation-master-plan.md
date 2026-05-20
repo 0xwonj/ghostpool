@@ -169,6 +169,13 @@ paper-evaluation flow:
   is explicitly partial: it may write Reth header and SP1 prepare bundles into
   the suite root, but it skips final aggregation until live-submit evidence is
   available.
+- `scripts/audit_paper_goal_completion.sh` is the machine-readable full-goal
+  completion audit. It maps the objective to concrete artifacts and fails
+  unless the master plan, harness scripts, assembled suite root, clean E1-E9
+  pre-E10 package, ready E10 inputs, final strict E1-E10 aggregate, and rendered
+  figures all exist and agree. Against the current suite root it passes the
+  harness-structure items and blocks on E10 readiness, the absent final strict
+  aggregate, and absent final figures.
 
 The remaining gap after the harness milestone is therefore experiment
 production, not an unresolved harness-design question: an operator must produce
@@ -965,6 +972,10 @@ Implement and validate this package first:
     strict aggregate, and renders figures from that aggregate. It is
     fail-closed: if E10 readiness fails, the script stops before E10 execution;
     if strict aggregation fails, figure rendering is skipped.
+    After rendering figures, it runs
+    `scripts/audit_paper_goal_completion.sh` so a successful final run leaves a
+    machine-readable prompt-to-artifact completion checklist under
+    `operator/paper-goal-completion-audit.json`.
 11. Minimal artifact-mode, verifier-mode, and calibration-model ablations.
 
 This supports the paper claim that GhostPool preserves the required
