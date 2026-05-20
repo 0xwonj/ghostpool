@@ -855,7 +855,7 @@ scripts/e10_readiness_report.sh --suite-root target/eval/<suite-root> --allow-mi
 scripts/e10_live_submit_pack.sh \
   --source <source.json> \
   --users <users.jsonl> \
-  --steps <steps.json> \
+  --steps <steps.jsonl> \
   --events <events.jsonl> \
   --txs <txs.jsonl> \
   --witnesses <witnesses.jsonl> \
