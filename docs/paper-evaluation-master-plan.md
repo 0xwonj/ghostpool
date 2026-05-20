@@ -255,7 +255,9 @@ paper-evaluation flow:
   the disposable E10 prepare key is generated through the same scalar parser the
   harness uses for Reth prepare. Readiness, environment probing, and operator
   preflight validate supplied scalar values through that parser as nonzero
-  secp256k1 scalars, not only as 32-byte hex strings.
+  secp256k1 scalars, not only as 32-byte hex strings. The handoff also exposes
+  the exact-block `eth_getProof` witness-RPC readiness gate in the environment
+  template, command sequence, README, and claim-boundary checklist.
 
 The remaining gap after the harness milestone is therefore experiment
 production, not an unresolved harness-design question: an operator must produce
@@ -1074,7 +1076,9 @@ Implement and validate this package first:
     required-input manifest, operator input templates, claim-boundary checklist,
     shell-safe command strings, pack-time missing-input diagnostics, and
     placeholder rejection needed to produce Reth header, SP1 prepare,
-    live-submit packaging, final aggregate, and completion-audit artifacts.
+    live-submit packaging, final aggregate, and completion-audit artifacts. The
+    handoff text mirrors the active readiness gate that requires exact-block
+    `eth_getProof`, not just a reachable witness URL.
     `scripts/audit_harness_structure_completion.sh` is the explicit
     harness-milestone gate. It returns complete only when the harness,
     final-suite-ready E1-E9 artifacts, E10 handoff bundle, readiness boundary,

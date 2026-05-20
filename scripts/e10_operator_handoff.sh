@@ -151,6 +151,8 @@ cat >"${env_template}" <<EOF
 # Source this file after replacing every placeholder.
 # GHOSTPOOL_RETH_DB must point at the MDBX database directory and must pass
 # the harness canonical-header DB-open check in scripts/e10_readiness_report.sh.
+# GHOSTPOOL_WITNESS_RPC must serve EIP-1898 eth_getProof for exact block
+# identifiers; readiness and operator preflight actively probe this capability.
 # Generate a disposable scalar with:
 #   cargo run -q -p ghostpool-harness -- measure signing-scalar --output env
 export GHOSTPOOL_E10_SUITE_ROOT=${suite_root_shell}
@@ -183,7 +185,8 @@ fi
 scripts/e10_env_probe.sh --suite-root "${GHOSTPOOL_E10_SUITE_ROOT}"
 
 # This readiness report opens GHOSTPOOL_RETH_DB through the harness Reth
-# provider and requires canonical-header access before E10 can be ready.
+# provider, probes GHOSTPOOL_WITNESS_RPC with exact-block eth_getProof, and
+# requires canonical-header access before E10 can be ready.
 scripts/e10_readiness_report.sh --suite-root "${GHOSTPOOL_E10_SUITE_ROOT}" --allow-missing-live-submit
 
 # Produces canonical-header and SP1 prepare evidence. This intentionally stops
@@ -389,6 +392,8 @@ artifacts, not from templates or placeholders.
 - The configured Reth MDBX directory passes the
   \`reth_db_canonical_access\` readiness check, not only the \`mdbx.dat\`
   marker check.
+- The configured witness RPC passes the active readiness/preflight probe for
+  \`eth_chainId\`, \`eth_blockNumber\`, and exact-block \`eth_getProof\`.
 - \`source_command_hash\`, \`operator_transcript_hash\`, Reth DB fingerprint,
   witness RPC fingerprint, and submission endpoint fingerprint are nonempty
   sanitized provenance values.
@@ -438,6 +443,9 @@ evidence, start Reth, or submit transactions.
   pass \`ghostpool-harness measure reth-db-check\` canonical-header access via
   \`scripts/e10_readiness_report.sh\`.
 - Witness JSON-RPC endpoint serving EIP-1898 \`eth_getProof\`.
+  The readiness and operator preflight commands actively probe \`eth_chainId\`,
+  \`eth_blockNumber\`, and exact-block \`eth_getProof\`; a reachable URL that
+  cannot return an account proof is not E10-ready.
 - Disposable 32-byte secp256k1 signing scalar. Generate it with
   \`cargo run -q -p ghostpool-harness -- measure signing-scalar --output env\`,
   and never reuse it for funded accounts or production keys.
