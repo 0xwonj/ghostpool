@@ -180,7 +180,8 @@ Status: live implementation checklist for `ghostpool-harness` against
   `run-matrix.json`, and `reproduce.sh`.
 - `ghostpool-harness preset <suite|E1-E10>` named experiment planning for
   E1-E10. Presets write `experiment.toml`, `run-matrix.json`,
-  `reproduce.sh`, and `preset.json`. The `suite` preset expands E1-E10 into
+  `reproduce.sh`, `preset.json`, and checked-in planning schemas under
+  `planning-schemas/`. The `suite` preset expands E1-E10 into
   one nested `runs/` tree, appends a final `aggregate --suite` row, and points
   E5 default calibrated rows at the suite-local E3 verifier calibration
   artifact unless `--calibration-source` is supplied. E10 now has an executable

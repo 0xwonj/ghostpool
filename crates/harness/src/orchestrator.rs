@@ -8,6 +8,9 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+const RUN_MATRIX_SCHEMA: &str = include_str!("../schemas/run-matrix.schema.json");
+const RUN_MATRIX_SCHEMA_PATH: &str = "planning-schemas/run-matrix.schema.json";
+
 /// Experiment matrix configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExperimentOrchestratorConfig {
@@ -233,6 +236,10 @@ impl ExperimentOrchestrator {
         fs::create_dir_all(&self.config.root_dir)?;
         write_experiment_toml(&self.config.root_dir.join("experiment.toml"), plan)?;
         write_json(&self.config.root_dir.join("run-matrix.json"), plan)?;
+        write_planning_schema(
+            &self.config.root_dir.join(RUN_MATRIX_SCHEMA_PATH),
+            RUN_MATRIX_SCHEMA,
+        )?;
         write_reproduce_sh(&self.config.root_dir.join("reproduce.sh"), plan)?;
         Ok(())
     }
@@ -286,6 +293,14 @@ fn write_reproduce_sh(path: &Path, plan: &ExperimentPlan) -> Result<(), Orchestr
 fn write_json(path: &Path, value: &impl Serialize) -> Result<(), OrchestratorError> {
     let file = File::create(path)?;
     serde_json::to_writer_pretty(file, value)?;
+    Ok(())
+}
+
+fn write_planning_schema(path: &Path, schema: &str) -> Result<(), OrchestratorError> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, schema)?;
     Ok(())
 }
 
@@ -429,5 +444,31 @@ mod tests {
         assert!(command.contains("--dry-run"));
         assert!(command.contains("--seed 3"));
         assert!(command.contains("--run-id exp-seed-3-rep-0"));
+    }
+
+    #[test]
+    fn orchestrator_writes_run_matrix_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = config();
+        config.root_dir = dir.path().join("exp");
+        let orchestrator = ExperimentOrchestrator::new(config).unwrap();
+        let plan = orchestrator.expand();
+
+        orchestrator.write_artifacts(&plan).unwrap();
+
+        assert!(dir.path().join("exp").join("run-matrix.json").is_file());
+        let schema_path = dir
+            .path()
+            .join("exp")
+            .join("planning-schemas")
+            .join("run-matrix.schema.json");
+        assert!(schema_path.is_file());
+        let schema: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(schema_path).unwrap()).unwrap();
+        assert_eq!(schema["properties"]["schema_version"]["const"], 1);
+        assert_eq!(
+            schema["properties"]["rows"]["items"]["required"][0],
+            "index"
+        );
     }
 }

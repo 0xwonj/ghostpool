@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "claim_status": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "experiment_id": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "measured_run_count": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "notes": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "operator_input_schema_index": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "operator_input_schemas": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "preset": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "scale": {
+      "enum": [
+        "smoke",
+        "paper"
+      ],
+      "type": "string"
+    },
+    "scenario": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "title": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "warmup_run_count": {
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "experiment_id",
+    "preset",
+    "title",
+    "scale",
+    "scenario",
+    "claim_status",
+    "measured_run_count",
+    "warmup_run_count",
+    "operator_input_schema_index",
+    "operator_input_schemas",
+    "notes"
+  ],
+  "title": "GhostPool harness preset.json",
+  "type": "object"
+}

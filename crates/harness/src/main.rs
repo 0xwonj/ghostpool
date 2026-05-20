@@ -3515,6 +3515,7 @@ struct OperatorInputRecordSchemaRef {
 
 const RETH_LIVE_SUBMIT_EVIDENCE_INPUT_SCHEMA: &str =
     include_str!("../schemas/reth-live-submit-evidence.schema.json");
+const PRESET_METADATA_SCHEMA: &str = include_str!("../schemas/preset.schema.json");
 
 const RETH_LIVE_SUBMIT_RECORD_SCHEMA_FIELDS: &[(&str, &str)] = &[
     ("events", "events.schema.json"),
@@ -3598,6 +3599,7 @@ fn preset_command(command: PresetCommand) -> Result<(), Box<dyn std::error::Erro
         notes: preset_notes(&command),
     };
     write_json(out.join("preset.json"), &metadata)?;
+    write_preset_planning_schema(&out)?;
     println!(
         "ghostpool harness preset recorded: preset={} scale={} rows={} artifacts={}",
         metadata.preset,
@@ -3605,6 +3607,16 @@ fn preset_command(command: PresetCommand) -> Result<(), Box<dyn std::error::Erro
         plan.rows.len(),
         out.display()
     );
+    Ok(())
+}
+
+fn write_preset_planning_schema(out: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let schema_dir = out.join("planning-schemas");
+    fs::create_dir_all(&schema_dir)?;
+    fs::write(
+        schema_dir.join("preset.schema.json"),
+        PRESET_METADATA_SCHEMA,
+    )?;
     Ok(())
 }
 
@@ -10031,6 +10043,17 @@ mod tests {
                 .unwrap()
                 .iter()
                 .any(|path| path == "operator-input-schemas/records/txs.schema.json")
+        );
+        let preset_schema_path = dir
+            .path()
+            .join("planning-schemas")
+            .join("preset.schema.json");
+        assert!(preset_schema_path.is_file());
+        let preset_schema: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(preset_schema_path).unwrap()).unwrap();
+        assert_eq!(
+            preset_schema["properties"]["operator_input_schema_index"]["type"][1],
+            "null"
         );
     }
 

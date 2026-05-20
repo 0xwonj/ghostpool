@@ -171,6 +171,7 @@ Work:
 - implement `ExperimentOrchestrator`;
 - expand run matrices, seeds, repetitions, warmup, and output directories;
 - generate `experiment.toml`, `run-matrix.json`, and `reproduce.sh`;
+- emit checked-in planning schemas for `run-matrix.json` and preset metadata;
 - make aggregate refuse incompatible labels.
 
 Verification:

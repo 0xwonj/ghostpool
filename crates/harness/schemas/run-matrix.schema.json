@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "experiment_id": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "repetitions": {
+      "minimum": 1,
+      "type": "integer"
+    },
+    "root_dir": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "rows": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "aggregate": {
+            "type": "boolean"
+          },
+          "command": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "index": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "out_dir": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "repetition": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "run_id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "scenario": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "seed": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "warmup": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "index",
+          "run_id",
+          "scenario",
+          "seed",
+          "repetition",
+          "warmup",
+          "aggregate",
+          "out_dir",
+          "command"
+        ],
+        "type": "object"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "scenario": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "seeds": {
+      "items": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "warmup_runs": {
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "experiment_id",
+    "scenario",
+    "root_dir",
+    "seeds",
+    "repetitions",
+    "warmup_runs",
+    "rows"
+  ],
+  "title": "GhostPool harness run-matrix.json",
+  "type": "object"
+}
