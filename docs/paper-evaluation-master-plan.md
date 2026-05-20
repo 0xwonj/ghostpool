@@ -901,7 +901,8 @@ Implement and validate this package first:
     exposes `ghostpool-harness measure reth-live-submit-evidence-check --input
     <json> --allow-hash-patch` so operators can preflight the full JSON,
     nested lifecycle schemas, source attestation, capture range, users, latency
-    steps, and computed hash before long runs. It also exposes
+    steps with ordered operator timestamps, and computed hash before long runs.
+    It also exposes
     `ghostpool-harness measure reth-live-submit-evidence-hash --input <json>
     --out <patched-json>` so operators can compute the exact source
     `evidence_records_hash` without reimplementing the artifact hash framing.

@@ -2824,6 +2824,13 @@ const RETH_LIVE_PREPARE_TX_SOURCE: &str = "reth-live-generated-eip1559";
 const RETH_LIVE_PREPARE_ENCRYPTION_EPOCH: &str = "harness-reth-live-prepare-epoch-1";
 #[cfg(all(feature = "reth", feature = "json-rpc"))]
 const RETH_LIVE_PREPARE_PRIORITY_FEE_WEI: u128 = 2_000_000_000;
+#[cfg(feature = "reth")]
+const RETH_LIVE_SUBMIT_REQUIRED_STEP_IDS: &[&str] = &[
+    "prepare-reth-live-exact-witness-tx",
+    "submit-reth-live-envelope",
+    "observe-reth-live-builder-inclusion",
+    "observe-reth-live-confirmation",
+];
 
 #[cfg(feature = "reth")]
 #[derive(Debug, Deserialize)]
@@ -3423,6 +3430,7 @@ fn read_reth_live_submit_evidence_input_with_expectations(
     if users.is_empty() {
         return Err("reth live submit evidence must include at least one manifest user".into());
     }
+    validate_reth_live_submit_evidence_steps(&evidence.steps)?;
     validate_reth_live_submit_source_event_range(source, &evidence.records.events)?;
     let records_for_hash: LifecycleRecords = evidence.records.clone().into();
     let computed_hash =
@@ -3435,6 +3443,50 @@ fn read_reth_live_submit_evidence_input_with_expectations(
         .into());
     }
     Ok(evidence)
+}
+
+#[cfg(feature = "reth")]
+fn validate_reth_live_submit_evidence_steps(
+    steps: &[StepMeasurement],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let steps_by_id = steps
+        .iter()
+        .map(|step| (step.step_id.as_str(), step))
+        .collect::<BTreeMap<_, _>>();
+    let mut previous_start = None;
+    for required_step in RETH_LIVE_SUBMIT_REQUIRED_STEP_IDS {
+        let step = steps_by_id.get(required_step).ok_or_else(|| {
+            format!("reth live submit evidence missing required latency step {required_step}")
+        })?;
+        let started_at_unix_ms = step.started_at_unix_ms.ok_or_else(|| {
+            format!("reth live submit latency step {required_step} must include started_at_unix_ms")
+        })?;
+        let ended_at_unix_ms = step.ended_at_unix_ms.ok_or_else(|| {
+            format!("reth live submit latency step {required_step} must include ended_at_unix_ms")
+        })?;
+        if started_at_unix_ms == 0 || ended_at_unix_ms == 0 {
+            return Err(format!(
+                "reth live submit latency step {required_step} timestamps must be positive"
+            )
+            .into());
+        }
+        if ended_at_unix_ms < started_at_unix_ms {
+            return Err(format!(
+                "reth live submit latency step {required_step} ended before it started"
+            )
+            .into());
+        }
+        if let Some(previous_start) = previous_start
+            && started_at_unix_ms < previous_start
+        {
+            return Err(format!(
+                "reth live submit latency step {required_step} starts before the previous required step"
+            )
+            .into());
+        }
+        previous_start = Some(started_at_unix_ms);
+    }
+    Ok(())
 }
 
 #[cfg(feature = "reth")]
@@ -4052,7 +4104,7 @@ fn preset_operator_actions(experiment: PaperPresetArg) -> Vec<OperatorAction> {
                 "run reth-live",
                 "--backend reth",
                 "--event-source reth-live",
-                "--live-submit-evidence <RETH_LIVE_SUBMIT_EVIDENCE_JSON>",
+                "--live-submit-evidence <RETH_LIVE_SUBMIT_EVIDENCE_PATCHED_JSON>",
                 "--profile evidence",
                 "--artifact-mode full",
                 "--run-id <E10_SUBMIT_RUN_ID>",
@@ -4063,11 +4115,13 @@ fn preset_operator_actions(experiment: PaperPresetArg) -> Vec<OperatorAction> {
             required_operator_inputs: vec![
                 "operator JSON matching operator-input-schemas/reth-live-submit-evidence.schema.json".into(),
                 "nested lifecycle arrays matching operator-input-schemas/records/*.schema.json".into(),
+                "operator JSON passing measure reth-live-submit-evidence-check --allow-hash-patch before import".into(),
                 "source.operator_transcript_hash bound to the raw operator-side RPC/sidecar transcript bundle".into(),
-                "source.evidence_records_hash computed with measure reth-live-submit-evidence-hash".into(),
+                "source.evidence_records_hash patched with measure reth-live-submit-evidence-hash".into(),
                 "source attestation with endpoint fingerprints and a contiguous captured Reth block range".into(),
             ],
             expected_artifacts: vec![
+                "patched operator JSON with source.evidence_records_hash matching imported rows".into(),
                 "evidence/live_submission_source.json with live_submission_transport=true".into(),
                 "lifecycle evidence for submit, inclusion, confirmation, filtering, and confirmed-nullifier events".into(),
                 "positive submit/include/confirm latency steps in summary.json".into(),
@@ -10602,6 +10656,23 @@ mod tests {
         })
         .unwrap();
 
+        let mut out_of_order = evidence.clone();
+        out_of_order["steps"][0]["started_at_unix_ms"] = serde_json::json!(10);
+        out_of_order["steps"][0]["ended_at_unix_ms"] = serde_json::json!(11);
+        out_of_order["steps"][1]["started_at_unix_ms"] = serde_json::json!(5);
+        out_of_order["steps"][1]["ended_at_unix_ms"] = serde_json::json!(6);
+        write_json(&input, &out_of_order).unwrap();
+        let err = measure_reth_live_submit_evidence_check(RethLiveSubmitEvidenceCheckArgs {
+            input: input.clone(),
+            chain_id: 31337,
+            tx_source: Some("operator-sidecar".into()),
+            allow_hash_patch: true,
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("starts before the previous required step"));
+
+        write_json(&input, &evidence).unwrap();
         let err = measure_reth_live_submit_evidence_check(RethLiveSubmitEvidenceCheckArgs {
             input: input.clone(),
             chain_id: 31337,
@@ -11592,7 +11663,17 @@ mod tests {
             submit["command_template"]
                 .as_str()
                 .unwrap()
-                .contains("--live-submit-evidence <RETH_LIVE_SUBMIT_EVIDENCE_JSON>")
+                .contains("--live-submit-evidence <RETH_LIVE_SUBMIT_EVIDENCE_PATCHED_JSON>")
+        );
+        assert!(
+            submit["required_operator_inputs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|input| input
+                    .as_str()
+                    .unwrap()
+                    .contains("reth-live-submit-evidence-check"))
         );
         assert!(
             submit["required_operator_inputs"]

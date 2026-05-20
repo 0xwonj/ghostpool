@@ -571,7 +571,7 @@ that must stay outside final paper claims until the matching evidence exists.
   run `ghostpool-harness measure reth-live-submit-evidence-check --input <json>
   --allow-hash-patch` to preflight the full live-submit JSON contract, nested
   lifecycle schemas, source attestation, capture range, users, steps, and
-  computed hash before long E10 commands. They can then run
+  ordered operator timestamps before long E10 commands. They can then run
   `ghostpool-harness measure reth-live-submit-evidence-hash --input <json>
   --out <patched-json>` to compute and fill the same source
   `evidence_records_hash` that import and bundle validation recompute. E10
