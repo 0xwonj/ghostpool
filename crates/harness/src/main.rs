@@ -4146,6 +4146,12 @@ fn preset_points_for_experiment(
             })
             .collect(),
         PaperPresetArg::E5CalibratedMempoolScale => {
+            if scale == PresetScaleArg::Paper && sp1_elf.is_none() {
+                return Err(
+                    "paper E5 calibrated mempool-scale preset requires --sp1-elf; run the preset with `cargo run -p ghostpool-harness --features sp1 -- preset e5 --scale paper --sp1-elf <path>` so proof-corpus-replay rows use the verifier that matches the real proof corpus"
+                        .into(),
+                );
+            }
             let calibration_source = calibration_source
                 .map(Path::to_path_buf)
                 .unwrap_or_else(|| default_verifier_calibration_path(scale));
@@ -10263,7 +10269,7 @@ mod tests {
     }
 
     #[test]
-    fn e5_paper_preset_crosses_pool_worker_and_arrival_sweeps() {
+    fn e5_paper_preset_requires_sp1_replay_verifier() {
         let command = PresetCommand {
             experiment: PaperPresetArg::E5CalibratedMempoolScale,
             scale: PresetScaleArg::Paper,
@@ -10275,6 +10281,35 @@ mod tests {
             calibration_source: Some(PathBuf::from("target/eval/real-verifier.json")),
             #[cfg(feature = "sp1")]
             sp1_elf: None,
+        };
+
+        let err = build_preset_rows(
+            &command,
+            "e5-paper",
+            Path::new("target/eval/e5-paper"),
+            &[0],
+        )
+        .unwrap_err();
+
+        assert!(
+            err.to_string()
+                .contains("paper E5 calibrated mempool-scale preset requires --sp1-elf")
+        );
+    }
+
+    #[cfg(feature = "sp1")]
+    #[test]
+    fn e5_paper_preset_crosses_pool_worker_and_arrival_sweeps() {
+        let command = PresetCommand {
+            experiment: PaperPresetArg::E5CalibratedMempoolScale,
+            scale: PresetScaleArg::Paper,
+            out: None,
+            run_id: Some("e5-paper".into()),
+            seeds: None,
+            repetitions: 1,
+            warmup_runs: 0,
+            calibration_source: Some(PathBuf::from("target/eval/real-verifier.json")),
+            sp1_elf: Some(PathBuf::from("target/sp1/ghostpool-sp1-leaf")),
         };
         let rows = build_preset_rows(
             &command,
@@ -10306,6 +10341,22 @@ mod tests {
         assert!(!commands.contains("--calibration-model logical-delay"));
         assert!(commands.contains("--calibration-source target/eval/real-verifier.json"));
         assert!(commands.contains("--calibration-source target/eval/proof-corpus.jsonl"));
+        let replay_rows = rows
+            .iter()
+            .filter(|row| {
+                row.command
+                    .contains("--calibration-model proof-corpus-replay")
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(replay_rows.len(), 12);
+        assert!(replay_rows.iter().all(|row| {
+            row.command
+                .contains("cargo run -p ghostpool-harness --features sp1 --")
+        }));
+        assert!(replay_rows.iter().all(|row| {
+            row.command
+                .contains("--sp1-elf target/sp1/ghostpool-sp1-leaf")
+        }));
         assert!(!rows.iter().any(|row| {
             row.run_id.contains("10000")
                 && row
