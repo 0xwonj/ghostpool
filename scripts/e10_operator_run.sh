@@ -9,7 +9,7 @@ Usage:
   scripts/e10_operator_run.sh [--preflight-only]
 
 Required environment:
-  GHOSTPOOL_RETH_DB                  Read-only Reth MDBX database path.
+  GHOSTPOOL_RETH_DB                  Read-only Reth MDBX database directory containing mdbx.dat.
   GHOSTPOOL_WITNESS_RPC             JSON-RPC endpoint serving EIP-1898 eth_getProof.
   GHOSTPOOL_E10_SIGNING_SCALAR      Disposable secp256k1 scalar for prepare-only tx.
   GHOSTPOOL_SP1_ELF                 SP1 leaf ELF path, usually target/sp1/ghostpool-sp1-leaf.
@@ -71,11 +71,23 @@ require_env() {
   fi
 }
 
-require_existing_path() {
+require_reth_db() {
   local name="$1"
   local value="$2"
-  if [[ ! -e "${value}" ]]; then
-    echo "${name} does not exist: ${value}" >&2
+  if [[ -f "${value}" && "$(basename "${value}")" == "mdbx.dat" ]]; then
+    echo "${name} must point to the Reth database directory, not the mdbx.dat file: ${value}" >&2
+    exit 2
+  fi
+  if [[ ! -d "${value}" ]]; then
+    echo "${name} must be a Reth MDBX database directory containing mdbx.dat: ${value}" >&2
+    exit 2
+  fi
+  if [[ ! -r "${value}" || ! -x "${value}" ]]; then
+    echo "${name} directory must be readable and searchable: ${value}" >&2
+    exit 2
+  fi
+  if [[ ! -f "${value}/mdbx.dat" || ! -r "${value}/mdbx.dat" ]]; then
+    echo "${name} must contain a readable Reth MDBX data file: ${value}/mdbx.dat" >&2
     exit 2
   fi
 }
@@ -149,7 +161,7 @@ run_id="${GHOSTPOOL_E10_RUN_ID:-e10-operator-${stamp}}"
 features="${GHOSTPOOL_E10_FEATURES:-reth json-rpc sp1}"
 block_count="${GHOSTPOOL_E10_BLOCK_COUNT:-1}"
 chain_id="${GHOSTPOOL_E10_CHAIN_ID:-31337}"
-require_existing_path GHOSTPOOL_RETH_DB "${GHOSTPOOL_RETH_DB}"
+require_reth_db GHOSTPOOL_RETH_DB "${GHOSTPOOL_RETH_DB}"
 require_readable_file GHOSTPOOL_SP1_ELF "${GHOSTPOOL_SP1_ELF}"
 require_hex_32_bytes GHOSTPOOL_E10_SIGNING_SCALAR "${GHOSTPOOL_E10_SIGNING_SCALAR}"
 require_positive_uint GHOSTPOOL_E10_BLOCK_COUNT "${block_count}"
@@ -183,6 +195,12 @@ if [[ -n "${GHOSTPOOL_E10_TX_SOURCE:-}" ]]; then
 fi
 
 if [[ "${preflight_only}" -eq 1 ]]; then
+  echo "Checking Reth DB canonical header access..."
+  cargo run -p ghostpool-harness --features "${features}" -- \
+    measure reth-db-check \
+    --reth-db "${GHOSTPOOL_RETH_DB}" \
+    --chain-id "${chain_id}" \
+    "${reth_range_args[@]}"
   if [[ -n "${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE:-}" ]]; then
     echo "Checking operator live-submit evidence contract..."
     cargo run -p ghostpool-harness --features "${features}" -- \

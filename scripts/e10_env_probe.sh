@@ -21,7 +21,9 @@ Options:
 
 The probe does not start Reth, download chain data, or reveal private material.
 It records paths, tool availability, candidate DB markers, and sanitized
-environment status so E10 blockers are reproducible.
+environment status so E10 blockers are reproducible. A configured Reth DB path
+must be the MDBX database directory containing mdbx.dat, not the datadir root or
+the mdbx.dat file itself.
 USAGE
 }
 
@@ -118,14 +120,22 @@ tool_path() {
   command -v "$1" 2>/dev/null || true
 }
 
-path_status() {
+reth_db_status() {
   local value="$1"
   if [[ -z "${value}" ]]; then
     printf 'missing'
-  elif [[ -e "${value}" ]]; then
-    printf 'exists'
-  else
+  elif [[ ! -e "${value}" ]]; then
     printf 'not-found'
+  elif [[ -f "${value}" && "$(basename "${value}")" == "mdbx.dat" ]]; then
+    printf 'file-not-directory'
+  elif [[ ! -d "${value}" ]]; then
+    printf 'not-directory'
+  elif [[ ! -r "${value}" || ! -x "${value}" ]]; then
+    printf 'not-readable'
+  elif [[ ! -f "${value}/mdbx.dat" || ! -r "${value}/mdbx.dat" ]]; then
+    printf 'missing-mdbx-dat'
+  else
+    printf 'has-mdbx-dat'
   fi
 }
 
@@ -203,14 +213,14 @@ tmp_out="$(mktemp "${out_dir}/.${out_base}.tmp.XXXXXX")"
 trap 'rm -f "${candidate_file}" "${tmp_out}"' EXIT
 : >"${candidate_file}"
 if [[ "${skip_search}" -eq 0 && -d "${search_root}" ]]; then
-  find "${search_root}" -maxdepth "${max_depth}" -type f \( -name mdbx.dat -o -name CURRENT -o -name LOCK \) 2>/dev/null \
+  find "${search_root}" -maxdepth "${max_depth}" -type f \( -name mdbx.dat -o -name mdbx.lck -o -name CURRENT -o -name LOCK \) 2>/dev/null \
     | grep -Ei 'reth|mdbx|ethereum|mainnet|sepolia|holesky|chain' \
     | sort \
     | head -50 >"${candidate_file}" || true
 fi
 
 candidate_count="$(wc -l <"${candidate_file}" | tr -d ' ')"
-reth_db_status="$(path_status "${GHOSTPOOL_RETH_DB:-}")"
+reth_db_status_value="$(reth_db_status "${GHOSTPOOL_RETH_DB:-}")"
 witness_rpc_status="missing"
 if [[ -n "${GHOSTPOOL_WITNESS_RPC:-}" ]]; then
   witness_rpc_status="configured"
@@ -220,7 +230,7 @@ sp1_status="$(readable_file_status "${GHOSTPOOL_SP1_ELF:-}")"
 live_submit_status="$(readable_file_status "${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE:-}")"
 
 overall_status="blocked"
-if [[ "${reth_db_status}" == "exists" \
+if [[ "${reth_db_status_value}" == "has-mdbx-dat" \
   && "${witness_rpc_status}" == "configured" \
   && "${signing_scalar_status}" == "valid-shape" \
   && "${sp1_status}" == "readable" ]]; then
@@ -249,7 +259,7 @@ fi
   printf '  },\n'
   printf '  "environment": {\n'
   printf '    "GHOSTPOOL_RETH_DB": {"status": "%s", "path": "%s"},\n' \
-    "$(json_escape "${reth_db_status}")" \
+    "$(json_escape "${reth_db_status_value}")" \
     "$(json_escape "$(fingerprint_path "${GHOSTPOOL_RETH_DB:-}")")"
   printf '    "GHOSTPOOL_WITNESS_RPC": {"status": "%s", "configured": %s},\n' \
     "$(json_escape "${witness_rpc_status}")" \

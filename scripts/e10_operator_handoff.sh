@@ -152,7 +152,7 @@ cat >"${env_template}" <<EOF
 export GHOSTPOOL_E10_SUITE_ROOT=${suite_root_shell}
 export GHOSTPOOL_E10_CHAIN_ID=${chain_id_shell}
 export GHOSTPOOL_E10_BLOCK_COUNT=${block_count_shell}
-export GHOSTPOOL_RETH_DB=$(shell_quote "<reth-mdbx-db-path>")
+export GHOSTPOOL_RETH_DB=$(shell_quote "<reth-mdbx-db-directory-containing-mdbx.dat>")
 export GHOSTPOOL_WITNESS_RPC=$(shell_quote "<eip-1898-witness-rpc-url>")
 export GHOSTPOOL_E10_SIGNING_SCALAR=$(shell_quote "<32-byte-disposable-hex-scalar>")
 export GHOSTPOOL_SP1_ELF=${sp1_elf_shell}
@@ -424,7 +424,7 @@ evidence, start Reth, or submit transactions.
 
 ## Required Operator Inputs
 
-- Read-only Reth MDBX database path.
+- Read-only Reth MDBX database directory containing \`mdbx.dat\`.
 - Witness JSON-RPC endpoint serving EIP-1898 \`eth_getProof\`.
 - Disposable 32-byte secp256k1 signing scalar.
 - SP1 leaf ELF.

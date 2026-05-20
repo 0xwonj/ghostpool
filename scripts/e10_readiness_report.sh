@@ -20,7 +20,9 @@ Options:
   -h, --help                      Show this help.
 
 The report does not fabricate evidence. It only checks local readiness for the
-real E10 workflow and points to scripts/e10_operator_run.sh for execution.
+real E10 workflow and points to scripts/e10_operator_run.sh for execution. The
+Reth DB value must be the MDBX database directory containing mdbx.dat, not the
+datadir root or the mdbx.dat file itself.
 USAGE
 }
 
@@ -97,6 +99,25 @@ is_hex_32_bytes() {
   [[ "${stripped}" =~ ^[0-9a-fA-F]{64}$ ]]
 }
 
+reth_db_status() {
+  local value="$1"
+  if [[ -z "${value}" ]]; then
+    printf 'missing'
+  elif [[ ! -e "${value}" ]]; then
+    printf 'not-found'
+  elif [[ -f "${value}" && "$(basename "${value}")" == "mdbx.dat" ]]; then
+    printf 'file-not-directory'
+  elif [[ ! -d "${value}" ]]; then
+    printf 'not-directory'
+  elif [[ ! -r "${value}" || ! -x "${value}" ]]; then
+    printf 'not-readable'
+  elif [[ ! -f "${value}/mdbx.dat" || ! -r "${value}/mdbx.dat" ]]; then
+    printf 'missing-mdbx-dat'
+  else
+    printf 'has-mdbx-dat'
+  fi
+}
+
 feature_present() {
   local feature="$1"
   local features="$2"
@@ -156,12 +177,21 @@ elif [[ -n "${suite_root}" ]]; then
   add_check "fail_closed_aggregate" "warn" "fail-closed diagnostic paper-package.json not found"
 fi
 
-if [[ -z "${GHOSTPOOL_RETH_DB:-}" ]]; then
+reth_status="$(reth_db_status "${GHOSTPOOL_RETH_DB:-}")"
+if [[ "${reth_status}" == "missing" ]]; then
   add_check "GHOSTPOOL_RETH_DB" "fail" "missing read-only Reth MDBX database path"
-elif [[ ! -e "${GHOSTPOOL_RETH_DB}" ]]; then
+elif [[ "${reth_status}" == "not-found" ]]; then
   add_check "GHOSTPOOL_RETH_DB" "fail" "path does not exist: ${GHOSTPOOL_RETH_DB}"
+elif [[ "${reth_status}" == "file-not-directory" ]]; then
+  add_check "GHOSTPOOL_RETH_DB" "fail" "must point to the Reth database directory, not mdbx.dat: ${GHOSTPOOL_RETH_DB}"
+elif [[ "${reth_status}" == "not-directory" ]]; then
+  add_check "GHOSTPOOL_RETH_DB" "fail" "must be a Reth MDBX database directory: ${GHOSTPOOL_RETH_DB}"
+elif [[ "${reth_status}" == "not-readable" ]]; then
+  add_check "GHOSTPOOL_RETH_DB" "fail" "directory is not readable/searchable: ${GHOSTPOOL_RETH_DB}"
+elif [[ "${reth_status}" == "missing-mdbx-dat" ]]; then
+  add_check "GHOSTPOOL_RETH_DB" "fail" "directory does not contain a readable Reth MDBX data file: ${GHOSTPOOL_RETH_DB}/mdbx.dat"
 else
-  add_check "GHOSTPOOL_RETH_DB" "pass" "path exists: ${GHOSTPOOL_RETH_DB}"
+  add_check "GHOSTPOOL_RETH_DB" "pass" "Reth MDBX marker exists: ${GHOSTPOOL_RETH_DB}/mdbx.dat"
 fi
 
 if [[ -z "${GHOSTPOOL_WITNESS_RPC:-}" ]]; then

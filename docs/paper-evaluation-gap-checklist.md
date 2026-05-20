@@ -627,11 +627,15 @@ that must stay outside final paper claims until the matching evidence exists.
   `target/eval/final-suite-ready-e10-9891326-20260521`, it currently passes the
   suite root, assembly manifest, operator wrapper, pre-E10 aggregate, and
   fail-closed aggregate checks, then blocks because the local shell lacks the
-  real Reth database, witness RPC, signing scalar, and operator live-submit
-  evidence. With `GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf`, the SP1 ELF
-  check also passes. Operators may use `--allow-missing-live-submit` before the
-  live-submit transcript exists, but the final E1-E10 admission check must run
-  without that relaxation. A fixture/native prepare smoke remains a
+  real Reth MDBX database directory containing `mdbx.dat`, witness RPC, signing
+  scalar, and operator live-submit evidence. With
+  `GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf`, the SP1 ELF check also
+  passes. The operator preflight rejects arbitrary existing directories before
+  cargo execution and then runs `ghostpool-harness measure reth-db-check` to
+  open the Reth DB and verify canonical-header access before SP1 prepare work.
+  Operators may use `--allow-missing-live-submit` before the live-submit
+  transcript exists, but the final E1-E10 admission check must run without that
+  relaxation. A fixture/native prepare smoke remains a
   control-plane check only and must not be cited as ZK proof-generation evidence.
   The top-level final production command is
   `scripts/final_paper_suite.sh --suite-root <suite-root>`. It reuses or

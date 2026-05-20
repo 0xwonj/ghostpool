@@ -161,8 +161,8 @@ paper-evaluation flow:
   `target/eval/final-suite-ready-e10-9891326-20260521`, it passes the suite
   root, assembly manifest, operator-wrapper, pre-E10 aggregate, and fail-closed
   aggregate checks, then exits nonzero because the current shell still lacks
-  the real Reth database, witness RPC, disposable signing scalar, and
-  operator-produced live-submit evidence. With
+  a real Reth MDBX database directory containing `mdbx.dat`, witness RPC,
+  disposable signing scalar, and operator-produced live-submit evidence. With
   `GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf`, the SP1 ELF check passes
   and those external operator inputs remain the only readiness blockers.
 - `scripts/final_paper_suite.sh` is the checked-in end-to-end final-suite
@@ -171,10 +171,12 @@ paper-evaluation flow:
   operator workflow preflight before long E10 commands, executes the real E10
   operator workflow only when the required external inputs exist, runs the
   strict `--require-complete-suite` aggregate, and renders paper figures only
-  after the complete E1-E10 package is admitted. Its `--prepare-only` mode is
-  explicitly partial: it may write Reth header and SP1 prepare bundles into the
-  suite root, but it skips final aggregation until live-submit evidence is
-  available.
+  after the complete E1-E10 package is admitted. The operator preflight first
+  rejects non-MDBX paths such as `/tmp`, then opens the Reth DB through
+  `ghostpool-harness measure reth-db-check` to verify canonical-header access
+  before SP1 prepare work starts. Its `--prepare-only` mode is explicitly
+  partial: it may write Reth header and SP1 prepare bundles into the suite root,
+  but it skips final aggregation until live-submit evidence is available.
 - `scripts/audit_paper_goal_completion.sh` is the machine-readable full-goal
   completion audit. It maps the objective to concrete artifacts and fails
   unless the master plan, harness-structure audit script, harness scripts,

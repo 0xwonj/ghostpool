@@ -440,6 +440,10 @@ enum MeasureKind {
     /// Measure envelope serialization component sizes.
     #[command(name = "envelope-size")]
     EnvelopeSize(MeasureEnvelopeArgs),
+    /// Open a Reth MDBX database and verify canonical header access.
+    #[cfg(feature = "reth")]
+    #[command(name = "reth-db-check")]
+    RethDbCheck(RethDbCheckArgs),
     /// Validate operator Reth live-submit evidence without importing it.
     #[cfg(feature = "reth")]
     #[command(name = "reth-live-submit-evidence-check")]
@@ -464,6 +468,23 @@ struct MeasureEnvelopeArgs {
     /// EVM chain ID.
     #[arg(long, default_value_t = 31337)]
     chain_id: u64,
+}
+
+#[cfg(feature = "reth")]
+#[derive(Debug, ClapArgs)]
+struct RethDbCheckArgs {
+    /// Read-only Reth MDBX database directory.
+    #[arg(long)]
+    reth_db: PathBuf,
+    /// EVM chain ID used for the harness domain binding.
+    #[arg(long, default_value_t = 31337)]
+    chain_id: u64,
+    /// First canonical block number to check. Defaults to the latest N blocks.
+    #[arg(long)]
+    start_block: Option<u64>,
+    /// Number of canonical blocks to check.
+    #[arg(long, default_value_t = 1)]
+    block_count: u64,
 }
 
 #[cfg(feature = "reth")]
@@ -5902,6 +5923,8 @@ async fn measure_command(command: MeasureCommand) -> Result<(), Box<dyn std::err
     match command.kind {
         MeasureKind::EnvelopeSize(args) => measure_envelope_size(args).await,
         #[cfg(feature = "reth")]
+        MeasureKind::RethDbCheck(args) => measure_reth_db_check(args),
+        #[cfg(feature = "reth")]
         MeasureKind::RethLiveSubmitEvidenceCheck(args) => {
             measure_reth_live_submit_evidence_check(args)
         }
@@ -5910,6 +5933,27 @@ async fn measure_command(command: MeasureCommand) -> Result<(), Box<dyn std::err
             measure_reth_live_submit_evidence_hash(args)
         }
     }
+}
+
+#[cfg(feature = "reth")]
+fn measure_reth_db_check(args: RethDbCheckArgs) -> Result<(), Box<dyn std::error::Error>> {
+    if args.block_count == 0 {
+        return Err("reth-db-check requires --block-count > 0".into());
+    }
+    let domain = ghostpool_primitives::DomainBinding::new(args.chain_id);
+    let backend =
+        RethHarnessBackend::open(&args.reth_db, domain, args.start_block, args.block_count)?;
+    let report = serde_json::json!({
+        "schema_version": 1,
+        "status": "pass",
+        "reth_db": args.reth_db,
+        "chain_id": args.chain_id,
+        "start_block": args.start_block,
+        "block_count": args.block_count,
+        "event_count": backend.event_count(),
+    });
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
 }
 
 #[cfg(feature = "reth")]
@@ -10965,6 +11009,35 @@ mod tests {
             patched_hash,
             reth_live_submit_evidence_records_hash(&patched.users, &patched.steps, &records)
         );
+    }
+
+    #[cfg(feature = "reth")]
+    #[test]
+    fn reth_db_check_command_preflights_canonical_header_access() {
+        let parsed = cli(&[
+            "measure",
+            "reth-db-check",
+            "--reth-db",
+            "/tmp/reth/db",
+            "--chain-id",
+            "31337",
+            "--start-block",
+            "100",
+            "--block-count",
+            "2",
+        ])
+        .unwrap();
+        match parsed.command {
+            Command::Measure(MeasureCommand {
+                kind: MeasureKind::RethDbCheck(args),
+            }) => {
+                assert_eq!(args.reth_db, PathBuf::from("/tmp/reth/db"));
+                assert_eq!(args.chain_id, 31337);
+                assert_eq!(args.start_block, Some(100));
+                assert_eq!(args.block_count, 2);
+            }
+            _ => panic!("expected reth db check command"),
+        }
     }
 
     #[cfg(feature = "reth")]
