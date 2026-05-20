@@ -149,6 +149,8 @@ mkdir -p "${templates_dir}"
 
 cat >"${env_template}" <<EOF
 # Source this file after replacing every placeholder.
+# GHOSTPOOL_RETH_DB must point at the MDBX database directory and must pass
+# the harness canonical-header DB-open check in scripts/e10_readiness_report.sh.
 export GHOSTPOOL_E10_SUITE_ROOT=${suite_root_shell}
 export GHOSTPOOL_E10_CHAIN_ID=${chain_id_shell}
 export GHOSTPOOL_E10_BLOCK_COUNT=${block_count_shell}
@@ -177,6 +179,9 @@ if [[ -z "${GHOSTPOOL_E10_SUITE_ROOT:-}" ]]; then
 fi
 
 scripts/e10_env_probe.sh --suite-root "${GHOSTPOOL_E10_SUITE_ROOT}"
+
+# This readiness report opens GHOSTPOOL_RETH_DB through the harness Reth
+# provider and requires canonical-header access before E10 can be ready.
 scripts/e10_readiness_report.sh --suite-root "${GHOSTPOOL_E10_SUITE_ROOT}" --allow-missing-live-submit
 
 # Produces canonical-header and SP1 prepare evidence. This intentionally stops
@@ -379,6 +384,9 @@ artifacts, not from templates or placeholders.
 
 - The Reth capture range in \`source.json\` is contiguous and matches the first
   and last \`new-block\` rows in \`events.jsonl\`.
+- The configured Reth MDBX directory passes the
+  \`reth_db_canonical_access\` readiness check, not only the \`mdbx.dat\`
+  marker check.
 - \`source_command_hash\`, \`operator_transcript_hash\`, Reth DB fingerprint,
   witness RPC fingerprint, and submission endpoint fingerprint are nonempty
   sanitized provenance values.
@@ -424,7 +432,9 @@ evidence, start Reth, or submit transactions.
 
 ## Required Operator Inputs
 
-- Read-only Reth MDBX database directory containing \`mdbx.dat\`.
+- Read-only Reth MDBX database directory containing \`mdbx.dat\`; it must also
+  pass \`ghostpool-harness measure reth-db-check\` canonical-header access via
+  \`scripts/e10_readiness_report.sh\`.
 - Witness JSON-RPC endpoint serving EIP-1898 \`eth_getProof\`.
 - Disposable 32-byte secp256k1 signing scalar.
 - SP1 leaf ELF.
