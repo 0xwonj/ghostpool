@@ -82,6 +82,16 @@ require_runs_dir() {
   fi
 }
 
+json_escape() {
+  local value="$1"
+  value="${value//\\/\\\\}"
+  value="${value//\"/\\\"}"
+  value="${value//$'\n'/\\n}"
+  value="${value//$'\r'/\\r}"
+  value="${value//$'\t'/\\t}"
+  printf '%s' "${value}"
+}
+
 require_runs_dir "--base-root" "${base_root}"
 require_runs_dir "--e5-root" "${e5_root}"
 
@@ -133,26 +143,31 @@ done
 total_count="$(count_dirs "${out_root}/runs")"
 generated_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-cat >"${out_root}/assembly-manifest.json" <<EOF
+assembly_manifest="${out_root}/assembly-manifest.json"
+assembly_manifest_tmp="$(mktemp "${out_root}/.assembly-manifest.json.tmp.XXXXXX")"
+trap 'rm -f "${assembly_manifest_tmp}"' EXIT
 {
-  "schema_version": 1,
-  "generated_at": "${generated_at}",
-  "base_root": "${base_root}",
-  "e5_root": "${e5_root}",
-  "out_root": "${out_root}",
-  "non_e5_runs_copied": ${non_e5_count},
-  "stale_e5_runs_skipped": ${stale_e5_skipped},
-  "refreshed_e5_runs_copied": ${e5_count},
-  "total_runs": ${total_count},
-  "copy_mode": "${copy_mode}",
-  "e10_status": "missing-operator-evidence",
-  "next_e10_command": "GHOSTPOOL_E10_SUITE_ROOT=${out_root} scripts/e10_operator_run.sh",
-  "next_final_suite_command": "scripts/final_paper_suite.sh --suite-root ${out_root}",
-  "operator_handoff_command": "scripts/e10_operator_handoff.sh --suite-root ${out_root}",
-  "completion_audit_command": "scripts/audit_paper_goal_completion.sh --suite-root ${out_root}",
-  "final_aggregate_command": "cargo run -p ghostpool-harness -- aggregate ${out_root} --suite --paper-admission strict --require-complete-suite --out ${out_root}/aggregate-strict-final"
-}
-EOF
+  printf '{\n'
+  printf '  "schema_version": 1,\n'
+  printf '  "generated_at": "%s",\n' "$(json_escape "${generated_at}")"
+  printf '  "base_root": "%s",\n' "$(json_escape "${base_root}")"
+  printf '  "e5_root": "%s",\n' "$(json_escape "${e5_root}")"
+  printf '  "out_root": "%s",\n' "$(json_escape "${out_root}")"
+  printf '  "non_e5_runs_copied": %s,\n' "${non_e5_count}"
+  printf '  "stale_e5_runs_skipped": %s,\n' "${stale_e5_skipped}"
+  printf '  "refreshed_e5_runs_copied": %s,\n' "${e5_count}"
+  printf '  "total_runs": %s,\n' "${total_count}"
+  printf '  "copy_mode": "%s",\n' "$(json_escape "${copy_mode}")"
+  printf '  "e10_status": "missing-operator-evidence",\n'
+  printf '  "next_e10_command": "%s",\n' "$(json_escape "GHOSTPOOL_E10_SUITE_ROOT=${out_root} scripts/e10_operator_run.sh")"
+  printf '  "next_final_suite_command": "%s",\n' "$(json_escape "scripts/final_paper_suite.sh --suite-root ${out_root}")"
+  printf '  "operator_handoff_command": "%s",\n' "$(json_escape "scripts/e10_operator_handoff.sh --suite-root ${out_root}")"
+  printf '  "completion_audit_command": "%s",\n' "$(json_escape "scripts/audit_paper_goal_completion.sh --suite-root ${out_root}")"
+  printf '  "final_aggregate_command": "%s"\n' "$(json_escape "cargo run -p ghostpool-harness -- aggregate ${out_root} --suite --paper-admission strict --require-complete-suite --out ${out_root}/aggregate-strict-final")"
+  printf '}\n'
+} >"${assembly_manifest_tmp}"
+mv -f "${assembly_manifest_tmp}" "${assembly_manifest}"
+trap - EXIT
 
 cat >"${out_root}/README.md" <<EOF
 # Final Suite Root Ready For E10
