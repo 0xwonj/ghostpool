@@ -367,7 +367,11 @@ for status in "${statuses[@]}"; do
 done
 
 generated_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-mkdir -p "$(dirname "${out}")"
+out_dir="$(dirname "${out}")"
+out_base="$(basename "${out}")"
+mkdir -p "${out_dir}"
+tmp_out="$(mktemp "${out_dir}/.${out_base}.tmp.XXXXXX")"
+trap 'rm -f "${tmp_out}"' EXIT
 {
   printf '{\n'
   printf '  "schema_version": 1,\n'
@@ -391,7 +395,9 @@ mkdir -p "$(dirname "${out}")"
   done
   printf '\n  ]\n'
   printf '}\n'
-} >"${out}"
+} >"${tmp_out}"
+mv -f "${tmp_out}" "${out}"
+trap - EXIT
 
 echo "harness structure completion audit written: ${out}"
 echo "harness structure completion status: ${overall_status}"
