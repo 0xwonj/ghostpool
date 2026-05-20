@@ -151,13 +151,17 @@ readable_file_status() {
   fi
 }
 
-hex_32_status() {
+check_signing_scalar_status() {
   local value="$1"
   local stripped="${value#0x}"
   if [[ -z "${value}" ]]; then
     printf 'missing'
   elif [[ "${stripped}" =~ ^[0-9a-fA-F]{64}$ ]]; then
-    printf 'valid-shape'
+    if cargo run -q -p ghostpool-harness -- measure signing-scalar --check "${value}" >/dev/null 2>&1; then
+      printf 'valid-scalar'
+    else
+      printf 'invalid-scalar'
+    fi
   else
     printf 'invalid-shape'
   fi
@@ -226,7 +230,7 @@ witness_rpc_status="missing"
 if [[ -n "${GHOSTPOOL_WITNESS_RPC:-}" ]]; then
   witness_rpc_status="configured"
 fi
-signing_scalar_status="$(hex_32_status "${GHOSTPOOL_E10_SIGNING_SCALAR:-}")"
+signing_scalar_status="$(check_signing_scalar_status "${GHOSTPOOL_E10_SIGNING_SCALAR:-}")"
 sp1_elf="${GHOSTPOOL_SP1_ELF:-target/sp1/ghostpool-sp1-leaf}"
 sp1_elf_source="env"
 if [[ -z "${GHOSTPOOL_SP1_ELF:-}" ]]; then
@@ -238,7 +242,7 @@ live_submit_status="$(readable_file_status "${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE:-}"
 overall_status="blocked"
 if [[ "${reth_db_status_value}" == "has-mdbx-dat" \
   && "${witness_rpc_status}" == "configured" \
-  && "${signing_scalar_status}" == "valid-shape" \
+  && "${signing_scalar_status}" == "valid-scalar" \
   && "${sp1_status}" == "readable" ]]; then
   overall_status="prepare-ready"
   if [[ "${live_submit_status}" == "readable" ]]; then

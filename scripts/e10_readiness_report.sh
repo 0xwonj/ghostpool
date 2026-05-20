@@ -219,8 +219,11 @@ if [[ -z "${GHOSTPOOL_E10_SIGNING_SCALAR:-}" ]]; then
   add_check "GHOSTPOOL_E10_SIGNING_SCALAR" "fail" "missing disposable secp256k1 signing scalar; generate one with: cargo run -q -p ghostpool-harness -- measure signing-scalar --output env"
 elif ! is_hex_32_bytes "${GHOSTPOOL_E10_SIGNING_SCALAR}"; then
   add_check "GHOSTPOOL_E10_SIGNING_SCALAR" "fail" "must be a valid 32-byte hex string; validate with: cargo run -q -p ghostpool-harness -- measure signing-scalar --check <hex>"
+elif ! scalar_check_output="$(cargo run -q -p ghostpool-harness -- measure signing-scalar --check "${GHOSTPOOL_E10_SIGNING_SCALAR}" 2>&1 >/dev/null)"; then
+  scalar_check_tail="$(last_nonempty_line "${scalar_check_output}")"
+  add_check "GHOSTPOOL_E10_SIGNING_SCALAR" "fail" "32-byte hex value is not a valid nonzero secp256k1 scalar: ${scalar_check_tail:-unknown scalar parser failure}"
 else
-  add_check "GHOSTPOOL_E10_SIGNING_SCALAR" "pass" "32-byte hex scalar is configured"
+  add_check "GHOSTPOOL_E10_SIGNING_SCALAR" "pass" "nonzero secp256k1 scalar accepted by harness parser"
 fi
 
 if [[ ! -f "${sp1_elf}" || ! -r "${sp1_elf}" ]]; then

@@ -178,6 +178,22 @@ check_file "figure_renderer" \
   "The harness must render paper figures from admitted aggregate inputs." \
   "scripts/render_paper_figures.py"
 
+if grep -q 'measure signing-scalar --check' "scripts/e10_readiness_report.sh" \
+  && grep -q 'measure signing-scalar --check' "scripts/e10_operator_run.sh" \
+  && grep -q 'measure signing-scalar --check' "scripts/e10_env_probe.sh"; then
+  add_check "e10_signing_scalar_parser_gate" \
+    "E10 scalar readiness must use the harness secp256k1 parser, not only a hex-shape check." \
+    "scripts/e10_readiness_report.sh" \
+    "pass" \
+    "readiness, environment probe, and operator preflight validate GHOSTPOOL_E10_SIGNING_SCALAR through measure signing-scalar --check"
+else
+  add_check "e10_signing_scalar_parser_gate" \
+    "E10 scalar readiness must use the harness secp256k1 parser, not only a hex-shape check." \
+    "scripts/e10_readiness_report.sh" \
+    "fail" \
+    "one or more E10 preflight scripts do not call measure signing-scalar --check"
+fi
+
 if [[ -d "${suite_root}/runs" ]]; then
   run_count="$(find "${suite_root}/runs" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
   add_check "suite_root" \

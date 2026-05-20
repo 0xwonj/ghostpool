@@ -224,7 +224,9 @@ paper-evaluation flow:
   includes the checked scalar-generation command
   `cargo run -q -p ghostpool-harness -- measure signing-scalar --output env` so
   the disposable E10 prepare key is generated through the same scalar parser the
-  harness uses for Reth prepare.
+  harness uses for Reth prepare. Readiness, environment probing, and operator
+  preflight validate supplied scalar values through that parser as nonzero
+  secp256k1 scalars, not only as 32-byte hex strings.
 
 The remaining gap after the harness milestone is therefore experiment
 production, not an unresolved harness-design question: an operator must produce

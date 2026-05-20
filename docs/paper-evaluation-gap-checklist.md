@@ -646,7 +646,9 @@ that must stay outside final paper claims until the matching evidence exists.
   `cargo run -q -p ghostpool-harness -- measure signing-scalar --output env`
   generates a disposable nonzero secp256k1 scalar through the harness crypto
   parser, and `--check <hex>` validates an externally supplied scalar before it
-  is used as `GHOSTPOOL_E10_SIGNING_SCALAR`.
+  is used as `GHOSTPOOL_E10_SIGNING_SCALAR`. The readiness report, environment
+  probe, and operator preflight all call that parser, so zero or out-of-range
+  secp256k1 values cannot pass by 32-byte shape alone.
   Operators may use `--allow-missing-live-submit` before the live-submit
   transcript exists, but the final E1-E10 admission check must run without that
   relaxation. A fixture/native prepare smoke remains a

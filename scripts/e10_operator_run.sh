@@ -120,12 +120,21 @@ require_uint() {
   fi
 }
 
-require_hex_32_bytes() {
+require_signing_scalar() {
   local name="$1"
   local value="$2"
   local stripped="${value#0x}"
   if [[ ! "${stripped}" =~ ^[0-9a-fA-F]{64}$ ]]; then
     echo "${name} must be a 32-byte hex string, with or without 0x prefix." >&2
+    echo "Generate one with: cargo run -q -p ghostpool-harness -- measure signing-scalar --output env" >&2
+    exit 2
+  fi
+  if ! scalar_check_output="$(cargo run -q -p ghostpool-harness -- measure signing-scalar --check "${value}" 2>&1 >/dev/null)"; then
+    scalar_check_tail="$(printf '%s\n' "${scalar_check_output}" | sed '/^[[:space:]]*$/d' | tail -n 1)"
+    echo "${name} must be a nonzero secp256k1 scalar accepted by the harness parser." >&2
+    if [[ -n "${scalar_check_tail}" ]]; then
+      echo "${scalar_check_tail}" >&2
+    fi
     exit 2
   fi
 }
@@ -164,7 +173,7 @@ block_count="${GHOSTPOOL_E10_BLOCK_COUNT:-1}"
 chain_id="${GHOSTPOOL_E10_CHAIN_ID:-31337}"
 require_reth_db GHOSTPOOL_RETH_DB "${GHOSTPOOL_RETH_DB}"
 require_readable_file GHOSTPOOL_SP1_ELF "${sp1_elf}"
-require_hex_32_bytes GHOSTPOOL_E10_SIGNING_SCALAR "${GHOSTPOOL_E10_SIGNING_SCALAR}"
+require_signing_scalar GHOSTPOOL_E10_SIGNING_SCALAR "${GHOSTPOOL_E10_SIGNING_SCALAR}"
 require_positive_uint GHOSTPOOL_E10_BLOCK_COUNT "${block_count}"
 require_positive_uint GHOSTPOOL_E10_CHAIN_ID "${chain_id}"
 require_feature reth
