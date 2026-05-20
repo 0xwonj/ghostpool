@@ -22,6 +22,9 @@ Optional environment:
 The script does not fabricate E10 live-submit evidence. If
 GHOSTPOOL_LIVE_SUBMIT_EVIDENCE is absent, it still produces the canonical-header
 and SP1 prepare-only bundles, then stops before the live-submit import.
+When GHOSTPOOL_LIVE_SUBMIT_EVIDENCE is present, it must describe the same
+Reth-anchored prepared transaction lineage as the prepare bundle: anchor,
+nullifier, and tx_commit must line up for strict suite admission.
 USAGE
 }
 

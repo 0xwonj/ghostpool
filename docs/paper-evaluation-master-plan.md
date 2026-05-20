@@ -122,10 +122,12 @@ paper-evaluation flow:
   merging heterogeneous sources;
 - E10 suite admission already requires three distinct evidence pieces:
   canonical Reth headers, exact-witness prepare-only evidence, and
-  live-submit/include/confirm evidence; the suite summary now records the
-  observed E10 evidence tiers (`reth-header`, `reth-exact-witness-prepare`,
-  `reth-sp1-prepare`, `reth-live-submit-operator`) and the active admission
-  mode;
+  live-submit/include/confirm evidence; those pieces must share a canonical
+  Reth anchor, and the prepare/live-submit pieces must share a prepared
+  transaction lineage key (`anchor`, `nullifier`, and `tx_commit`). The suite
+  summary now records the observed E10 evidence tiers (`reth-header`,
+  `reth-exact-witness-prepare`, `reth-sp1-prepare`,
+  `reth-live-submit-operator`) and the active admission mode;
 - E10 presets export operator schemas and operator action templates for those
   external evidence-production steps, while the executable run matrix remains
   limited to rows that can run without fake placeholder inputs.
@@ -361,8 +363,9 @@ Implementation:
 - keep E5 incomplete unless both the full modeled-queue matrix and 1k
   proof-corpus-replay anchor matrix satisfy calibration/corpus metadata gates;
 - keep E10 incomplete unless canonical headers, exact-witness prepare-only
-  evidence, and live submit/include/confirm evidence all validate and share a
-  canonical Reth anchor;
+  evidence, and live submit/include/confirm evidence all validate, share a
+  canonical Reth anchor, and link the prepare/live-submit rows through the same
+  prepared transaction lineage key;
 - in strict admission, keep E10 incomplete unless the prepare evidence reaches
   the `reth-sp1-prepare` tier;
 - keep figure bundles restricted to validation-passing, paper-usable plot

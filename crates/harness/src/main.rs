@@ -7764,6 +7764,8 @@ fn suite_coverage_e10_reth_live_with_admission(
     let mut header_anchors = BTreeSet::new();
     let mut prepare_anchors = BTreeSet::new();
     let mut submit_anchors = BTreeSet::new();
+    let mut prepare_tx_lineage = BTreeSet::new();
+    let mut submit_tx_lineage = BTreeSet::new();
     let mut observed_prepare_tiers = BTreeSet::new();
     for row in rows {
         let aggregate = *row;
@@ -7789,6 +7791,9 @@ fn suite_coverage_e10_reth_live_with_admission(
                 observed.insert("reth-live-exact-witness-prepare-only".to_owned());
             }
             prepare_anchors.extend(anchors.iter().cloned());
+            prepare_tx_lineage.extend(suite_e10_tx_lineage_keys(
+                &aggregate.0.join("evidence").join("txs.jsonl"),
+            ));
         }
         if suite_e10_live_submission_ready(aggregate, new_block_events) {
             observed.insert("reth-live-submit-include-confirm-latency".to_owned());
@@ -7800,6 +7805,9 @@ fn suite_coverage_e10_reth_live_with_admission(
             ) {
                 submit_anchors.insert(capture_start);
             }
+            submit_tx_lineage.extend(suite_e10_tx_lineage_keys(
+                &aggregate.0.join("evidence").join("txs.jsonl"),
+            ));
         }
     }
 
@@ -7829,6 +7837,7 @@ fn suite_coverage_e10_reth_live_with_admission(
             observed_prepare_tiers,
         ),
         suite_e10_shared_anchor_requirement(&header_anchors, &prepare_anchors, &submit_anchors),
+        suite_e10_shared_tx_lineage_requirement(&prepare_tx_lineage, &submit_tx_lineage),
     ];
     if !paper_admission.is_strict() {
         requirements[1].details.push_str(
@@ -8118,6 +8127,62 @@ fn suite_e10_shared_anchor_requirement(
             suite_preview_values(header_anchors, 3),
             suite_preview_values(prepare_anchors, 3),
             suite_preview_values(submit_anchors, 3)
+        ),
+    }
+}
+
+fn suite_e10_tx_lineage_keys(path: &Path) -> BTreeSet<String> {
+    let Ok(records) = read_jsonl::<serde_json::Value>(path) else {
+        return BTreeSet::new();
+    };
+    records
+        .iter()
+        .filter_map(suite_e10_tx_lineage_key)
+        .collect()
+}
+
+fn suite_e10_tx_lineage_key(record: &serde_json::Value) -> Option<String> {
+    if record.get("status")?.as_str()? != "ok" {
+        return None;
+    }
+    let anchor = record.get("anchor")?;
+    let block_number = anchor.get("block_number")?.as_u64()?;
+    let block_hash = anchor.get("block_hash")?.as_str()?;
+    let nullifier = record.get("nullifier")?.as_str()?;
+    let tx_commit = record.get("tx_commit")?.as_str()?;
+    Some(format!(
+        "block={block_number}:{block_hash},nullifier={nullifier},tx_commit={tx_commit}"
+    ))
+}
+
+fn suite_e10_shared_tx_lineage_requirement(
+    prepare_tx_lineage: &BTreeSet<String>,
+    submit_tx_lineage: &BTreeSet<String>,
+) -> PaperSuiteCoverageRequirement {
+    let shared = prepare_tx_lineage
+        .intersection(submit_tx_lineage)
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    if !shared.is_empty() {
+        return PaperSuiteCoverageRequirement {
+            requirement:
+                "shared prepared transaction lineage across E10 prepare and live-submit evidence"
+                    .into(),
+            status: "pass".into(),
+            details: format!(
+                "observed shared tx lineage keys: {}",
+                suite_preview_values(&shared, 2)
+            ),
+        };
+    }
+    PaperSuiteCoverageRequirement {
+        requirement:
+            "shared prepared transaction lineage across E10 prepare and live-submit evidence".into(),
+        status: "fail".into(),
+        details: format!(
+            "missing a tx lineage key common to prepare and live-submit evidence; prepare keys: {}; submit keys: {}",
+            suite_preview_values(prepare_tx_lineage, 2),
+            suite_preview_values(submit_tx_lineage, 2)
         ),
     }
 }
@@ -11666,7 +11731,7 @@ mod tests {
         write_reth_live_event(&run_dir);
         fs::write(
             run_dir.join("evidence").join("txs.jsonl"),
-            serde_json::json!({"stage": "prepared", "status": "ok"}).to_string() + "\n",
+            reth_live_test_tx_lifecycle_record("prepared").to_string() + "\n",
         )
         .unwrap();
         fs::write(
@@ -11760,7 +11825,12 @@ mod tests {
         fs::create_dir_all(run_dir.join("plots")).unwrap();
         fs::write(
             run_dir.join("evidence").join("txs.jsonl"),
-            serde_json::json!({"stage": "submitted", "status": "ok"}).to_string() + "\n",
+            [
+                reth_live_test_tx_lifecycle_record("prepared").to_string(),
+                reth_live_test_tx_lifecycle_record("submitted").to_string(),
+            ]
+            .join("\n")
+                + "\n",
         )
         .unwrap();
         fs::write(
@@ -11920,6 +11990,21 @@ mod tests {
             Some(B256::repeat_byte(0x32)),
             None,
         )
+    }
+
+    fn reth_live_test_tx_lifecycle_record(stage: &str) -> serde_json::Value {
+        serde_json::json!({
+            "stage": stage,
+            "status": "ok",
+            "nullifier": B256::repeat_byte(0x71).to_string(),
+            "tx_commit": B256::repeat_byte(0x72).to_string(),
+            "anchor": {
+                "block_number": 1,
+                "block_hash": B256::with_last_byte(1).to_string(),
+                "state_root": B256::with_last_byte(2).to_string(),
+                "base_fee_per_gas": "0x0"
+            }
+        })
     }
 
     fn write_reth_live_source_attestation(
@@ -13355,6 +13440,34 @@ mod tests {
         assert!(e10.blocker.as_ref().is_some_and(|blocker| {
             blocker.contains("missing a block_number:block_hash anchor common")
         }));
+    }
+
+    #[test]
+    fn aggregate_suite_rejects_e10_without_shared_tx_lineage() {
+        let dir = tempfile::tempdir().unwrap();
+        let header = aggregate_reth_live_row(dir.path(), "e10-lineage-header", true);
+        let prepare = aggregate_reth_live_prepare_row(dir.path(), "e10-lineage-prepare");
+        let submit = aggregate_reth_live_submission_row(dir.path(), "e10-lineage-submit");
+        let mut different = reth_live_test_tx_lifecycle_record("submitted");
+        different["tx_commit"] = serde_json::json!(B256::repeat_byte(0x99).to_string());
+        fs::write(
+            submit.0.join("evidence").join("txs.jsonl"),
+            different.to_string() + "\n",
+        )
+        .unwrap();
+
+        let summary = build_paper_suite_summary(&[header, prepare, submit]);
+        let e10 = suite_experiment(&summary, "E10");
+        assert_eq!(e10.status.as_str(), "present-incomplete");
+        assert_eq!(e10.coverage_requirements[0].status.as_str(), "pass");
+        assert_eq!(e10.coverage_requirements[1].status.as_str(), "pass");
+        assert_eq!(e10.coverage_requirements[2].status.as_str(), "pass");
+        assert_eq!(e10.coverage_requirements[3].status.as_str(), "fail");
+        assert!(
+            e10.blocker
+                .as_ref()
+                .is_some_and(|blocker| { blocker.contains("missing a tx lineage key common") })
+        );
     }
 
     #[test]
