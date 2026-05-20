@@ -7363,6 +7363,9 @@ fn suite_coverage_e9_bandwidth(rows: &[&AggregateRow]) -> Vec<PaperSuiteCoverage
 
 fn suite_coverage_e10_reth_live(rows: &[&AggregateRow]) -> Vec<PaperSuiteCoverageRequirement> {
     let mut observed = BTreeSet::new();
+    let mut header_anchors = BTreeSet::new();
+    let mut prepare_anchors = BTreeSet::new();
+    let mut submit_anchors = BTreeSet::new();
     for row in rows {
         let aggregate = *row;
         if !aggregate_row_paper_usable(aggregate)
@@ -7371,28 +7374,35 @@ fn suite_coverage_e10_reth_live(rows: &[&AggregateRow]) -> Vec<PaperSuiteCoverag
         {
             continue;
         }
-        let new_block_events =
-            suite_reth_live_new_block_events(&aggregate.0.join("evidence").join("events.jsonl"));
+        let anchors =
+            suite_reth_live_new_block_anchors(&aggregate.0.join("evidence").join("events.jsonl"));
+        let new_block_events = anchors.len();
         if aggregate.1.run.scenario == "reth-live" && new_block_events > 0 {
             observed.insert("reth-live-canonical-new-block-events".to_owned());
+            header_anchors.extend(anchors.iter().cloned());
         }
         if suite_e10_prepare_only_ready(aggregate, new_block_events) {
             observed.insert("reth-live-exact-witness-prepare-only".to_owned());
+            prepare_anchors.extend(anchors.iter().cloned());
         }
         if suite_e10_live_submission_ready(aggregate, new_block_events) {
             observed.insert("reth-live-submit-include-confirm-latency".to_owned());
+            submit_anchors.extend(anchors.iter().cloned());
         }
     }
 
-    vec![suite_required_values(
-        "Reth live package with canonical headers, exact-witness client preparation, and live submit/include/confirm latency evidence",
-        BTreeSet::from([
-            "reth-live-canonical-new-block-events".to_owned(),
-            "reth-live-exact-witness-prepare-only".to_owned(),
-            "reth-live-submit-include-confirm-latency".to_owned(),
-        ]),
-        observed,
-    )]
+    vec![
+        suite_required_values(
+            "Reth live package with canonical headers, exact-witness client preparation, and live submit/include/confirm latency evidence",
+            BTreeSet::from([
+                "reth-live-canonical-new-block-events".to_owned(),
+                "reth-live-exact-witness-prepare-only".to_owned(),
+                "reth-live-submit-include-confirm-latency".to_owned(),
+            ]),
+            observed,
+        ),
+        suite_e10_shared_anchor_requirement(&header_anchors, &prepare_anchors, &submit_anchors),
+    ]
 }
 
 fn suite_e10_prepare_only_ready(row: &AggregateRow, new_block_events: usize) -> bool {
@@ -7495,21 +7505,54 @@ fn suite_rejection_reason_classes(path: &Path) -> BTreeSet<String> {
         .collect()
 }
 
-fn suite_reth_live_new_block_events(path: &Path) -> usize {
-    let Ok(events) = read_jsonl::<serde_json::Value>(path) else {
-        return 0;
+fn suite_reth_live_new_block_anchors(path: &Path) -> BTreeSet<String> {
+    let Ok(events) = read_jsonl::<ChainEventRecord>(path) else {
+        return BTreeSet::new();
     };
     events
         .into_iter()
         .filter(|event| {
-            event.get("event_kind").and_then(|value| value.as_str()) == Some("new-block")
-                && event.get("source").and_then(|value| value.as_str()) == Some("reth")
-                && event
-                    .get("confirmed_nullifier_count")
-                    .and_then(|value| value.as_u64())
-                    == Some(0)
+            event.event_kind == "new-block"
+                && event.source == "reth"
+                && event.confirmed_nullifier_count == 0
         })
-        .count()
+        .map(|event| format!("{}:{}", event.block_number, event.block_hash))
+        .collect()
+}
+
+fn suite_e10_shared_anchor_requirement(
+    header_anchors: &BTreeSet<String>,
+    prepare_anchors: &BTreeSet<String>,
+    submit_anchors: &BTreeSet<String>,
+) -> PaperSuiteCoverageRequirement {
+    let header_prepare = header_anchors
+        .intersection(prepare_anchors)
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    let shared = header_prepare
+        .intersection(submit_anchors)
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    if !shared.is_empty() {
+        return PaperSuiteCoverageRequirement {
+            requirement: "shared canonical Reth block anchor across E10 evidence pieces".into(),
+            status: "pass".into(),
+            details: format!(
+                "observed shared anchors: {}",
+                suite_preview_values(&shared, 3)
+            ),
+        };
+    }
+    PaperSuiteCoverageRequirement {
+        requirement: "shared canonical Reth block anchor across E10 evidence pieces".into(),
+        status: "fail".into(),
+        details: format!(
+            "missing a block_number:block_hash anchor common to header, prepare, and submit evidence; header anchors: {}; prepare anchors: {}; submit anchors: {}",
+            suite_preview_values(header_anchors, 3),
+            suite_preview_values(prepare_anchors, 3),
+            suite_preview_values(submit_anchors, 3)
+        ),
+    }
 }
 
 fn suite_summary_samples(summary: &HarnessSummary) -> Option<usize> {
@@ -10765,6 +10808,10 @@ mod tests {
     }
 
     fn write_reth_live_event(run_dir: &Path) {
+        write_reth_live_event_with_hash(run_dir, 1, B256::with_last_byte(1));
+    }
+
+    fn write_reth_live_event_with_hash(run_dir: &Path, block_number: u64, block_hash: B256) {
         fs::write(
             run_dir.join("evidence").join("events.jsonl"),
             serde_json::json!({
@@ -10772,8 +10819,8 @@ mod tests {
                 "source": "reth",
                 "cursor": "event-0",
                 "observed_at_unix_ms": 1,
-                "block_number": 1,
-                "block_hash": format!("0x{:064x}", 1),
+                "block_number": block_number,
+                "block_hash": block_hash.to_string(),
                 "parent_hash": format!("0x{:064x}", 0),
                 "state_root": format!("0x{:064x}", 2),
                 "timestamp": 1,
@@ -11895,8 +11942,30 @@ mod tests {
             complete_e10.coverage_requirements[0].status.as_str(),
             "pass"
         );
+        assert_eq!(
+            complete_e10.coverage_requirements[1].status.as_str(),
+            "pass"
+        );
         assert_eq!(complete_e10.paper_usable_run_count, 3);
         assert_eq!(complete_summary.paper_usable_experiment_count, 1);
+    }
+
+    #[test]
+    fn aggregate_suite_rejects_e10_without_shared_reth_anchor() {
+        let dir = tempfile::tempdir().unwrap();
+        let header = aggregate_reth_live_row(dir.path(), "e10-split-header", true);
+        let prepare = aggregate_reth_live_prepare_row(dir.path(), "e10-split-prepare");
+        let submit = aggregate_reth_live_submission_row(dir.path(), "e10-split-submit");
+        write_reth_live_event_with_hash(&submit.0, 99, B256::with_last_byte(99));
+
+        let summary = build_paper_suite_summary(&[header, prepare, submit]);
+        let e10 = suite_experiment(&summary, "E10");
+        assert_eq!(e10.status.as_str(), "present-incomplete");
+        assert_eq!(e10.coverage_requirements[0].status.as_str(), "pass");
+        assert_eq!(e10.coverage_requirements[1].status.as_str(), "fail");
+        assert!(e10.blocker.as_ref().is_some_and(|blocker| {
+            blocker.contains("missing a block_number:block_hash anchor common")
+        }));
     }
 
     #[test]
