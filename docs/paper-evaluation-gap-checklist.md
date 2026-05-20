@@ -176,8 +176,9 @@ Status: live implementation checklist for `ghostpool-harness` against
   source attestation must include the sidecar code revision, command hash,
   Reth database fingerprint, witness RPC fingerprint, submission endpoint
   fingerprint, and first/last captured Reth block hashes, and the capture
-  range must match the recorded Reth `new-block` event stream. Header-only and
-  prepare-only bundles therefore cannot complete E10 by themselves. Suite
+  range must match a contiguous recorded Reth `new-block` event stream.
+  Header-only and prepare-only bundles therefore cannot complete E10 by
+  themselves. Suite
   aggregation also supports `--require-complete-suite`, which writes the
   diagnostic package first and then exits nonzero unless every required E1-E10
   experiment is present and paper-usable.
