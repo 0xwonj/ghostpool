@@ -133,9 +133,9 @@ paper-evaluation flow:
   merging heterogeneous sources;
 - E10 suite admission already requires three distinct evidence pieces:
   canonical Reth headers, exact-witness prepare-only evidence, and
-  live-submit/include/confirm evidence; those pieces must share a canonical
-  Reth anchor, and the prepare/live-submit pieces must share a prepared
-  transaction lineage key (`anchor`, `nullifier`, and `tx_commit`). The suite
+  live-submit/include/confirm evidence; those pieces must share a chain domain
+  and canonical Reth anchor, and the prepare/live-submit pieces must share a
+  prepared transaction lineage key (`anchor`, `nullifier`, and `tx_commit`). The suite
   summary now records the observed E10 evidence tiers (`reth-header`,
   `reth-exact-witness-prepare`, `reth-sp1-prepare`,
   `reth-live-submit-operator`) and the active admission mode;
@@ -390,8 +390,8 @@ Implementation:
   proof-corpus-replay anchor matrix satisfy calibration/corpus metadata gates;
 - keep E10 incomplete unless canonical headers, exact-witness prepare-only
   evidence, and live submit/include/confirm evidence all validate, share a
-  canonical Reth anchor, and link the prepare/live-submit rows through the same
-  prepared transaction lineage key;
+  chain domain and canonical Reth anchor, and link the prepare/live-submit rows
+  through the same prepared transaction lineage key;
 - in strict admission, keep E10 incomplete unless the prepare evidence reaches
   the `reth-sp1-prepare` tier;
 - keep figure bundles restricted to validation-passing, paper-usable plot
@@ -897,7 +897,8 @@ Implement and validate this package first:
     timestamps in required prepare, submit, inclusion, and confirmation order,
     and suite aggregation must count live-submit evidence only when the source,
     event, witness, replay-input, transaction, inclusion, filtering, and
-    positive-latency artifacts all validate. E10 and suite
+    positive-latency artifacts all validate and the header, prepare, and submit
+    rows share the same chain domain. E10 and suite
     preset artifacts include the
     operator schema under
     `operator-input-schemas/`, an operator schema index, a generated

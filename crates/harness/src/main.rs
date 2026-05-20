@@ -8032,6 +8032,9 @@ fn suite_coverage_e10_reth_live_with_admission(
     let mut header_anchors = BTreeSet::new();
     let mut prepare_anchors = BTreeSet::new();
     let mut submit_anchors = BTreeSet::new();
+    let mut header_domains = BTreeSet::new();
+    let mut prepare_domains = BTreeSet::new();
+    let mut submit_domains = BTreeSet::new();
     let mut prepare_tx_lineage = BTreeSet::new();
     let mut submit_tx_lineage = BTreeSet::new();
     let mut observed_prepare_tiers = BTreeSet::new();
@@ -8052,6 +8055,7 @@ fn suite_coverage_e10_reth_live_with_admission(
         {
             observed.insert("reth-live-canonical-new-block-events".to_owned());
             header_anchors.extend(anchors.iter().cloned());
+            header_domains.insert(suite_e10_chain_domain(&aggregate.1));
         }
         if let Some(tier) = suite_e10_prepare_evidence_tier(aggregate, new_block_events) {
             observed_prepare_tiers.insert(tier.to_owned());
@@ -8059,6 +8063,7 @@ fn suite_coverage_e10_reth_live_with_admission(
                 observed.insert("reth-live-exact-witness-prepare-only".to_owned());
             }
             prepare_anchors.extend(anchors.iter().cloned());
+            prepare_domains.insert(suite_e10_chain_domain(&aggregate.1));
             prepare_tx_lineage.extend(suite_e10_tx_lineage_keys(
                 &aggregate.0.join("evidence").join("txs.jsonl"),
             ));
@@ -8073,6 +8078,7 @@ fn suite_coverage_e10_reth_live_with_admission(
             ) {
                 submit_anchors.insert(capture_start);
             }
+            submit_domains.insert(suite_e10_chain_domain(&aggregate.1));
             submit_tx_lineage.extend(suite_e10_tx_lineage_keys(
                 &aggregate.0.join("evidence").join("txs.jsonl"),
             ));
@@ -8103,6 +8109,11 @@ fn suite_coverage_e10_reth_live_with_admission(
             "E10 prepare evidence tier required by suite admission mode",
             expected_prepare_tiers,
             observed_prepare_tiers,
+        ),
+        suite_e10_shared_chain_domain_requirement(
+            &header_domains,
+            &prepare_domains,
+            &submit_domains,
         ),
         suite_e10_shared_anchor_requirement(&header_anchors, &prepare_anchors, &submit_anchors),
         suite_e10_shared_tx_lineage_requirement(&prepare_tx_lineage, &submit_tx_lineage),
@@ -8411,6 +8422,48 @@ fn suite_reth_live_source_capture_anchors(path: &Path) -> Option<(String, String
         format!("{start_block}:{start_hash}"),
         format!("{end_block}:{end_hash}"),
     ))
+}
+
+fn suite_e10_chain_domain(manifest: &HarnessManifest) -> String {
+    format!(
+        "chain_id={},protocol_version={}",
+        manifest.run.chain_id, manifest.run.protocol_version
+    )
+}
+
+fn suite_e10_shared_chain_domain_requirement(
+    header_domains: &BTreeSet<String>,
+    prepare_domains: &BTreeSet<String>,
+    submit_domains: &BTreeSet<String>,
+) -> PaperSuiteCoverageRequirement {
+    let header_prepare = header_domains
+        .intersection(prepare_domains)
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    let shared = header_prepare
+        .intersection(submit_domains)
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    if !shared.is_empty() {
+        return PaperSuiteCoverageRequirement {
+            requirement: "shared E10 chain domain across Reth evidence pieces".into(),
+            status: "pass".into(),
+            details: format!(
+                "observed shared domains: {}",
+                suite_preview_values(&shared, 3)
+            ),
+        };
+    }
+    PaperSuiteCoverageRequirement {
+        requirement: "shared E10 chain domain across Reth evidence pieces".into(),
+        status: "fail".into(),
+        details: format!(
+            "missing a chain_id/protocol_version pair common to header, prepare, and submit evidence; header domains: {}; prepare domains: {}; submit domains: {}",
+            suite_preview_values(header_domains, 3),
+            suite_preview_values(prepare_domains, 3),
+            suite_preview_values(submit_domains, 3)
+        ),
+    }
 }
 
 fn suite_e10_shared_anchor_requirement(
@@ -14247,9 +14300,29 @@ mod tests {
         assert_eq!(e10.status.as_str(), "present-incomplete");
         assert_eq!(e10.coverage_requirements[0].status.as_str(), "pass");
         assert_eq!(e10.coverage_requirements[1].status.as_str(), "pass");
-        assert_eq!(e10.coverage_requirements[2].status.as_str(), "fail");
+        assert_eq!(e10.coverage_requirements[2].status.as_str(), "pass");
+        assert_eq!(e10.coverage_requirements[3].status.as_str(), "fail");
         assert!(e10.blocker.as_ref().is_some_and(|blocker| {
             blocker.contains("missing a block_number:block_hash anchor common")
+        }));
+    }
+
+    #[test]
+    fn aggregate_suite_rejects_e10_without_shared_chain_domain() {
+        let dir = tempfile::tempdir().unwrap();
+        let header = aggregate_reth_live_row(dir.path(), "e10-domain-header", true);
+        let prepare = aggregate_reth_live_prepare_row(dir.path(), "e10-domain-prepare");
+        let mut submit = aggregate_reth_live_submission_row(dir.path(), "e10-domain-submit");
+        submit.1.run.chain_id += 1;
+
+        let summary = build_paper_suite_summary(&[header, prepare, submit]);
+        let e10 = suite_experiment(&summary, "E10");
+        assert_eq!(e10.status.as_str(), "present-incomplete");
+        assert_eq!(e10.coverage_requirements[0].status.as_str(), "pass");
+        assert_eq!(e10.coverage_requirements[1].status.as_str(), "pass");
+        assert_eq!(e10.coverage_requirements[2].status.as_str(), "fail");
+        assert!(e10.blocker.as_ref().is_some_and(|blocker| {
+            blocker.contains("missing a chain_id/protocol_version pair common")
         }));
     }
 
@@ -14273,7 +14346,8 @@ mod tests {
         assert_eq!(e10.coverage_requirements[0].status.as_str(), "pass");
         assert_eq!(e10.coverage_requirements[1].status.as_str(), "pass");
         assert_eq!(e10.coverage_requirements[2].status.as_str(), "pass");
-        assert_eq!(e10.coverage_requirements[3].status.as_str(), "fail");
+        assert_eq!(e10.coverage_requirements[3].status.as_str(), "pass");
+        assert_eq!(e10.coverage_requirements[4].status.as_str(), "fail");
         assert!(
             e10.blocker
                 .as_ref()

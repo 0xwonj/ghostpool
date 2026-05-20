@@ -708,9 +708,9 @@ that must stay outside final paper claims until the matching evidence exists.
   now fail-closed across Reth headers, exact-witness preparation, and live
   submit/include/confirm latency evidence with `live_submission_transport=true`,
   confirmed-nullifier event artifacts, lifecycle artifact files, required
-  latency steps, operator source attestation present, a shared canonical Reth
-  anchor across the three E10 pieces, and a shared prepared transaction lineage
-  key across the prepare and live-submit pieces, so
+  latency steps, operator source attestation present, a shared chain domain, a
+  shared canonical Reth anchor across the three E10 pieces, and a shared
+  prepared transaction lineage key across the prepare and live-submit pieces, so
   header-only and prepare-only artifacts are incomplete by design.
   `aggregate --suite --require-complete-suite` is now the fail-closed final
   package gate for the selected admission mode; for paper claims it must be run
