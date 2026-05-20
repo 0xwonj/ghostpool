@@ -51,7 +51,7 @@ Concrete success criteria:
 | E10 exact-witness SP1 prepare evidence | Strict aggregate E10 `reth-sp1-prepare` requirement; `target/sp1/ghostpool-sp1-leaf` exists | Missing in current final suite. The SP1 ELF exists locally, but no Reth DB, witness RPC, signing scalar, or prepare bundle is present in the aggregate. |
 | E10 operator live-submit/include/confirm evidence | Operator import schema, source attestation hash checks, required step timestamps, strict aggregate E10 live-submit requirement | Missing. No validation-passing operator-produced live-submit bundle is present. The harness contract now requires required live-submit latency steps to include positive elapsed time plus ordered operator start/end timestamps. |
 | E10 source provenance | `operator_transcript_hash`, `evidence_records_hash`, shared anchor, shared transaction lineage gates | Implemented but not satisfied by current artifacts because the live-submit bundle is absent. |
-| E10 operator workflow wrapper | `scripts/e10_operator_run.sh`; shell syntax and help checks | Passed for harness structure. The wrapper now routes E10 outputs into `GHOSTPOOL_E10_SUITE_ROOT` when final aggregation is requested, rejects split output/suite roots, passes explicit `reth-live` event-source labels, exposes optional block-range controls, and runs the SP1 prepare path with `--prover-mode real --verifier-mode real`. |
+| E10 operator workflow wrapper | `scripts/e10_operator_run.sh`; shell syntax, help, and preflight checks | Passed for harness structure. The wrapper now routes E10 outputs into `GHOSTPOOL_E10_SUITE_ROOT` when final aggregation is requested, rejects split output/suite roots, passes explicit `reth-live` event-source labels, exposes optional block-range controls, runs the SP1 prepare path with `--prover-mode real --verifier-mode real`, and supports `--preflight-only` for path, feature, scalar, range, live-submit input, and suite-root validation before long E10 commands. |
 | Final paper figures | Figure input generation and renderer exist; final strict aggregate absent | Not complete. Rendering paper figures before a complete strict aggregate would produce incomplete paper evidence. |
 
 ## Evidence Commands Run
@@ -73,6 +73,7 @@ env | rg '^(GHOSTPOOL|RETH|SP1|RPC|ETH|DATABASE|DB)_'
 find /home/wonjae -maxdepth 6 -type f '(' -name mdbx.dat -o -name CURRENT -o -name LOCK ')' 2>/dev/null | rg -i 'reth|mdbx|ethereum|mainnet|sepolia|holesky|chain'
 bash -n scripts/e10_operator_run.sh
 bash scripts/e10_operator_run.sh --help
+GHOSTPOOL_RETH_DB=/tmp GHOSTPOOL_WITNESS_RPC=http://127.0.0.1:8545 GHOSTPOOL_E10_SIGNING_SCALAR=0x0000000000000000000000000000000000000000000000000000000000000007 GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf bash scripts/e10_operator_run.sh --preflight-only
 ```
 
 The E10 environment check found no relevant configured environment variables in

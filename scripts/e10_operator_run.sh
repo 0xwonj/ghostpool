@@ -5,6 +5,9 @@ usage() {
   cat <<'USAGE'
 Run the E10 operator/Reth evidence workflow.
 
+Usage:
+  scripts/e10_operator_run.sh [--preflight-only]
+
 Required environment:
   GHOSTPOOL_RETH_DB                  Read-only Reth MDBX database path.
   GHOSTPOOL_WITNESS_RPC             JSON-RPC endpoint serving EIP-1898 eth_getProof.
@@ -32,9 +35,29 @@ operator-side RPC/sidecar transcript bundle.
 USAGE
 }
 
-if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
+preflight_only=0
+case "${1:-}" in
+  "--help"|"-h")
+    usage
+    exit 0
+    ;;
+  "--preflight-only")
+    preflight_only=1
+    shift
+    ;;
+  "")
+    ;;
+  *)
+    echo "unknown argument: ${1}" >&2
+    usage >&2
+    exit 2
+    ;;
+esac
+
+if [[ $# -ne 0 ]]; then
+  echo "unexpected extra arguments: $*" >&2
   usage
-  exit 0
+  exit 2
 fi
 
 require_env() {
@@ -42,6 +65,61 @@ require_env() {
   if [[ -z "${!name:-}" ]]; then
     echo "missing required environment: ${name}" >&2
     usage >&2
+    exit 2
+  fi
+}
+
+require_existing_path() {
+  local name="$1"
+  local value="$2"
+  if [[ ! -e "${value}" ]]; then
+    echo "${name} does not exist: ${value}" >&2
+    exit 2
+  fi
+}
+
+require_readable_file() {
+  local name="$1"
+  local value="$2"
+  if [[ ! -f "${value}" || ! -r "${value}" ]]; then
+    echo "${name} must be a readable file: ${value}" >&2
+    exit 2
+  fi
+}
+
+require_positive_uint() {
+  local name="$1"
+  local value="$2"
+  if [[ ! "${value}" =~ ^[0-9]+$ || "${value}" == "0" ]]; then
+    echo "${name} must be a positive integer: ${value}" >&2
+    exit 2
+  fi
+}
+
+require_uint() {
+  local name="$1"
+  local value="$2"
+  if [[ ! "${value}" =~ ^[0-9]+$ ]]; then
+    echo "${name} must be a nonnegative integer: ${value}" >&2
+    exit 2
+  fi
+}
+
+require_hex_32_bytes() {
+  local name="$1"
+  local value="$2"
+  local stripped="${value#0x}"
+  if [[ ! "${stripped}" =~ ^[0-9a-fA-F]{64}$ ]]; then
+    echo "${name} must be a 32-byte hex string, with or without 0x prefix." >&2
+    exit 2
+  fi
+}
+
+require_feature() {
+  local feature="$1"
+  local normalized=" ${features//,/ } "
+  if [[ "${normalized}" != *" ${feature} "* ]]; then
+    echo "GHOSTPOOL_E10_FEATURES must include '${feature}' for strict E10 evidence: ${features}" >&2
     exit 2
   fi
 }
@@ -68,6 +146,23 @@ fi
 run_id="${GHOSTPOOL_E10_RUN_ID:-e10-operator-${stamp}}"
 features="${GHOSTPOOL_E10_FEATURES:-reth json-rpc sp1}"
 block_count="${GHOSTPOOL_E10_BLOCK_COUNT:-1}"
+require_existing_path GHOSTPOOL_RETH_DB "${GHOSTPOOL_RETH_DB}"
+require_readable_file GHOSTPOOL_SP1_ELF "${GHOSTPOOL_SP1_ELF}"
+require_hex_32_bytes GHOSTPOOL_E10_SIGNING_SCALAR "${GHOSTPOOL_E10_SIGNING_SCALAR}"
+require_positive_uint GHOSTPOOL_E10_BLOCK_COUNT "${block_count}"
+require_feature reth
+require_feature json-rpc
+require_feature sp1
+if [[ -n "${GHOSTPOOL_E10_START_BLOCK:-}" ]]; then
+  require_uint GHOSTPOOL_E10_START_BLOCK "${GHOSTPOOL_E10_START_BLOCK}"
+fi
+if [[ -n "${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE:-}" ]]; then
+  require_readable_file GHOSTPOOL_LIVE_SUBMIT_EVIDENCE "${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE}"
+fi
+if [[ -n "${suite_root}" && ! -d "${suite_root}" ]]; then
+  echo "GHOSTPOOL_E10_SUITE_ROOT must be an existing suite root directory: ${suite_root}" >&2
+  exit 2
+fi
 header_out="${root}/runs/${run_id}-header"
 prepare_out="${root}/runs/${run_id}-sp1-prepare"
 operator_dir="${root}/operator"
@@ -75,6 +170,23 @@ import_out="${root}/runs/${run_id}-live-submit-import"
 reth_range_args=(--block-count "${block_count}")
 if [[ -n "${GHOSTPOOL_E10_START_BLOCK:-}" ]]; then
   reth_range_args+=(--start-block "${GHOSTPOOL_E10_START_BLOCK}")
+fi
+
+if [[ "${preflight_only}" -eq 1 ]]; then
+  echo "E10 preflight passed."
+  echo "E10 output root: ${root}"
+  echo "Reth block range args: ${reth_range_args[*]}"
+  if [[ -n "${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE:-}" ]]; then
+    echo "Operator live-submit evidence: ${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE}"
+  else
+    echo "Operator live-submit evidence: not set"
+  fi
+  if [[ -n "${suite_root}" ]]; then
+    echo "Strict suite root: ${suite_root}"
+  else
+    echo "Strict suite root: not set"
+  fi
+  exit 0
 fi
 
 mkdir -p "${operator_dir}"

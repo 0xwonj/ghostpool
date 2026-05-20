@@ -909,7 +909,10 @@ Implement and validate this package first:
     that same suite root before aggregation, rejects split output/suite roots,
     and runs the SP1 prepare step with explicit real prover/verifier modes so
     it can satisfy strict E10 admission when the external Reth and operator
-    inputs are present.
+    inputs are present. The wrapper also supports `--preflight-only`, which
+    validates the required paths, 32-byte signing scalar shape, strict-evidence
+    Cargo features, block-range arguments, optional live-submit input file, and
+    existing suite-root directory before launching long E10 commands.
 11. Minimal artifact-mode, verifier-mode, and calibration-model ablations.
 
 This supports the paper claim that GhostPool preserves the required

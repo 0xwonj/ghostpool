@@ -583,7 +583,11 @@ that must stay outside final paper claims until the matching evidence exists.
   live-submit evidence, and optionally runs the final strict suite aggregate. If
   `GHOSTPOOL_E10_SUITE_ROOT` is set, the wrapper writes E10 bundles into that
   suite root and rejects split output/suite roots so final aggregation cannot
-  accidentally miss the new E10 bundles. A fixture/native prepare smoke remains a
+  accidentally miss the new E10 bundles. The wrapper also exposes
+  `--preflight-only` to validate required files/directories, strict Cargo
+  features, the 32-byte signing scalar shape, block-range values, optional
+  live-submit input, and the existing suite root before launching long
+  real-environment commands. A fixture/native prepare smoke remains a
   control-plane check only and must not be cited as ZK proof-generation
   evidence.
 - Full event-driven scenario execution for every event kind. The current
