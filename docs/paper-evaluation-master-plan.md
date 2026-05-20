@@ -167,12 +167,13 @@ paper-evaluation flow:
   and those external operator inputs remain the only readiness blockers.
 - `scripts/final_paper_suite.sh` is the checked-in end-to-end final-suite
   launcher. It either reuses an assembled suite root or calls
-  `scripts/assemble_final_suite.sh`, runs the E10 readiness gate, executes the
-  real E10 operator workflow only when the required external inputs exist, runs
-  the strict `--require-complete-suite` aggregate, and renders paper figures
-  only after the complete E1-E10 package is admitted. Its `--prepare-only` mode
-  is explicitly partial: it may write Reth header and SP1 prepare bundles into
-  the suite root, but it skips final aggregation until live-submit evidence is
+  `scripts/assemble_final_suite.sh`, runs the E10 readiness gate, runs the
+  operator workflow preflight before long E10 commands, executes the real E10
+  operator workflow only when the required external inputs exist, runs the
+  strict `--require-complete-suite` aggregate, and renders paper figures only
+  after the complete E1-E10 package is admitted. Its `--prepare-only` mode is
+  explicitly partial: it may write Reth header and SP1 prepare bundles into the
+  suite root, but it skips final aggregation until live-submit evidence is
   available.
 - `scripts/audit_paper_goal_completion.sh` is the machine-readable full-goal
   completion audit. It maps the objective to concrete artifacts and fails
@@ -1001,10 +1002,11 @@ Implement and validate this package first:
     has been produced, but final suite admission must be checked without that
     flag.
     `scripts/final_paper_suite.sh` is the top-level final production command:
-    it gates readiness, runs `scripts/e10_operator_run.sh`, writes the final
-    strict aggregate, and renders figures from that aggregate. It is
-    fail-closed: if E10 readiness fails, the script stops before E10 execution;
-    if strict aggregation fails, figure rendering is skipped.
+    it gates readiness, runs `scripts/e10_operator_run.sh --preflight-only`,
+    runs `scripts/e10_operator_run.sh`, writes the final strict aggregate, and
+    renders figures from that aggregate. It is fail-closed: if E10 readiness or
+    operator preflight fails, the script stops before E10 execution; if strict
+    aggregation fails, figure rendering is skipped.
     `scripts/e10_live_submit_pack.sh` is the operator-side packaging helper for
     the live-submit JSON consumed by that workflow; it composes source/users/
     steps/records files, patches the evidence-record hash through the harness,

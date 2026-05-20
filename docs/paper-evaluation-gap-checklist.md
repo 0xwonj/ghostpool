@@ -632,10 +632,11 @@ that must stay outside final paper claims until the matching evidence exists.
   control-plane check only and must not be cited as ZK proof-generation evidence.
   The top-level final production command is
   `scripts/final_paper_suite.sh --suite-root <suite-root>`. It reuses or
-  assembles a suite root, runs the E10 readiness gate, invokes the real E10
-  operator workflow only after required external inputs exist, runs the
-  fail-closed strict aggregate, and renders paper figures only after the
-  complete E1-E10 aggregate passes. Its `--preflight-only` and
+  assembles a suite root, runs the E10 readiness gate, runs the E10 operator
+  preflight so malformed live-submit evidence fails before long header/prepare
+  commands, invokes the real E10 operator workflow only after required external
+  inputs exist, runs the fail-closed strict aggregate, and renders paper figures
+  only after the complete E1-E10 aggregate passes. Its `--preflight-only` and
   `--prepare-only` modes are partial workflow aids; neither mode completes the
   paper result suite. The final launcher also runs
   `scripts/audit_paper_goal_completion.sh` after figure rendering. That audit

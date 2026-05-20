@@ -42,9 +42,11 @@ Use --preflight-only --allow-missing-live-submit before the live-submit sidecar
 JSON exists. Use --prepare-only only when the Reth DB, witness RPC, signing
 scalar, and SP1 ELF are available and the operator intentionally wants to
 produce the header/prepare bundles before the live-submit import.
-After a complete run renders figures, the script runs
-scripts/audit_paper_goal_completion.sh and writes the completion checklist under
-<suite-root>/operator/paper-goal-completion-audit.json.
+Before long E10 execution, the script runs scripts/e10_operator_run.sh
+--preflight-only so malformed operator live-submit evidence fails before the
+header/prepare/proof path starts. After a complete run renders figures, the
+script runs scripts/audit_paper_goal_completion.sh and writes the completion
+checklist under <suite-root>/operator/paper-goal-completion-audit.json.
 USAGE
 }
 
@@ -206,11 +208,18 @@ fi
 scripts/e10_readiness_report.sh "${readiness_args[@]}"
 
 if [[ "${preflight_only}" -eq 1 ]]; then
+  echo "running E10 operator preflight..."
+  GHOSTPOOL_E10_SUITE_ROOT="${suite_root}" \
+    scripts/e10_operator_run.sh --preflight-only
   echo "final suite preflight report: ${readiness_out}"
   exit 0
 fi
 
 if [[ "${prepare_only}" -eq 1 ]]; then
+  echo "running E10 operator preflight..."
+  GHOSTPOOL_E10_ROOT="${suite_root}" \
+    GHOSTPOOL_E10_SUITE_ROOT="" \
+    scripts/e10_operator_run.sh --preflight-only
   echo "running E10 header/SP1 prepare path without final aggregation..."
   GHOSTPOOL_E10_ROOT="${suite_root}" \
     GHOSTPOOL_E10_SUITE_ROOT="" \
@@ -227,6 +236,11 @@ fi
 if [[ -z "${figures_out}" ]]; then
   figures_out="${aggregate_out}/paper-figures"
 fi
+
+echo "running E10 operator preflight..."
+GHOSTPOOL_E10_SUITE_ROOT="${suite_root}" \
+  GHOSTPOOL_E10_SUITE_OUT="${aggregate_out}" \
+  scripts/e10_operator_run.sh --preflight-only
 
 echo "running complete E10 workflow and final strict aggregate..."
 GHOSTPOOL_E10_SUITE_ROOT="${suite_root}" \
