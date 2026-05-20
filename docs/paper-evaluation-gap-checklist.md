@@ -602,9 +602,20 @@ that must stay outside final paper claims until the matching evidence exists.
   features, the chain ID, optional exact `tx_source`, the 32-byte signing
   scalar shape, block-range values, optional live-submit contract, and the
   existing suite root before launching long real-environment commands. A
-  fixture/native prepare smoke remains a
-  control-plane check only and must not be cited as ZK proof-generation
-  evidence.
+  machine-readable companion gate,
+  `scripts/e10_readiness_report.sh`, writes an E10 readiness JSON report for a
+  supplied suite root and exits nonzero when final E10 admission is blocked. The
+  report keeps already-satisfied suite checks separate from missing external
+  operator inputs. Against
+  `target/eval/final-suite-ready-e10-9891326-20260521`, it currently passes the
+  suite root, assembly manifest, operator wrapper, pre-E10 aggregate, and
+  fail-closed aggregate checks, then blocks because the local shell lacks the
+  real Reth database, witness RPC, signing scalar, and operator live-submit
+  evidence. With `GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf`, the SP1 ELF
+  check also passes. Operators may use `--allow-missing-live-submit` before the
+  live-submit transcript exists, but the final E1-E10 admission check must run
+  without that relaxation. A fixture/native prepare smoke remains a
+  control-plane check only and must not be cited as ZK proof-generation evidence.
 - Full event-driven scenario execution for every event kind. The current
   `mempool-scale` execution consumes generated `TxArrival`, `ProofReady`,
   `VerifyReady`, `BlockSlot`, `ChainEventReady`, and trace-local `ReplayInput`
@@ -809,7 +820,20 @@ GHOSTPOOL_RETH_DB=<reth-db> \
 GHOSTPOOL_WITNESS_RPC=<rpc> \
 GHOSTPOOL_E10_SIGNING_SCALAR=<hex> \
 GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf \
+scripts/e10_readiness_report.sh --suite-root target/eval/<suite-root> --allow-missing-live-submit
+GHOSTPOOL_RETH_DB=<reth-db> \
+GHOSTPOOL_WITNESS_RPC=<rpc> \
+GHOSTPOOL_E10_SIGNING_SCALAR=<hex> \
+GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf \
+GHOSTPOOL_E10_SUITE_ROOT=target/eval/<suite-root> \
 scripts/e10_operator_run.sh
+GHOSTPOOL_RETH_DB=<reth-db> \
+GHOSTPOOL_WITNESS_RPC=<rpc> \
+GHOSTPOOL_E10_SIGNING_SCALAR=<hex> \
+GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf \
+GHOSTPOOL_E10_SUITE_ROOT=target/eval/<suite-root> \
+GHOSTPOOL_LIVE_SUBMIT_EVIDENCE=target/eval/<suite-root>/operator/<live-submit>.json \
+scripts/e10_readiness_report.sh --suite-root target/eval/<suite-root>
 ```
 
 ## Claim Discipline

@@ -53,12 +53,13 @@ Concrete success criteria:
 | E10 operator live-submit/include/confirm evidence | Operator import schema, source attestation hash checks, required step timestamps, strict aggregate E10 live-submit requirement | Missing. No validation-passing operator-produced live-submit bundle is present. The harness contract now requires required live-submit latency steps to include positive elapsed time plus ordered operator start/end timestamps. |
 | E10 source provenance | `operator_transcript_hash`, `evidence_records_hash`, shared chain-domain, shared anchor, shared transaction lineage gates | Implemented but not satisfied by current artifacts because the live-submit bundle is absent. |
 | E10 operator workflow wrapper | `scripts/e10_operator_run.sh`; shell syntax, help, and preflight checks | Passed for harness structure. The wrapper now routes E10 outputs into `GHOSTPOOL_E10_SUITE_ROOT` when final aggregation is requested, rejects split output/suite roots, passes explicit `reth-live` event-source labels, exposes chain ID, optional exact `tx_source`, and block-range controls, runs the SP1 prepare path with `--prover-mode real --verifier-mode real`, and supports `--preflight-only` for path, feature, scalar, range, live-submit contract, ordered step timestamps, and suite-root validation before long E10 commands. |
+| E10 readiness report | `scripts/e10_readiness_report.sh`; `target/eval/final-suite-ready-e10-9891326-20260521/operator/e10-readiness-report.json` | Passed for harness structure. The report passes the suite root, assembly manifest, operator wrapper, pre-E10 aggregate, and fail-closed aggregate checks, then exits nonzero with explicit missing-input failures for the real Reth database, witness RPC, disposable signing scalar, SP1 ELF unless configured, and operator live-submit evidence. With `GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf`, only the external Reth/operator inputs remain missing. |
 | Final paper figures | Figure input generation and renderer exist; final strict aggregate absent | Not complete. Rendering paper figures before a complete strict aggregate would produce incomplete paper evidence. |
 
 ## Evidence Commands Run
 
 The audit inspected the worktree, master plan, gap checklist, evidence contract,
-E10 operator script, checked-in schemas, SP1 ELF presence, and existing
+E10 operator scripts, checked-in schemas, SP1 ELF presence, and existing
 aggregate packages.
 
 Representative commands:
@@ -74,6 +75,8 @@ env | rg '^(GHOSTPOOL|RETH|SP1|RPC|ETH|DATABASE|DB)_'
 find /home/wonjae -maxdepth 6 -type f '(' -name mdbx.dat -o -name CURRENT -o -name LOCK ')' 2>/dev/null | rg -i 'reth|mdbx|ethereum|mainnet|sepolia|holesky|chain'
 bash -n scripts/e10_operator_run.sh
 bash scripts/e10_operator_run.sh --help
+bash -n scripts/e10_readiness_report.sh
+bash scripts/e10_readiness_report.sh --help
 GHOSTPOOL_RETH_DB=/tmp GHOSTPOOL_WITNESS_RPC=http://127.0.0.1:8545 GHOSTPOOL_E10_SIGNING_SCALAR=0x0000000000000000000000000000000000000000000000000000000000000007 GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf bash scripts/e10_operator_run.sh --preflight-only
 GHOSTPOOL_RETH_DB=/tmp GHOSTPOOL_WITNESS_RPC=http://127.0.0.1:8545 GHOSTPOOL_E10_SIGNING_SCALAR=0x0000000000000000000000000000000000000000000000000000000000000007 GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf GHOSTPOOL_E10_CHAIN_ID=abc bash scripts/e10_operator_run.sh --preflight-only
 cargo test -p ghostpool-harness --features reth
@@ -94,6 +97,8 @@ scripts/assemble_final_suite.sh --out target/eval/final-suite-ready-e10-9891326-
 jq '{validation_summary, suite_summary}' target/eval/final-suite-ready-e10-9891326-20260521/aggregate-strict-pre-e10/paper-package.json
 cargo run -p ghostpool-harness -- aggregate target/eval/final-suite-ready-e10-9891326-20260521 --suite --paper-admission strict --require-complete-suite --out target/eval/final-suite-ready-e10-9891326-20260521/aggregate-strict-require-complete-missing-e10
 jq '{validation_summary, suite_summary:{present_experiment_count:.suite_summary.present_experiment_count,paper_usable_experiment_count:.suite_summary.paper_usable_experiment_count,all_required_present:.suite_summary.all_required_present,all_required_paper_usable:.suite_summary.all_required_paper_usable}}' target/eval/final-suite-ready-e10-9891326-20260521/aggregate-strict-require-complete-missing-e10/paper-package.json
+scripts/e10_readiness_report.sh --suite-root target/eval/final-suite-ready-e10-9891326-20260521 --out target/eval/final-suite-ready-e10-9891326-20260521/operator/e10-readiness-report.json
+GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf scripts/e10_readiness_report.sh --suite-root target/eval/final-suite-ready-e10-9891326-20260521 --out target/eval/final-suite-ready-e10-9891326-20260521/operator/e10-readiness-report-sp1.json
 ```
 
 The invalid `GHOSTPOOL_E10_CHAIN_ID=abc` preflight is an expected-failure check
@@ -119,6 +124,10 @@ directories, not a usable Reth MDBX database. The SP1 ELF exists at
 scalar, and operator live-submit evidence are absent. Therefore a real E10 run
 cannot be produced honestly from the current local shell state.
 
+The machine-readable readiness reports preserve that boundary: they mark the
+assembled suite and fail-closed diagnostic as passing, but keep the final E10
+state `blocked` until the external Reth/operator inputs are supplied.
+
 ## Missing Work
 
 The remaining work is experiment production, not harness architecture:
@@ -129,25 +138,29 @@ The remaining work is experiment production, not harness architecture:
 2. Provide E10 operator environment:
    `GHOSTPOOL_RETH_DB`, `GHOSTPOOL_WITNESS_RPC`,
    `GHOSTPOOL_E10_SIGNING_SCALAR`, and `GHOSTPOOL_SP1_ELF`.
-3. Run `scripts/e10_operator_run.sh` to produce canonical-header and SP1
+3. Run `scripts/e10_readiness_report.sh --suite-root <suite-root>
+   --allow-missing-live-submit` before the first operator run to confirm local
+   paths and the pre-E10 suite state without requiring a live-submit transcript
+   that has not been produced yet.
+4. Run `scripts/e10_operator_run.sh` to produce canonical-header and SP1
    exact-witness prepare bundles. When targeting the final suite, set
    `GHOSTPOOL_E10_SUITE_ROOT=<suite-root>` so the wrapper writes the E10 bundles
    directly under the suite root that will be aggregated.
-4. Produce a real operator `reth-live-submit` JSON whose source attestation
+5. Produce a real operator `reth-live-submit` JSON whose source attestation
    includes nonzero `operator_transcript_hash`, endpoint fingerprints, and a
    contiguous Reth capture range. Preflight it with
    `ghostpool-harness measure reth-live-submit-evidence-check --allow-hash-patch`,
    then fill the source `evidence_records_hash` with
    `ghostpool-harness measure reth-live-submit-evidence-hash`.
-5. Import the live-submit JSON through the harness and include the resulting
+6. Import the live-submit JSON through the harness and include the resulting
    bundle in the E1-E10 suite root.
-6. Run the final strict aggregate:
+7. Run the final strict aggregate:
 
 ```text
 cargo run -p ghostpool-harness -- aggregate <suite-root> --suite --paper-admission strict --require-complete-suite --out <strict-out>
 ```
 
-7. Render and review paper figures from the admitted final aggregate outputs.
+8. Render and review paper figures from the admitted final aggregate outputs.
 
 ## Completion Decision
 

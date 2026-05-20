@@ -1,0 +1,277 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<'USAGE'
+Write a machine-readable E10 operator readiness report.
+
+Usage:
+  scripts/e10_readiness_report.sh [options]
+
+Options:
+  --suite-root <dir>              Suite root that should receive E10 outputs.
+                                  Default: GHOSTPOOL_E10_SUITE_ROOT.
+  --out <json>                    Report path. Default:
+                                  <suite-root>/operator/e10-readiness-report.json
+                                  or target/eval/e10-readiness-<utc>.json.
+  --allow-missing-live-submit     Do not fail when GHOSTPOOL_LIVE_SUBMIT_EVIDENCE
+                                  is absent. Useful before the operator has
+                                  produced the live-submit JSON.
+  -h, --help                      Show this help.
+
+The report does not fabricate evidence. It only checks local readiness for the
+real E10 workflow and points to scripts/e10_operator_run.sh for execution.
+USAGE
+}
+
+suite_root="${GHOSTPOOL_E10_SUITE_ROOT:-}"
+out=""
+allow_missing_live_submit=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --suite-root)
+      suite_root="${2:-}"
+      shift 2
+      ;;
+    --out)
+      out="${2:-}"
+      shift 2
+      ;;
+    --allow-missing-live-submit)
+      allow_missing_live_submit=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "unknown argument: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+generated_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+if [[ -z "${out}" ]]; then
+  if [[ -n "${suite_root}" ]]; then
+    out="${suite_root}/operator/e10-readiness-report.json"
+  else
+    out="target/eval/e10-readiness-${stamp}.json"
+  fi
+fi
+
+ids=()
+statuses=()
+details=()
+
+add_check() {
+  ids+=("$1")
+  statuses+=("$2")
+  details+=("$3")
+}
+
+json_escape() {
+  local value="$1"
+  value="${value//\\/\\\\}"
+  value="${value//\"/\\\"}"
+  value="${value//$'\n'/\\n}"
+  value="${value//$'\r'/\\r}"
+  value="${value//$'\t'/\\t}"
+  printf '%s' "${value}"
+}
+
+is_positive_uint() {
+  [[ "$1" =~ ^[0-9]+$ && "$1" != "0" ]]
+}
+
+is_uint() {
+  [[ "$1" =~ ^[0-9]+$ ]]
+}
+
+is_hex_32_bytes() {
+  local stripped="${1#0x}"
+  [[ "${stripped}" =~ ^[0-9a-fA-F]{64}$ ]]
+}
+
+feature_present() {
+  local feature="$1"
+  local features="$2"
+  local normalized=" ${features//,/ } "
+  [[ "${normalized}" == *" ${feature} "* ]]
+}
+
+jq_available() {
+  command -v jq >/dev/null 2>&1
+}
+
+if [[ -z "${suite_root}" ]]; then
+  add_check "suite_root" "fail" "GHOSTPOOL_E10_SUITE_ROOT or --suite-root is required for final-suite readiness"
+elif [[ ! -d "${suite_root}" ]]; then
+  add_check "suite_root" "fail" "suite root does not exist: ${suite_root}"
+elif [[ ! -d "${suite_root}/runs" ]]; then
+  add_check "suite_root" "fail" "suite root has no runs/ directory: ${suite_root}"
+else
+  add_check "suite_root" "pass" "suite root has a runs/ directory: ${suite_root}"
+fi
+
+if [[ -n "${suite_root}" && -f "${suite_root}/assembly-manifest.json" ]]; then
+  add_check "suite_assembly_manifest" "pass" "assembly manifest exists: ${suite_root}/assembly-manifest.json"
+elif [[ -n "${suite_root}" ]]; then
+  add_check "suite_assembly_manifest" "warn" "assembly manifest is absent; suite may still be valid but provenance is weaker"
+fi
+
+if [[ -x "scripts/e10_operator_run.sh" ]]; then
+  add_check "e10_operator_wrapper" "pass" "operator workflow wrapper is executable: scripts/e10_operator_run.sh"
+else
+  add_check "e10_operator_wrapper" "fail" "operator workflow wrapper is missing or not executable: scripts/e10_operator_run.sh"
+fi
+
+pre_e10_package="${suite_root}/aggregate-strict-pre-e10/paper-package.json"
+require_complete_package="${suite_root}/aggregate-strict-require-complete-missing-e10/paper-package.json"
+if [[ -n "${suite_root}" && -f "${pre_e10_package}" ]] && jq_available; then
+  paper_count="$(jq -r '.suite_summary.paper_usable_experiment_count // "unknown"' "${pre_e10_package}")"
+  e10_status="$(jq -r '((.suite_summary.experiments // [])[] | select(.experiment=="E10") | .status) // "unknown"' "${pre_e10_package}")"
+  if [[ "${paper_count}" == "9" && "${e10_status}" == "missing" ]]; then
+    add_check "pre_e10_aggregate" "pass" "strict pre-E10 aggregate is 9/10 with E10 missing"
+  else
+    add_check "pre_e10_aggregate" "warn" "strict pre-E10 aggregate is not the expected 9/10 state: paper_usable_experiment_count=${paper_count}, E10=${e10_status}"
+  fi
+elif [[ -n "${suite_root}" ]]; then
+  add_check "pre_e10_aggregate" "warn" "strict pre-E10 paper-package.json not found or jq unavailable"
+fi
+
+if [[ -n "${suite_root}" && -f "${require_complete_package}" ]] && jq_available; then
+  complete="$(jq -r 'if (.suite_summary | has("all_required_paper_usable")) then (.suite_summary.all_required_paper_usable | tostring) else "unknown" end' "${require_complete_package}")"
+  e10_blocker="$(jq -r '((.suite_summary.experiments // [])[] | select(.experiment=="E10") | .blocker) // "none"' "${require_complete_package}")"
+  if [[ "${complete}" == "false" && "${e10_blocker}" != "none" ]]; then
+    add_check "fail_closed_aggregate" "pass" "fail-closed diagnostic package exists and blocks on E10: ${e10_blocker}"
+  else
+    add_check "fail_closed_aggregate" "warn" "fail-closed diagnostic package did not expose the expected E10 blocker"
+  fi
+elif [[ -n "${suite_root}" ]]; then
+  add_check "fail_closed_aggregate" "warn" "fail-closed diagnostic paper-package.json not found"
+fi
+
+if [[ -z "${GHOSTPOOL_RETH_DB:-}" ]]; then
+  add_check "GHOSTPOOL_RETH_DB" "fail" "missing read-only Reth MDBX database path"
+elif [[ ! -e "${GHOSTPOOL_RETH_DB}" ]]; then
+  add_check "GHOSTPOOL_RETH_DB" "fail" "path does not exist: ${GHOSTPOOL_RETH_DB}"
+else
+  add_check "GHOSTPOOL_RETH_DB" "pass" "path exists: ${GHOSTPOOL_RETH_DB}"
+fi
+
+if [[ -z "${GHOSTPOOL_WITNESS_RPC:-}" ]]; then
+  add_check "GHOSTPOOL_WITNESS_RPC" "fail" "missing JSON-RPC endpoint serving EIP-1898 eth_getProof"
+else
+  add_check "GHOSTPOOL_WITNESS_RPC" "pass" "endpoint configured"
+fi
+
+if [[ -z "${GHOSTPOOL_E10_SIGNING_SCALAR:-}" ]]; then
+  add_check "GHOSTPOOL_E10_SIGNING_SCALAR" "fail" "missing disposable secp256k1 signing scalar"
+elif ! is_hex_32_bytes "${GHOSTPOOL_E10_SIGNING_SCALAR}"; then
+  add_check "GHOSTPOOL_E10_SIGNING_SCALAR" "fail" "must be a 32-byte hex string"
+else
+  add_check "GHOSTPOOL_E10_SIGNING_SCALAR" "pass" "32-byte hex scalar is configured"
+fi
+
+if [[ -z "${GHOSTPOOL_SP1_ELF:-}" ]]; then
+  add_check "GHOSTPOOL_SP1_ELF" "fail" "missing SP1 leaf ELF path"
+elif [[ ! -f "${GHOSTPOOL_SP1_ELF}" || ! -r "${GHOSTPOOL_SP1_ELF}" ]]; then
+  add_check "GHOSTPOOL_SP1_ELF" "fail" "SP1 ELF is not a readable file: ${GHOSTPOOL_SP1_ELF}"
+else
+  add_check "GHOSTPOOL_SP1_ELF" "pass" "SP1 ELF is readable: ${GHOSTPOOL_SP1_ELF}"
+fi
+
+features="${GHOSTPOOL_E10_FEATURES:-reth json-rpc sp1}"
+for feature in reth json-rpc sp1; do
+  if feature_present "${feature}" "${features}"; then
+    add_check "GHOSTPOOL_E10_FEATURES.${feature}" "pass" "feature '${feature}' is enabled"
+  else
+    add_check "GHOSTPOOL_E10_FEATURES.${feature}" "fail" "feature '${feature}' is required for strict E10 evidence"
+  fi
+done
+
+chain_id="${GHOSTPOOL_E10_CHAIN_ID:-31337}"
+if is_positive_uint "${chain_id}"; then
+  add_check "GHOSTPOOL_E10_CHAIN_ID" "pass" "chain id is a positive integer: ${chain_id}"
+else
+  add_check "GHOSTPOOL_E10_CHAIN_ID" "fail" "chain id must be a positive integer: ${chain_id}"
+fi
+
+block_count="${GHOSTPOOL_E10_BLOCK_COUNT:-1}"
+if is_positive_uint "${block_count}"; then
+  add_check "GHOSTPOOL_E10_BLOCK_COUNT" "pass" "block count is a positive integer: ${block_count}"
+else
+  add_check "GHOSTPOOL_E10_BLOCK_COUNT" "fail" "block count must be a positive integer: ${block_count}"
+fi
+
+if [[ -n "${GHOSTPOOL_E10_START_BLOCK:-}" ]]; then
+  if is_uint "${GHOSTPOOL_E10_START_BLOCK}"; then
+    add_check "GHOSTPOOL_E10_START_BLOCK" "pass" "start block is a nonnegative integer: ${GHOSTPOOL_E10_START_BLOCK}"
+  else
+    add_check "GHOSTPOOL_E10_START_BLOCK" "fail" "start block must be a nonnegative integer: ${GHOSTPOOL_E10_START_BLOCK}"
+  fi
+fi
+
+if [[ -z "${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE:-}" ]]; then
+  if [[ "${allow_missing_live_submit}" -eq 1 ]]; then
+    add_check "GHOSTPOOL_LIVE_SUBMIT_EVIDENCE" "warn" "missing operator live-submit JSON; header and prepare can run, but final suite cannot complete"
+  else
+    add_check "GHOSTPOOL_LIVE_SUBMIT_EVIDENCE" "fail" "missing operator live-submit JSON required for final E10 admission"
+  fi
+elif [[ ! -f "${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE}" || ! -r "${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE}" ]]; then
+  add_check "GHOSTPOOL_LIVE_SUBMIT_EVIDENCE" "fail" "operator live-submit JSON is not readable: ${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE}"
+else
+  add_check "GHOSTPOOL_LIVE_SUBMIT_EVIDENCE" "pass" "operator live-submit JSON is readable: ${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE}"
+fi
+
+overall_status="ready"
+for status in "${statuses[@]}"; do
+  if [[ "${status}" == "fail" ]]; then
+    overall_status="blocked"
+    break
+  elif [[ "${status}" == "warn" && "${overall_status}" == "ready" ]]; then
+    overall_status="needs-review"
+  fi
+done
+
+next_command="GHOSTPOOL_E10_SUITE_ROOT=${suite_root} scripts/e10_operator_run.sh"
+if [[ -n "${GHOSTPOOL_E10_TX_SOURCE:-}" ]]; then
+  next_command="GHOSTPOOL_E10_TX_SOURCE=${GHOSTPOOL_E10_TX_SOURCE} ${next_command}"
+fi
+
+if [[ -n "$(dirname "${out}")" ]]; then
+  mkdir -p "$(dirname "${out}")"
+fi
+
+{
+  printf '{\n'
+  printf '  "schema_version": 1,\n'
+  printf '  "generated_at": "%s",\n' "$(json_escape "${generated_at}")"
+  printf '  "status": "%s",\n' "$(json_escape "${overall_status}")"
+  printf '  "suite_root": "%s",\n' "$(json_escape "${suite_root}")"
+  printf '  "next_command": "%s",\n' "$(json_escape "${next_command}")"
+  printf '  "checks": [\n'
+  for index in "${!ids[@]}"; do
+    if [[ "${index}" -gt 0 ]]; then
+      printf ',\n'
+    fi
+    printf '    {"id": "%s", "status": "%s", "detail": "%s"}' \
+      "$(json_escape "${ids[$index]}")" \
+      "$(json_escape "${statuses[$index]}")" \
+      "$(json_escape "${details[$index]}")"
+  done
+  printf '\n  ]\n'
+  printf '}\n'
+} >"${out}"
+
+echo "E10 readiness report written: ${out}"
+echo "E10 readiness status: ${overall_status}"
+
+if [[ "${overall_status}" == "blocked" ]]; then
+  exit 1
+fi

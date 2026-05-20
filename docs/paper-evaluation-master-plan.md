@@ -143,14 +143,23 @@ paper-evaluation flow:
   canonical Reth headers, exact-witness prepare-only evidence, and
   live-submit/include/confirm evidence; those pieces must share a chain domain
   and canonical Reth anchor, and the prepare/live-submit pieces must share a
-  prepared transaction lineage key (`anchor`, `nullifier`, and `tx_commit`). The suite
-  summary now records the observed E10 evidence tiers (`reth-header`,
+  prepared transaction lineage key (`anchor`, `nullifier`, and `tx_commit`).
+  The suite summary now records the observed E10 evidence tiers (`reth-header`,
   `reth-exact-witness-prepare`, `reth-sp1-prepare`,
   `reth-live-submit-operator`) and the active admission mode;
 - E10 presets export operator schemas, a generated operator README, and
   operator action templates for those external evidence-production steps, while
   the executable run matrix remains limited to rows that can run without fake
   placeholder inputs.
+- `scripts/e10_readiness_report.sh` now provides a machine-readable final E10
+  readiness gate. Against
+  `target/eval/final-suite-ready-e10-9891326-20260521`, it passes the suite
+  root, assembly manifest, operator-wrapper, pre-E10 aggregate, and fail-closed
+  aggregate checks, then exits nonzero because the current shell still lacks
+  the real Reth database, witness RPC, disposable signing scalar, and
+  operator-produced live-submit evidence. With
+  `GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf`, the SP1 ELF check passes
+  and those external operator inputs remain the only readiness blockers.
 
 The remaining gap after the harness milestone is therefore experiment
 production, not an unresolved harness-design question: an operator must produce
@@ -934,6 +943,14 @@ Implement and validate this package first:
     signing scalar shape, strict-evidence Cargo features, block-range
     arguments, optional live-submit contract, and existing suite-root directory
     before launching long E10 commands.
+    `scripts/e10_readiness_report.sh` is the checked-in machine-readable
+    readiness gate for the same path. It writes
+    `operator/e10-readiness-report.json` under a supplied suite root, exits
+    nonzero when final E10 admission is blocked, and records exactly which
+    checks pass, warn, or fail without fabricating operator evidence. Operators
+    may run it with `--allow-missing-live-submit` before the sidecar transcript
+    has been produced, but final suite admission must be checked without that
+    flag.
 11. Minimal artifact-mode, verifier-mode, and calibration-model ablations.
 
 This supports the paper claim that GhostPool preserves the required
