@@ -6905,7 +6905,10 @@ struct PaperPackageFigureInput {
     verifier_mode: String,
     proof_backend: String,
     calibration_model: Option<String>,
+    calibration_source: Option<String>,
     proof_corpus_hash: Option<String>,
+    proof_corpus_size: Option<usize>,
+    proof_corpus_sampling: Option<String>,
     proof_corpus_binding: Option<String>,
     chain_evidence_label: String,
     zk_evidence_label: String,
@@ -7154,7 +7157,10 @@ fn build_paper_package_index(
                         verifier_mode: manifest.run.verifier_mode.clone(),
                         proof_backend: manifest.run.proof_backend.clone(),
                         calibration_model: manifest.run.calibration_model.clone(),
+                        calibration_source: manifest.run.calibration_source.clone(),
                         proof_corpus_hash: manifest.run.proof_corpus_hash.clone(),
+                        proof_corpus_size: manifest.run.proof_corpus_size,
+                        proof_corpus_sampling: manifest.run.proof_corpus_sampling.clone(),
                         proof_corpus_binding: manifest.run.proof_corpus_binding.clone(),
                         chain_evidence_label: claim_label(claims, "chain_evidence_label"),
                         zk_evidence_label: claim_label(claims, "zk_evidence_label"),
@@ -8668,30 +8674,42 @@ fn write_aggregate_claims(
     rows: &[AggregateRow],
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut file = BufWriter::new(File::create(path)?);
-    file.write_all(b"run_id,builder_surface,client_path_coverage,zk_evidence_label\n")?;
-    for (_, manifest, _, claims, _) in rows {
+    file.write_all(
+        b"run_id,scenario,profile,artifact_mode,chain_backend,event_source,tx_source,prover_mode,verifier_mode,proof_backend,calibration_model,calibration_source,proof_corpus_hash,proof_corpus_size,proof_corpus_sampling,proof_corpus_binding,builder_surface,client_path_coverage,chain_evidence_label,zk_evidence_label,unsupported_claims,limitations,validation_status,paper_usable\n",
+    )?;
+    for row in rows {
+        let (_, manifest, _, claims, validation) = row;
         writeln!(
             file,
-            "{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             csv_escape(&manifest.run.run_id),
-            csv_escape(
-                claims
-                    .get("builder_surface")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or("unknown")
-            ),
-            csv_escape(
-                claims
-                    .get("client_path_coverage")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or("unknown")
-            ),
-            csv_escape(
-                claims
-                    .get("zk_evidence_label")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or("unknown")
-            )
+            csv_escape(&manifest.run.scenario),
+            csv_escape(&manifest.run.profile),
+            csv_escape(&manifest.run.artifact_mode),
+            csv_escape(&manifest.run.chain_backend),
+            csv_escape(&manifest.run.event_source),
+            csv_escape(&manifest.run.tx_source),
+            csv_escape(&manifest.run.prover_mode),
+            csv_escape(&manifest.run.verifier_mode),
+            csv_escape(&manifest.run.proof_backend),
+            csv_escape(manifest.run.calibration_model.as_deref().unwrap_or("")),
+            csv_escape(manifest.run.calibration_source.as_deref().unwrap_or("")),
+            csv_escape(manifest.run.proof_corpus_hash.as_deref().unwrap_or("")),
+            manifest
+                .run
+                .proof_corpus_size
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+            csv_escape(manifest.run.proof_corpus_sampling.as_deref().unwrap_or("")),
+            csv_escape(manifest.run.proof_corpus_binding.as_deref().unwrap_or("")),
+            csv_escape(&claim_label(claims, "builder_surface")),
+            csv_escape(&claim_label(claims, "client_path_coverage")),
+            csv_escape(&claim_label(claims, "chain_evidence_label")),
+            csv_escape(&claim_label(claims, "zk_evidence_label")),
+            csv_escape(&claim_array_json(claims, "unsupported_claims")),
+            csv_escape(&claim_array_json(claims, "limitations")),
+            csv_escape(&validation_status(validation)),
+            aggregate_row_paper_usable(row)
         )?;
     }
     Ok(())
@@ -8727,12 +8745,12 @@ fn write_paper_figure_inputs(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut file = BufWriter::new(File::create(path)?);
     file.write_all(
-        b"figure_input,run_id,scenario,profile,artifact_mode,chain_backend,event_source,tx_source,prover_mode,verifier_mode,proof_backend,calibration_model,proof_corpus_hash,proof_corpus_binding,chain_evidence_label,zk_evidence_label,validation_status,paper_usable,artifact_status,source_plot,path\n",
+        b"figure_input,run_id,scenario,profile,artifact_mode,chain_backend,event_source,tx_source,prover_mode,verifier_mode,proof_backend,calibration_model,calibration_source,proof_corpus_hash,proof_corpus_size,proof_corpus_sampling,proof_corpus_binding,chain_evidence_label,zk_evidence_label,validation_status,paper_usable,artifact_status,source_plot,path\n",
     )?;
     for input in figure_inputs {
         writeln!(
             file,
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             csv_escape(&input.figure_input),
             csv_escape(&input.run_id),
             csv_escape(&input.scenario),
@@ -8745,7 +8763,13 @@ fn write_paper_figure_inputs(
             csv_escape(&input.verifier_mode),
             csv_escape(&input.proof_backend),
             csv_escape(input.calibration_model.as_deref().unwrap_or("")),
+            csv_escape(input.calibration_source.as_deref().unwrap_or("")),
             csv_escape(input.proof_corpus_hash.as_deref().unwrap_or("")),
+            input
+                .proof_corpus_size
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+            csv_escape(input.proof_corpus_sampling.as_deref().unwrap_or("")),
             csv_escape(input.proof_corpus_binding.as_deref().unwrap_or("")),
             csv_escape(&input.chain_evidence_label),
             csv_escape(&input.zk_evidence_label),
@@ -8857,7 +8881,10 @@ fn figure_bundle_metadata_header() -> Vec<String> {
         "verifier_mode",
         "proof_backend",
         "calibration_model",
+        "calibration_source",
         "proof_corpus_hash",
+        "proof_corpus_size",
+        "proof_corpus_sampling",
         "proof_corpus_binding",
         "chain_evidence_label",
         "zk_evidence_label",
@@ -8886,7 +8913,13 @@ fn figure_bundle_metadata_row(input: &PaperPackageFigureInput) -> Vec<String> {
         input.verifier_mode.clone(),
         input.proof_backend.clone(),
         input.calibration_model.clone().unwrap_or_default(),
+        input.calibration_source.clone().unwrap_or_default(),
         input.proof_corpus_hash.clone().unwrap_or_default(),
+        input
+            .proof_corpus_size
+            .map(|value| value.to_string())
+            .unwrap_or_default(),
+        input.proof_corpus_sampling.clone().unwrap_or_default(),
         input.proof_corpus_binding.clone().unwrap_or_default(),
         input.chain_evidence_label.clone(),
         input.zk_evidence_label.clone(),
@@ -9034,6 +9067,10 @@ fn claim_array(claims: &serde_json::Value, name: &str) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+fn claim_array_json(claims: &serde_json::Value, name: &str) -> String {
+    serde_json::to_string(&claim_array(claims, name)).unwrap_or_else(|_| "[]".into())
 }
 
 fn path_string(path: &Path) -> String {
@@ -12506,13 +12543,24 @@ mod tests {
 
         let figures_csv = fs::read_to_string(out.join("figures.csv")).unwrap();
         assert!(figures_csv.contains(
-            "calibration_model,proof_corpus_hash,proof_corpus_binding,chain_evidence_label,zk_evidence_label"
+            "calibration_model,calibration_source,proof_corpus_hash,proof_corpus_size,proof_corpus_sampling,proof_corpus_binding,chain_evidence_label,zk_evidence_label"
         ));
         assert!(figures_csv.contains("counts,agg-run,verifier-calibration,evaluation"));
         assert!(figures_csv.contains("fixture-or-reference-only,pass,true,pass,plots/counts.csv"));
+        let claims_csv = fs::read_to_string(out.join("claims.csv")).unwrap();
+        assert!(claims_csv.contains(
+            "run_id,scenario,profile,artifact_mode,chain_backend,event_source,tx_source,prover_mode,verifier_mode,proof_backend,calibration_model,calibration_source,proof_corpus_hash,proof_corpus_size,proof_corpus_sampling,proof_corpus_binding,builder_surface,client_path_coverage,chain_evidence_label,zk_evidence_label,unsupported_claims,limitations,validation_status,paper_usable"
+        ));
+        assert!(claims_csv.contains("agg-run,verifier-calibration,evaluation"));
+        assert!(claims_csv.contains(
+            "encrypted-candidate-public-metadata-only,real-client-prepare-path,local-synthetic,fixture-or-reference-only"
+        ));
+        assert!(claims_csv.contains(
+            "\"[\"\"fixture/native proof evidence is not zero-knowledge proving evidence\"\"]\",pass,true"
+        ));
         let counts_bundle = fs::read_to_string(out.join("figures").join("counts.csv")).unwrap();
         assert!(counts_bundle.contains(
-            "figure_input,run_id,scenario,profile,artifact_mode,chain_backend,event_source,tx_source,prover_mode,verifier_mode,proof_backend,calibration_model,proof_corpus_hash,proof_corpus_binding,chain_evidence_label,zk_evidence_label,validation_status,paper_usable,artifact_status,source_plot,source_path,name,value"
+            "figure_input,run_id,scenario,profile,artifact_mode,chain_backend,event_source,tx_source,prover_mode,verifier_mode,proof_backend,calibration_model,calibration_source,proof_corpus_hash,proof_corpus_size,proof_corpus_sampling,proof_corpus_binding,chain_evidence_label,zk_evidence_label,validation_status,paper_usable,artifact_status,source_plot,source_path,name,value"
         ));
         assert!(
             counts_bundle.contains("fixture-or-reference-only,pass,true,pass,plots/counts.csv")

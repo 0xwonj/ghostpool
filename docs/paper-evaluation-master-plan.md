@@ -107,7 +107,12 @@ The harness is organized as a five-stage evidence pipeline:
    paper-claim gate and requires the E10 Reth prepare tier to include real SP1
    compressed proof evidence.
 5. The paper consumes only validation-passing, paper-usable figure inputs whose
-   claim labels match the evidence class.
+   claim labels match the evidence class. The standalone `claims.csv`,
+   `figures.csv`, and generated figure bundles carry the same evidence-mode
+   context used for admission: chain backend/source, prover and verifier modes,
+   proof backend, calibration model/source, proof-corpus hash/size/sampling,
+   proof-corpus binding, chain-evidence label, ZK-evidence label, unsupported
+   claims, and limitations where applicable.
 
 This architecture is intentionally conservative. Local synthetic evidence can
 support actor-boundary and scaling claims, calibrated verifier evidence can

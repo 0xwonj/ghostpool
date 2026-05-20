@@ -698,7 +698,14 @@ that must stay outside final paper claims until the matching evidence exists.
   package gate for the selected admission mode; for paper claims it must be run
   as `aggregate --suite --paper-admission strict --require-complete-suite`. It
   leaves `paper-package.json` and the blocker summary behind for diagnosis, then
-  fails unless the suite summary is complete. The latest local clean package at
+  fails unless the suite summary is complete. Paper-facing CSV outputs preserve
+  the evidence-mode context that prevents fixture, calibrated,
+  proof-corpus-replay, SP1, and Reth/operator rows from being mistaken for one
+  another: `claims.csv`, `figures.csv`, and figure bundle metadata include chain
+  source, proof modes, proof backend, calibration model/source, proof-corpus
+  hash/size/sampling/binding, chain-evidence label, ZK-evidence label,
+  unsupported claims, and limitations as appropriate. The latest local clean
+  package at
   `target/eval/combined-e1-e9-plus-e5-28ee3c9-20260520/aggregate-f07fcfc`
   reaches 9/10 paper-usable experiments, and the required-suite gate fails only
   on E10. The top-level `preset suite` command now plans the full suite and final
