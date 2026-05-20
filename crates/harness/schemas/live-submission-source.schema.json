@@ -6,6 +6,22 @@
       "minimum": 0,
       "type": "integer"
     },
+    "capture_end_block": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "capture_end_block_hash": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "capture_start_block": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "capture_start_block_hash": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
     "captured_at_unix_ms": {
       "minimum": 1,
       "type": "integer"
@@ -45,6 +61,10 @@
       "const": "aggregate",
       "type": "string"
     },
+    "reth_database_fingerprint": {
+      "minLength": 1,
+      "type": "string"
+    },
     "reth_node_label": {
       "minLength": 1,
       "type": "string"
@@ -54,24 +74,19 @@
       "type": "string"
     },
     "source_command_hash": {
-      "anyOf": [
-        {
-          "pattern": "^0x[0-9a-fA-F]+$",
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ]
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
     },
     "source_commit": {
-      "type": [
-        "string",
-        "null"
-      ]
+      "minLength": 1,
+      "type": "string"
     },
     "source_kind": {
       "const": "operator-reth-live-submit",
+      "type": "string"
+    },
+    "submission_endpoint_fingerprint": {
+      "minLength": 1,
       "type": "string"
     },
     "submission_transport": {
@@ -85,6 +100,10 @@
     "witness_provider_label": {
       "minLength": 1,
       "type": "string"
+    },
+    "witness_rpc_fingerprint": {
+      "minLength": 1,
+      "type": "string"
     }
   },
   "required": [
@@ -94,6 +113,15 @@
     "event_source",
     "tx_source",
     "sidecar_run_id",
+    "source_commit",
+    "source_command_hash",
+    "reth_database_fingerprint",
+    "witness_rpc_fingerprint",
+    "submission_endpoint_fingerprint",
+    "capture_start_block",
+    "capture_start_block_hash",
+    "capture_end_block",
+    "capture_end_block_hash",
     "captured_at_unix_ms",
     "capture_duration_ms",
     "reth_node_label",

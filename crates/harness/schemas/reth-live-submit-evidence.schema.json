@@ -20,6 +20,20 @@
           "minimum": 0,
           "type": "integer"
         },
+        "capture_end_block": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "capture_end_block_hash": {
+          "$ref": "#/$defs/hex"
+        },
+        "capture_start_block": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "capture_start_block_hash": {
+          "$ref": "#/$defs/hex"
+        },
         "captured_at_unix_ms": {
           "minimum": 1,
           "type": "integer"
@@ -62,6 +76,9 @@
           "const": "aggregate",
           "type": "string"
         },
+        "reth_database_fingerprint": {
+          "$ref": "#/$defs/nonemptyString"
+        },
         "reth_node_label": {
           "$ref": "#/$defs/nonemptyString"
         },
@@ -69,30 +86,26 @@
           "$ref": "#/$defs/nonemptyString"
         },
         "source_command_hash": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/hex"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "#/$defs/hex"
         },
         "source_commit": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "$ref": "#/$defs/nonemptyString"
         },
         "source_kind": {
           "const": "operator-reth-live-submit",
           "type": "string"
+        },
+        "submission_endpoint_fingerprint": {
+          "$ref": "#/$defs/nonemptyString"
         },
         "submission_transport": {
           "const": "live-sidecar",
           "type": "string"
         },
         "tx_source": {
+          "$ref": "#/$defs/nonemptyString"
+        },
+        "witness_rpc_fingerprint": {
           "$ref": "#/$defs/nonemptyString"
         },
         "witness_provider_label": {
@@ -106,6 +119,15 @@
         "event_source",
         "tx_source",
         "sidecar_run_id",
+        "source_commit",
+        "source_command_hash",
+        "reth_database_fingerprint",
+        "witness_rpc_fingerprint",
+        "submission_endpoint_fingerprint",
+        "capture_start_block",
+        "capture_start_block_hash",
+        "capture_end_block",
+        "capture_end_block_hash",
         "captured_at_unix_ms",
         "capture_duration_ms",
         "reth_node_label",

@@ -888,12 +888,24 @@ pub struct RethLiveSubmitSourceRecord {
     pub tx_source: String,
     /// Operator-side run ID.
     pub sidecar_run_id: String,
-    /// Optional operator-side code revision.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_commit: Option<String>,
-    /// Optional hash of the operator-side command/config.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_command_hash: Option<String>,
+    /// Operator-side code revision.
+    pub source_commit: String,
+    /// Hash of the operator-side command/config.
+    pub source_command_hash: B256,
+    /// Operator-supplied Reth database/node fingerprint.
+    pub reth_database_fingerprint: String,
+    /// Operator-supplied witness RPC endpoint fingerprint.
+    pub witness_rpc_fingerprint: String,
+    /// Operator-supplied submission endpoint fingerprint.
+    pub submission_endpoint_fingerprint: String,
+    /// First canonical block captured by the operator source.
+    pub capture_start_block: u64,
+    /// Hash of the first captured canonical block.
+    pub capture_start_block_hash: B256,
+    /// Last canonical block captured by the operator source.
+    pub capture_end_block: u64,
+    /// Hash of the last captured canonical block.
+    pub capture_end_block_hash: B256,
     /// Capture timestamp in milliseconds since Unix epoch.
     pub captured_at_unix_ms: u128,
     /// Capture duration in milliseconds.
@@ -5961,6 +5973,36 @@ fn validate_reth_live_submit_source(
     if source.sidecar_run_id.trim().is_empty() {
         violations.push("reth-live-submit source sidecar_run_id must be nonempty".into());
     }
+    if source.source_commit.trim().is_empty() {
+        violations.push("reth-live-submit source source_commit must be nonempty".into());
+    }
+    if source.reth_database_fingerprint.trim().is_empty() {
+        violations
+            .push("reth-live-submit source reth_database_fingerprint must be nonempty".into());
+    }
+    if source.witness_rpc_fingerprint.trim().is_empty() {
+        violations.push("reth-live-submit source witness_rpc_fingerprint must be nonempty".into());
+    }
+    if source.submission_endpoint_fingerprint.trim().is_empty() {
+        violations.push(
+            "reth-live-submit source submission_endpoint_fingerprint must be nonempty".into(),
+        );
+    }
+    if source.capture_start_block > source.capture_end_block {
+        violations.push(format!(
+            "reth-live-submit source capture_start_block {} exceeds capture_end_block {}",
+            source.capture_start_block, source.capture_end_block
+        ));
+    }
+    if source.source_command_hash == B256::ZERO
+        || source.capture_start_block_hash == B256::ZERO
+        || source.capture_end_block_hash == B256::ZERO
+    {
+        violations.push(
+            "reth-live-submit source command and capture block hashes must be nonzero".into(),
+        );
+    }
+    validate_reth_live_submit_source_event_range(source, records, violations);
     if source.captured_at_unix_ms == 0 {
         violations.push("reth-live-submit source captured_at_unix_ms must be positive".into());
     }
@@ -6011,6 +6053,49 @@ fn validate_reth_live_submit_source(
             "reth-live-submit source must attest confirmed_nullifier_events matching manifest capabilities"
                 .into(),
         );
+    }
+}
+
+fn validate_reth_live_submit_source_event_range(
+    source: &RethLiveSubmitSourceRecord,
+    records: &LifecycleRecords,
+    violations: &mut Vec<String>,
+) {
+    let mut reth_events = records
+        .events
+        .iter()
+        .filter(|event| event.event_kind == "new-block" && event.source == "reth")
+        .collect::<Vec<_>>();
+    reth_events.sort_by_key(|event| event.block_number);
+    let Some(first) = reth_events.first() else {
+        violations.push(
+            "reth-live-submit source capture range requires at least one Reth new-block event"
+                .into(),
+        );
+        return;
+    };
+    let last = reth_events.last().expect("first event exists");
+    if source.capture_start_block != first.block_number
+        || source.capture_start_block_hash != first.block_hash
+    {
+        violations.push(format!(
+            "reth-live-submit source capture start ({}, {}) does not match first Reth event ({}, {})",
+            source.capture_start_block,
+            source.capture_start_block_hash,
+            first.block_number,
+            first.block_hash
+        ));
+    }
+    if source.capture_end_block != last.block_number
+        || source.capture_end_block_hash != last.block_hash
+    {
+        violations.push(format!(
+            "reth-live-submit source capture end ({}, {}) does not match last Reth event ({}, {})",
+            source.capture_end_block,
+            source.capture_end_block_hash,
+            last.block_number,
+            last.block_hash
+        ));
     }
 }
 
@@ -6281,6 +6366,15 @@ const RETH_LIVE_SUBMIT_SOURCE_REQUIRED: &[&str] = &[
     "event_source",
     "tx_source",
     "sidecar_run_id",
+    "source_commit",
+    "source_command_hash",
+    "reth_database_fingerprint",
+    "witness_rpc_fingerprint",
+    "submission_endpoint_fingerprint",
+    "capture_start_block",
+    "capture_start_block_hash",
+    "capture_end_block",
+    "capture_end_block_hash",
     "captured_at_unix_ms",
     "capture_duration_ms",
     "reth_node_label",
@@ -8804,7 +8898,11 @@ fn schema_properties(path: &str) -> Option<serde_json::Value> {
             "tx_source": string()
         })),
         "evidence/live_submission_source.json" => Some(serde_json::json!({
+            "capture_end_block": integer(),
+            "capture_end_block_hash": hex_string(),
             "capture_duration_ms": integer(),
+            "capture_start_block": integer(),
+            "capture_start_block_hash": hex_string(),
             "captured_at_unix_ms": positive_integer(),
             "chain_id": integer(),
             "confirmation_observer": { "const": "confirmed-nullifier-event", "type": "string" },
@@ -8815,14 +8913,17 @@ fn schema_properties(path: &str) -> Option<serde_json::Value> {
             "live_submission_transport": boolean(),
             "operator_notes": string_or_null(),
             "privacy_class": { "const": "aggregate", "type": "string" },
+            "reth_database_fingerprint": nonempty_string(),
             "reth_node_label": nonempty_string(),
             "sidecar_run_id": nonempty_string(),
-            "source_command_hash": hex_string_or_null(),
-            "source_commit": string_or_null(),
+            "source_command_hash": hex_string(),
+            "source_commit": nonempty_string(),
             "source_kind": { "const": "operator-reth-live-submit", "type": "string" },
+            "submission_endpoint_fingerprint": nonempty_string(),
             "submission_transport": { "const": "live-sidecar", "type": "string" },
             "tx_source": nonempty_string(),
-            "witness_provider_label": nonempty_string()
+            "witness_provider_label": nonempty_string(),
+            "witness_rpc_fingerprint": nonempty_string()
         })),
         "evidence/events.jsonl" => Some(serde_json::json!({
             "base_fee_per_gas": hex_string(),
@@ -10720,8 +10821,15 @@ mod tests {
             event_source: run.event_source.clone(),
             tx_source: run.tx_source.clone(),
             sidecar_run_id: "operator-e10-live-submit-test".into(),
-            source_commit: Some("test-sidecar-commit".into()),
-            source_command_hash: None,
+            source_commit: "test-sidecar-commit".into(),
+            source_command_hash: B256::repeat_byte(0x60),
+            reth_database_fingerprint: "reth-db:test-fingerprint".into(),
+            witness_rpc_fingerprint: "witness-rpc:test-fingerprint".into(),
+            submission_endpoint_fingerprint: "submission:test-fingerprint".into(),
+            capture_start_block: block_number,
+            capture_start_block_hash: block_hash,
+            capture_end_block: block_number,
+            capture_end_block_hash: block_hash,
             captured_at_unix_ms: 1,
             capture_duration_ms: 1,
             reth_node_label: "test-reth-node".into(),
@@ -10769,6 +10877,54 @@ mod tests {
         assert!(report.paper_usable);
         assert_eq!(report.count_reconciliation.submitted, 1);
         assert_eq!(claims.chain_evidence_label, "reth-live-submit");
+
+        let mut drifted_source_records = records.clone();
+        drifted_source_records
+            .live_submission_source
+            .as_mut()
+            .unwrap()
+            .capture_end_block += 1;
+        let drifted_metrics = build_metrics(&manifest.run, &summary, &drifted_source_records);
+        let drifted_claims = structured_claims(&manifest.run, &drifted_source_records);
+        let drifted_report = validate_bundle_with_summary(
+            &manifest,
+            Some(&summary),
+            &drifted_source_records,
+            &drifted_metrics,
+            &drifted_claims,
+            Vec::new(),
+        );
+        let consistency = drifted_report
+            .gates
+            .iter()
+            .find(|gate| gate.gate == "consistency")
+            .unwrap();
+        assert_eq!(consistency.status, ValidationStatus::Fail);
+        assert!(consistency.details.contains("capture end"));
+
+        let mut zero_hash_source_records = records.clone();
+        zero_hash_source_records
+            .live_submission_source
+            .as_mut()
+            .unwrap()
+            .source_command_hash = B256::ZERO;
+        let zero_hash_metrics = build_metrics(&manifest.run, &summary, &zero_hash_source_records);
+        let zero_hash_claims = structured_claims(&manifest.run, &zero_hash_source_records);
+        let zero_hash_report = validate_bundle_with_summary(
+            &manifest,
+            Some(&summary),
+            &zero_hash_source_records,
+            &zero_hash_metrics,
+            &zero_hash_claims,
+            Vec::new(),
+        );
+        let consistency = zero_hash_report
+            .gates
+            .iter()
+            .find(|gate| gate.gate == "consistency")
+            .unwrap();
+        assert_eq!(consistency.status, ValidationStatus::Fail);
+        assert!(consistency.details.contains("must be nonzero"));
 
         let mut missing_source_records = records;
         missing_source_records.live_submission_source = None;

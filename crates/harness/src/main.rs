@@ -3060,12 +3060,31 @@ fn validate_reth_live_submit_source_input(
     }
     if source.tx_source.trim().is_empty()
         || source.sidecar_run_id.trim().is_empty()
+        || source.source_commit.trim().is_empty()
+        || source.reth_database_fingerprint.trim().is_empty()
+        || source.witness_rpc_fingerprint.trim().is_empty()
+        || source.submission_endpoint_fingerprint.trim().is_empty()
         || source.reth_node_label.trim().is_empty()
         || source.witness_provider_label.trim().is_empty()
     {
         return Err(
-            "reth live submit source must include nonempty tx_source, sidecar_run_id, reth_node_label, and witness_provider_label"
+            "reth live submit source must include nonempty tx_source, sidecar_run_id, source_commit, reth_database_fingerprint, witness_rpc_fingerprint, submission_endpoint_fingerprint, reth_node_label, and witness_provider_label"
                 .into(),
+        );
+    }
+    if source.capture_start_block > source.capture_end_block {
+        return Err(format!(
+            "reth live submit source capture_start_block {} exceeds capture_end_block {}",
+            source.capture_start_block, source.capture_end_block
+        )
+        .into());
+    }
+    if source.source_command_hash == B256::ZERO
+        || source.capture_start_block_hash == B256::ZERO
+        || source.capture_end_block_hash == B256::ZERO
+    {
+        return Err(
+            "reth live submit source command and capture block hashes must be nonzero".into(),
         );
     }
     if source.captured_at_unix_ms == 0 {
@@ -3294,7 +3313,52 @@ fn read_reth_live_submit_evidence_input(
     if users.is_empty() {
         return Err("reth live submit evidence must include at least one manifest user".into());
     }
+    validate_reth_live_submit_source_event_range(source, &evidence.records.events)?;
     Ok(evidence)
+}
+
+#[cfg(feature = "reth")]
+fn validate_reth_live_submit_source_event_range(
+    source: &RethLiveSubmitSourceRecord,
+    events: &[ChainEventRecord],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut reth_events = events
+        .iter()
+        .filter(|event| event.event_kind == "new-block" && event.source == "reth")
+        .collect::<Vec<_>>();
+    reth_events.sort_by_key(|event| event.block_number);
+    let Some(first) = reth_events.first() else {
+        return Err(
+            "reth live submit source capture range requires at least one Reth new-block event"
+                .into(),
+        );
+    };
+    let last = reth_events.last().expect("first event exists");
+    if source.capture_start_block != first.block_number
+        || source.capture_start_block_hash != first.block_hash
+    {
+        return Err(format!(
+            "reth live submit source capture start ({}, {}) does not match first Reth event ({}, {})",
+            source.capture_start_block,
+            source.capture_start_block_hash,
+            first.block_number,
+            first.block_hash
+        )
+        .into());
+    }
+    if source.capture_end_block != last.block_number
+        || source.capture_end_block_hash != last.block_hash
+    {
+        return Err(format!(
+            "reth live submit source capture end ({}, {}) does not match last Reth event ({}, {})",
+            source.capture_end_block,
+            source.capture_end_block_hash,
+            last.block_number,
+            last.block_hash
+        )
+        .into());
+    }
+    Ok(())
 }
 
 #[cfg(feature = "reth")]
@@ -9252,6 +9316,15 @@ mod tests {
                 "event_source": "reth-live",
                 "tx_source": "operator-sidecar",
                 "sidecar_run_id": "operator-sidecar-test",
+                "source_commit": "operator-sidecar-test-commit",
+                "source_command_hash": "0x1111111111111111111111111111111111111111111111111111111111111111",
+                "reth_database_fingerprint": "reth-db:test-fingerprint",
+                "witness_rpc_fingerprint": "witness-rpc:test-fingerprint",
+                "submission_endpoint_fingerprint": "submission:test-fingerprint",
+                "capture_start_block": 1,
+                "capture_start_block_hash": "0x2222222222222222222222222222222222222222222222222222222222222222",
+                "capture_end_block": 1,
+                "capture_end_block_hash": "0x2222222222222222222222222222222222222222222222222222222222222222",
                 "captured_at_unix_ms": 1,
                 "capture_duration_ms": 1,
                 "reth_node_label": "reth-devnet",
@@ -9325,6 +9398,28 @@ mod tests {
         .unwrap_err();
         assert!(err.contains("external draft-2020-12 schema validation failed"));
         assert!(err.contains("unknown_lifecycle_file"));
+    }
+
+    #[cfg(feature = "reth")]
+    #[test]
+    fn reth_live_submit_input_schema_requires_source_provenance() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("operator-evidence.json");
+        let mut evidence = minimal_reth_live_submit_schema_value();
+        evidence["source"]
+            .as_object_mut()
+            .unwrap()
+            .remove("source_commit");
+        write_json(&path, &evidence).unwrap();
+
+        let err = validate_json_file_against_schema_text(
+            "reth-live-submit-evidence.schema.json",
+            RETH_LIVE_SUBMIT_EVIDENCE_INPUT_SCHEMA,
+            &path,
+        )
+        .unwrap_err();
+        assert!(err.contains("external draft-2020-12 schema validation failed"));
+        assert!(err.contains("source_commit"));
     }
 
     #[cfg(feature = "reth")]
