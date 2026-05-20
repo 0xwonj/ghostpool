@@ -246,6 +246,23 @@ else
     "one or more E10 preflight scripts do not call measure signing-scalar --check"
 fi
 
+if grep -q 'GHOSTPOOL_WITNESS_RPC.probe' "scripts/e10_readiness_report.sh" \
+  && grep -q 'eth_chainId' "scripts/e10_readiness_report.sh" \
+  && grep -q 'eth_blockNumber' "scripts/e10_readiness_report.sh" \
+  && grep -q 'require_witness_rpc_probe' "scripts/e10_operator_run.sh"; then
+  add_check "e10_witness_rpc_probe_gate" \
+    "E10 witness RPC readiness must prove the configured endpoint responds before long E10 commands." \
+    "scripts/e10_readiness_report.sh" \
+    "pass" \
+    "readiness and operator preflight probe eth_chainId and eth_blockNumber instead of trusting a configured URL"
+else
+  add_check "e10_witness_rpc_probe_gate" \
+    "E10 witness RPC readiness must prove the configured endpoint responds before long E10 commands." \
+    "scripts/e10_readiness_report.sh" \
+    "fail" \
+    "witness RPC readiness still appears to trust URL presence without an active JSON-RPC probe"
+fi
+
 if grep -q 'capture end block must be a confirmed-nullifier Reth event' "crates/harness/src/main.rs" \
   && grep -q 'capture end block must be a confirmed-nullifier Reth event' "crates/harness/src/artifact.rs"; then
   add_check "e10_live_submit_confirmed_capture_end_gate" \
@@ -446,6 +463,7 @@ if [[ -f "${readiness_report}" ]] && jq_available; then
       | select(. as $id | [
           "GHOSTPOOL_RETH_DB",
           "GHOSTPOOL_WITNESS_RPC",
+          "GHOSTPOOL_WITNESS_RPC.probe",
           "GHOSTPOOL_E10_SIGNING_SCALAR",
           "GHOSTPOOL_SP1_ELF",
           "GHOSTPOOL_LIVE_SUBMIT_EVIDENCE"

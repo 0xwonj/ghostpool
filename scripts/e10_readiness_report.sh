@@ -17,6 +17,8 @@ Options:
   --allow-missing-live-submit     Do not fail when GHOSTPOOL_LIVE_SUBMIT_EVIDENCE
                                   is absent. Useful before the operator has
                                   produced the live-submit JSON.
+  --rpc-timeout <sec>             curl timeout for the witness RPC probe.
+                                  Default: 2.
   -h, --help                      Show this help.
 
 The report does not fabricate evidence. It only checks local readiness for the
@@ -26,13 +28,16 @@ datadir root or the mdbx.dat file itself. When that marker exists and the
 chain/range inputs are valid, the report also runs ghostpool-harness
 measure reth-db-check so marker-only or unreadable canonical-header databases
 remain blocked. If GHOSTPOOL_SP1_ELF is unset, the report uses
-target/sp1/ghostpool-sp1-leaf as the default SP1 leaf ELF path.
+target/sp1/ghostpool-sp1-leaf as the default SP1 leaf ELF path. A configured
+witness RPC endpoint is probed with eth_chainId and eth_blockNumber so a dead
+endpoint cannot pass readiness by shape alone.
 USAGE
 }
 
 suite_root="${GHOSTPOOL_E10_SUITE_ROOT:-}"
 out=""
 allow_missing_live_submit=0
+rpc_timeout=2
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -48,6 +53,14 @@ while [[ $# -gt 0 ]]; do
       allow_missing_live_submit=1
       shift
       ;;
+    --rpc-timeout)
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "--rpc-timeout requires a value" >&2
+        exit 2
+      fi
+      rpc_timeout="${2:-}"
+      shift 2
+      ;;
     -h|--help)
       usage
       exit 0
@@ -59,6 +72,11 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+if [[ ! "${rpc_timeout}" =~ ^[0-9]+$ || "${rpc_timeout}" == "0" ]]; then
+  echo "--rpc-timeout must be a positive integer: ${rpc_timeout}" >&2
+  exit 2
+fi
 
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 generated_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -139,9 +157,44 @@ jq_available() {
   command -v jq >/dev/null 2>&1
 }
 
+tool_available() {
+  command -v "$1" >/dev/null 2>&1
+}
+
 last_nonempty_line() {
   local value="$1"
   printf '%s\n' "${value}" | sed '/^[[:space:]]*$/d' | tail -n 1
+}
+
+probe_witness_rpc() {
+  local endpoint="$1"
+  local timeout="$2"
+  local chain_response
+  local block_response
+  local chain_id_result
+  local block_number_result
+
+  if ! tool_available curl; then
+    printf 'fail|curl is unavailable'
+    return
+  fi
+  if ! jq_available; then
+    printf 'fail|jq is unavailable for witness RPC response parsing'
+    return
+  fi
+
+  chain_response="$(curl -sS --max-time "${timeout}" -H 'content-type: application/json' --data '{"jsonrpc":"2.0","method":"eth_chainId","params":[],"id":1}' "${endpoint}" 2>/dev/null || true)"
+  block_response="$(curl -sS --max-time "${timeout}" -H 'content-type: application/json' --data '{"jsonrpc":"2.0","method":"eth_blockNumber","params":[],"id":2}' "${endpoint}" 2>/dev/null || true)"
+  chain_id_result="$(jq -r '.result // empty' <<<"${chain_response}" 2>/dev/null || true)"
+  block_number_result="$(jq -r '.result // empty' <<<"${block_response}" 2>/dev/null || true)"
+
+  if [[ "${chain_id_result}" =~ ^0x[0-9a-fA-F]+$ && "${block_number_result}" =~ ^0x[0-9a-fA-F]+$ ]]; then
+    printf 'pass|eth_chainId=%s eth_blockNumber=%s' "${chain_id_result}" "${block_number_result}"
+  elif [[ -z "${chain_response}" && -z "${block_response}" ]]; then
+    printf 'fail|RPC probe returned no data'
+  else
+    printf 'fail|RPC responded without hex result fields'
+  fi
 }
 
 if [[ -z "${suite_root}" ]]; then
@@ -213,6 +266,10 @@ if [[ -z "${GHOSTPOOL_WITNESS_RPC:-}" ]]; then
   add_check "GHOSTPOOL_WITNESS_RPC" "fail" "missing JSON-RPC endpoint serving EIP-1898 eth_getProof"
 else
   add_check "GHOSTPOOL_WITNESS_RPC" "pass" "endpoint configured"
+  witness_rpc_probe="$(probe_witness_rpc "${GHOSTPOOL_WITNESS_RPC}" "${rpc_timeout}")"
+  witness_rpc_probe_status="${witness_rpc_probe%%|*}"
+  witness_rpc_probe_detail="${witness_rpc_probe#*|}"
+  add_check "GHOSTPOOL_WITNESS_RPC.probe" "${witness_rpc_probe_status}" "${witness_rpc_probe_detail}"
 fi
 
 if [[ -z "${GHOSTPOOL_E10_SIGNING_SCALAR:-}" ]]; then

@@ -6,7 +6,7 @@ usage() {
 Run the E10 operator/Reth evidence workflow.
 
 Usage:
-  scripts/e10_operator_run.sh [--preflight-only]
+  scripts/e10_operator_run.sh [--preflight-only] [--rpc-timeout <sec>]
 
 Required environment:
   GHOSTPOOL_RETH_DB                  Read-only Reth MDBX database directory containing mdbx.dat.
@@ -27,6 +27,12 @@ Optional environment:
   GHOSTPOOL_E10_SUITE_ROOT          Existing E1-E9/E10 suite root to receive E10 outputs and aggregate.
   GHOSTPOOL_E10_SUITE_OUT           Strict aggregate output path.
 
+Options:
+  --preflight-only                  Check environment, Reth DB canonical-header access, witness RPC,
+                                      and live-submit evidence contract, then exit.
+  --rpc-timeout <sec>               curl timeout for the witness RPC probe. Default: 2.
+  -h, --help                        Show this help.
+
 The script does not fabricate E10 live-submit evidence. If
 GHOSTPOOL_LIVE_SUBMIT_EVIDENCE is absent, it still produces the canonical-header
 and SP1 prepare-only bundles, then stops before the live-submit import.
@@ -39,27 +45,35 @@ USAGE
 }
 
 preflight_only=0
-case "${1:-}" in
-  "--help"|"-h")
-    usage
-    exit 0
-    ;;
-  "--preflight-only")
-    preflight_only=1
-    shift
-    ;;
-  "")
-    ;;
-  *)
-    echo "unknown argument: ${1}" >&2
-    usage >&2
-    exit 2
-    ;;
-esac
+rpc_timeout=2
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --help|-h)
+      usage
+      exit 0
+      ;;
+    --preflight-only)
+      preflight_only=1
+      shift
+      ;;
+    --rpc-timeout)
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "--rpc-timeout requires a value" >&2
+        exit 2
+      fi
+      rpc_timeout="${2:-}"
+      shift 2
+      ;;
+    *)
+      echo "unknown argument: ${1}" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
 
-if [[ $# -ne 0 ]]; then
-  echo "unexpected extra arguments: $*" >&2
-  usage
+if [[ ! "${rpc_timeout}" =~ ^[0-9]+$ || "${rpc_timeout}" == "0" ]]; then
+  echo "--rpc-timeout must be a positive integer: ${rpc_timeout}" >&2
   exit 2
 fi
 
@@ -148,6 +162,34 @@ require_feature() {
   fi
 }
 
+require_witness_rpc_probe() {
+  local endpoint="$1"
+  local timeout="$2"
+  local chain_response
+  local block_response
+  local chain_id_result
+  local block_number_result
+
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "curl is required to preflight GHOSTPOOL_WITNESS_RPC before long E10 commands." >&2
+    exit 2
+  fi
+  if ! command -v jq >/dev/null 2>&1; then
+    echo "jq is required to parse GHOSTPOOL_WITNESS_RPC preflight responses." >&2
+    exit 2
+  fi
+
+  chain_response="$(curl -sS --max-time "${timeout}" -H 'content-type: application/json' --data '{"jsonrpc":"2.0","method":"eth_chainId","params":[],"id":1}' "${endpoint}" 2>/dev/null || true)"
+  block_response="$(curl -sS --max-time "${timeout}" -H 'content-type: application/json' --data '{"jsonrpc":"2.0","method":"eth_blockNumber","params":[],"id":2}' "${endpoint}" 2>/dev/null || true)"
+  chain_id_result="$(jq -r '.result // empty' <<<"${chain_response}" 2>/dev/null || true)"
+  block_number_result="$(jq -r '.result // empty' <<<"${block_response}" 2>/dev/null || true)"
+
+  if [[ ! "${chain_id_result}" =~ ^0x[0-9a-fA-F]+$ || ! "${block_number_result}" =~ ^0x[0-9a-fA-F]+$ ]]; then
+    echo "GHOSTPOOL_WITNESS_RPC did not return eth_chainId and eth_blockNumber hex results." >&2
+    exit 2
+  fi
+}
+
 require_env GHOSTPOOL_RETH_DB
 require_env GHOSTPOOL_WITNESS_RPC
 require_env GHOSTPOOL_E10_SIGNING_SCALAR
@@ -189,6 +231,7 @@ if [[ -n "${suite_root}" && ! -d "${suite_root}" ]]; then
   echo "GHOSTPOOL_E10_SUITE_ROOT must be an existing suite root directory: ${suite_root}" >&2
   exit 2
 fi
+require_witness_rpc_probe "${GHOSTPOOL_WITNESS_RPC}" "${rpc_timeout}"
 header_out="${root}/runs/${run_id}-header"
 prepare_out="${root}/runs/${run_id}-sp1-prepare"
 operator_dir="${root}/operator"
