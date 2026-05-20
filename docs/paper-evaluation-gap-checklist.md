@@ -643,6 +643,10 @@ that must stay outside final paper claims until the matching evidence exists.
   operator preflight rejects arbitrary existing directories before cargo
   execution and then runs the same `reth-db-check` path
   before SP1 prepare work.
+  `cargo run -q -p ghostpool-harness -- measure signing-scalar --output env`
+  generates a disposable nonzero secp256k1 scalar through the harness crypto
+  parser, and `--check <hex>` validates an externally supplied scalar before it
+  is used as `GHOSTPOOL_E10_SIGNING_SCALAR`.
   Operators may use `--allow-missing-live-submit` before the live-submit
   transcript exists, but the final E1-E10 admission check must run without that
   relaxation. A fixture/native prepare smoke remains a

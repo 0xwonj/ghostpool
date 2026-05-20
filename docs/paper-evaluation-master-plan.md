@@ -220,7 +220,11 @@ paper-evaluation flow:
   file-by-file template guidance when operator inputs are absent and rejects
   placeholder-bearing copied templates before packaging evidence. The bundle is
   metadata only and explicitly says that E10 claims still require real operator
-  evidence, strict final aggregation, and a complete audit.
+  evidence, strict final aggregation, and a complete audit. The handoff also
+  includes the checked scalar-generation command
+  `cargo run -q -p ghostpool-harness -- measure signing-scalar --output env` so
+  the disposable E10 prepare key is generated through the same scalar parser the
+  harness uses for Reth prepare.
 
 The remaining gap after the harness milestone is therefore experiment
 production, not an unresolved harness-design question: an operator must produce

@@ -38,6 +38,10 @@ requires the same real-environment variables as scripts/e10_operator_run.sh:
   GHOSTPOOL_LIVE_SUBMIT_EVIDENCE
 
 GHOSTPOOL_SP1_ELF is optional when target/sp1/ghostpool-sp1-leaf exists.
+Generate a disposable scalar with:
+
+  cargo run -q -p ghostpool-harness -- measure signing-scalar --output env
+
 Use --preflight-only --allow-missing-live-submit before the live-submit sidecar
 JSON exists. Use --prepare-only only when the Reth DB, witness RPC, signing
 scalar, and SP1 leaf ELF are available and the operator intentionally wants to

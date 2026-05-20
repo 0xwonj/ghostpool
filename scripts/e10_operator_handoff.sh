@@ -151,6 +151,8 @@ cat >"${env_template}" <<EOF
 # Source this file after replacing every placeholder.
 # GHOSTPOOL_RETH_DB must point at the MDBX database directory and must pass
 # the harness canonical-header DB-open check in scripts/e10_readiness_report.sh.
+# Generate a disposable scalar with:
+#   cargo run -q -p ghostpool-harness -- measure signing-scalar --output env
 export GHOSTPOOL_E10_SUITE_ROOT=${suite_root_shell}
 export GHOSTPOOL_E10_CHAIN_ID=${chain_id_shell}
 export GHOSTPOOL_E10_BLOCK_COUNT=${block_count_shell}
@@ -436,7 +438,9 @@ evidence, start Reth, or submit transactions.
   pass \`ghostpool-harness measure reth-db-check\` canonical-header access via
   \`scripts/e10_readiness_report.sh\`.
 - Witness JSON-RPC endpoint serving EIP-1898 \`eth_getProof\`.
-- Disposable 32-byte secp256k1 signing scalar.
+- Disposable 32-byte secp256k1 signing scalar. Generate it with
+  \`cargo run -q -p ghostpool-harness -- measure signing-scalar --output env\`,
+  and never reuse it for funded accounts or production keys.
 - SP1 leaf ELF.
 - Operator live-submit source, users, steps, events, txs, witnesses,
   replay-inputs, filtering, inclusion-candidates, and inclusions files.

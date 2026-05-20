@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufWriter, Write};
+use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -440,6 +440,9 @@ enum MeasureKind {
     /// Measure envelope serialization component sizes.
     #[command(name = "envelope-size")]
     EnvelopeSize(MeasureEnvelopeArgs),
+    /// Generate or validate a disposable E10 secp256k1 signing scalar.
+    #[command(name = "signing-scalar")]
+    SigningScalar(MeasureSigningScalarArgs),
     /// Open a Reth MDBX database and verify canonical header access.
     #[cfg(feature = "reth")]
     #[command(name = "reth-db-check")]
@@ -468,6 +471,24 @@ struct MeasureEnvelopeArgs {
     /// EVM chain ID.
     #[arg(long, default_value_t = 31337)]
     chain_id: u64,
+}
+
+#[derive(Debug, ClapArgs)]
+struct MeasureSigningScalarArgs {
+    /// Validate an existing 32-byte scalar instead of generating one.
+    #[arg(long)]
+    check: Option<String>,
+    /// Output format.
+    #[arg(long, value_enum, default_value_t = SigningScalarOutputArg::Json)]
+    output: SigningScalarOutputArg,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum SigningScalarOutputArg {
+    /// Machine-readable JSON with the scalar and derived address.
+    Json,
+    /// Shell export line for direct operator use.
+    Env,
 }
 
 #[cfg(feature = "reth")]
@@ -2990,12 +3011,18 @@ fn build_reth_live_prepare_config(
 
 #[cfg(all(feature = "reth", feature = "json-rpc"))]
 fn parse_signing_scalar_hex(raw: &str) -> Result<SigningScalar, Box<dyn std::error::Error>> {
+    parse_signing_scalar_hex_arg(raw, "--prepare-signing-scalar")
+}
+
+fn parse_signing_scalar_hex_arg(
+    raw: &str,
+    label: &str,
+) -> Result<SigningScalar, Box<dyn std::error::Error>> {
     let stripped = raw.strip_prefix("0x").unwrap_or(raw);
-    let bytes = hex::decode(stripped)
-        .map_err(|err| format!("--prepare-signing-scalar must be hex: {err}"))?;
+    let bytes = hex::decode(stripped).map_err(|err| format!("{label} must be hex: {err}"))?;
     let secret: [u8; 32] = bytes.try_into().map_err(|bytes: Vec<u8>| {
         format!(
-            "--prepare-signing-scalar must decode to exactly 32 bytes, got {}",
+            "{label} must decode to exactly 32 bytes, got {}",
             bytes.len()
         )
     })?;
@@ -5922,6 +5949,7 @@ async fn verify_calibration_corpus(
 async fn measure_command(command: MeasureCommand) -> Result<(), Box<dyn std::error::Error>> {
     match command.kind {
         MeasureKind::EnvelopeSize(args) => measure_envelope_size(args).await,
+        MeasureKind::SigningScalar(args) => measure_signing_scalar(args),
         #[cfg(feature = "reth")]
         MeasureKind::RethDbCheck(args) => measure_reth_db_check(args),
         #[cfg(feature = "reth")]
@@ -5933,6 +5961,62 @@ async fn measure_command(command: MeasureCommand) -> Result<(), Box<dyn std::err
             measure_reth_live_submit_evidence_hash(args)
         }
     }
+}
+
+fn measure_signing_scalar(
+    args: MeasureSigningScalarArgs,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (scalar, generated) = if let Some(raw) = args.check.as_deref() {
+        (parse_signing_scalar_hex_arg(raw, "--check")?, false)
+    } else {
+        (generate_disposable_signing_scalar()?, true)
+    };
+    let scalar_hex = signing_scalar_hex(&scalar);
+    let address = scalar.ethereum_address().to_string();
+
+    match args.output {
+        SigningScalarOutputArg::Json => {
+            let report = serde_json::json!({
+                "schema_version": 1,
+                "status": "pass",
+                "generated": generated,
+                "scalar": scalar_hex,
+                "ethereum_address": address,
+                "usage": "export GHOSTPOOL_E10_SIGNING_SCALAR=<scalar>",
+                "warning": "Disposable E10 operator scalar only; do not reuse for funded accounts or production keys."
+            });
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        }
+        SigningScalarOutputArg::Env => {
+            println!("export GHOSTPOOL_E10_SIGNING_SCALAR={scalar_hex}");
+            eprintln!("E10 disposable signing scalar address: {address}");
+            eprintln!("Do not reuse this scalar for funded accounts or production keys.");
+        }
+    }
+
+    Ok(())
+}
+
+fn generate_disposable_signing_scalar() -> Result<SigningScalar, Box<dyn std::error::Error>> {
+    let mut entropy = File::open("/dev/urandom").map_err(|err| {
+        format!("failed to open /dev/urandom for signing scalar generation: {err}")
+    })?;
+    loop {
+        let mut bytes = [0u8; 32];
+        entropy.read_exact(&mut bytes)?;
+        if let Ok(scalar) = SigningScalar::from_bytes(bytes) {
+            return Ok(scalar);
+        }
+    }
+}
+
+fn signing_scalar_hex(scalar: &SigningScalar) -> String {
+    let body = scalar
+        .to_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    format!("0x{body}")
 }
 
 #[cfg(feature = "reth")]
@@ -11038,6 +11122,43 @@ mod tests {
             }
             _ => panic!("expected reth db check command"),
         }
+    }
+
+    #[test]
+    fn signing_scalar_measure_command_generates_or_checks_disposable_scalar() {
+        let parsed = cli(&["measure", "signing-scalar", "--output", "env"]).unwrap();
+        match parsed.command {
+            Command::Measure(MeasureCommand {
+                kind: MeasureKind::SigningScalar(args),
+            }) => {
+                assert!(args.check.is_none());
+                assert_eq!(args.output, SigningScalarOutputArg::Env);
+            }
+            _ => panic!("expected signing-scalar measure command"),
+        }
+
+        let scalar = format!("0x{:064x}", 7);
+        let parsed = cli(&[
+            "measure",
+            "signing-scalar",
+            "--check",
+            &scalar,
+            "--output",
+            "json",
+        ])
+        .unwrap();
+        match parsed.command {
+            Command::Measure(MeasureCommand {
+                kind: MeasureKind::SigningScalar(args),
+            }) => {
+                assert_eq!(args.check.as_deref(), Some(scalar.as_str()));
+                assert_eq!(args.output, SigningScalarOutputArg::Json);
+            }
+            _ => panic!("expected signing-scalar measure command"),
+        }
+
+        assert!(parse_signing_scalar_hex_arg(&scalar, "--check").is_ok());
+        assert!(parse_signing_scalar_hex_arg(&format!("0x{:064x}", 0), "--check").is_err());
     }
 
     #[cfg(feature = "reth")]

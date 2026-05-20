@@ -266,18 +266,21 @@ if [[ -x "${handoff_pack}" && -x "${handoff_commands}" && -f "${handoff_inputs}"
   grep -q 'reth-db-check' "${handoff_readme}" || handoff_reth_gate_misses=$((handoff_reth_gate_misses + 1))
   grep -q 'canonical-header' "${handoff_env}" || handoff_reth_gate_misses=$((handoff_reth_gate_misses + 1))
   grep -q 'canonical-header' "${handoff_commands}" || handoff_reth_gate_misses=$((handoff_reth_gate_misses + 1))
-  if [[ "${handoff_required_count}" == "10" && "${handoff_missing_templates}" == "0" && "${handoff_reth_gate_misses}" == "0" ]]; then
+  handoff_scalar_helper_misses=0
+  grep -q 'measure signing-scalar' "${handoff_env}" || handoff_scalar_helper_misses=$((handoff_scalar_helper_misses + 1))
+  grep -q 'measure signing-scalar' "${handoff_readme}" || handoff_scalar_helper_misses=$((handoff_scalar_helper_misses + 1))
+  if [[ "${handoff_required_count}" == "10" && "${handoff_missing_templates}" == "0" && "${handoff_reth_gate_misses}" == "0" && "${handoff_scalar_helper_misses}" == "0" ]]; then
     add_check "e10_operator_handoff_bundle" \
       "E10 handoff must provide concrete operator inputs, templates, and claim-boundary guidance." \
       "${handoff_inputs}" \
       "pass" \
-      "handoff bundle contains ${handoff_required_count} required input templates and the Reth canonical DB-open readiness gate"
+      "handoff bundle contains ${handoff_required_count} required input templates, the Reth canonical DB-open readiness gate, and the disposable scalar generation command"
   else
     add_check "e10_operator_handoff_bundle" \
       "E10 handoff must provide concrete operator inputs, templates, and claim-boundary guidance." \
       "${handoff_inputs}" \
       "fail" \
-      "unexpected handoff state: required_inputs=${handoff_required_count}, missing_templates=${handoff_missing_templates}, missing_reth_gate_mentions=${handoff_reth_gate_misses}"
+      "unexpected handoff state: required_inputs=${handoff_required_count}, missing_templates=${handoff_missing_templates}, missing_reth_gate_mentions=${handoff_reth_gate_misses}, missing_scalar_helper_mentions=${handoff_scalar_helper_misses}"
   fi
 else
   add_check "e10_operator_handoff_bundle" \

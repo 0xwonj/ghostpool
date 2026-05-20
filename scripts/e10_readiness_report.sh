@@ -216,9 +216,9 @@ else
 fi
 
 if [[ -z "${GHOSTPOOL_E10_SIGNING_SCALAR:-}" ]]; then
-  add_check "GHOSTPOOL_E10_SIGNING_SCALAR" "fail" "missing disposable secp256k1 signing scalar"
+  add_check "GHOSTPOOL_E10_SIGNING_SCALAR" "fail" "missing disposable secp256k1 signing scalar; generate one with: cargo run -q -p ghostpool-harness -- measure signing-scalar --output env"
 elif ! is_hex_32_bytes "${GHOSTPOOL_E10_SIGNING_SCALAR}"; then
-  add_check "GHOSTPOOL_E10_SIGNING_SCALAR" "fail" "must be a 32-byte hex string"
+  add_check "GHOSTPOOL_E10_SIGNING_SCALAR" "fail" "must be a valid 32-byte hex string; validate with: cargo run -q -p ghostpool-harness -- measure signing-scalar --check <hex>"
 else
   add_check "GHOSTPOOL_E10_SIGNING_SCALAR" "pass" "32-byte hex scalar is configured"
 fi
