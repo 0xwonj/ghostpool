@@ -7817,6 +7817,7 @@ fn suite_coverage_e5_calibrated_scale(
 ) -> Vec<PaperSuiteCoverageRequirement> {
     let mut observed_modeled_queue = BTreeSet::new();
     let mut observed_proof_corpus_replay_anchor = BTreeSet::new();
+    let mut rejected_proof_corpus_replay_anchor = BTreeMap::<String, BTreeSet<String>>::new();
     for row in rows {
         let aggregate = *row;
         if !aggregate_row_paper_usable(aggregate) {
@@ -7834,20 +7835,34 @@ fn suite_coverage_e5_calibrated_scale(
         let Some(model) = aggregate.1.run.calibration_model.as_deref() else {
             continue;
         };
-        if !SUITE_REQUIRED_E5_VERIFY_WORKERS.contains(&workers)
-            || !suite_calibration_metadata_ready(aggregate, model)
-            || !suite_mempool_scale_evidence_volume_ready(aggregate, pool_size)
-        {
+        if !SUITE_REQUIRED_E5_VERIFY_WORKERS.contains(&workers) {
             continue;
         }
         let point = suite_e5_scale_point(pool_size, arrival_label, workers);
+        let mut rejection = suite_calibration_metadata_rejection(aggregate, model);
+        if rejection.is_none() && !suite_mempool_scale_evidence_volume_ready(aggregate, pool_size) {
+            rejection = Some(
+                "insufficient prepared/submitted/candidate evidence for derived arrival-rate tx count"
+                    .into(),
+            );
+        }
         match model {
             SUITE_E5_MODELED_QUEUE_MODEL => {
+                if rejection.is_some() {
+                    continue;
+                }
                 observed_modeled_queue.insert(point);
             }
             SUITE_E5_PROOF_CORPUS_REPLAY_MODEL
                 if pool_size == SUITE_E5_PROOF_CORPUS_ANCHOR_POOL_SIZE =>
             {
+                if let Some(reason) = rejection {
+                    rejected_proof_corpus_replay_anchor
+                        .entry(point)
+                        .or_default()
+                        .insert(reason);
+                    continue;
+                }
                 observed_proof_corpus_replay_anchor.insert(point);
             }
             _ => {}
@@ -7884,10 +7899,11 @@ fn suite_coverage_e5_calibrated_scale(
             expected_modeled_queue,
             observed_modeled_queue,
         ),
-        suite_required_values(
+        suite_required_values_with_rejections(
             "proof-corpus-replay 1k verifier-cost anchor matrix with validation-passing proof-corpus metadata",
             expected_proof_corpus_anchor,
             observed_proof_corpus_replay_anchor,
+            &rejected_proof_corpus_replay_anchor,
         ),
     ]
 }
@@ -8668,19 +8684,32 @@ fn suite_arrival_label(config: &HarnessStreamConfigRecord) -> Option<&'static st
     })
 }
 
+#[cfg(test)]
 fn suite_calibration_metadata_ready(row: &AggregateRow, model: &str) -> bool {
+    suite_calibration_metadata_rejection(row, model).is_none()
+}
+
+fn suite_calibration_metadata_rejection(row: &AggregateRow, model: &str) -> Option<String> {
     let manifest = &row.1;
     let Some(source) = manifest.run.calibration_source.as_deref().map(Path::new) else {
-        return false;
+        return Some("missing calibration_source".into());
     };
     match model {
         "logical-delay" | "modeled-queue" => {
-            suite_real_verifier_calibration_source(source).is_some()
+            if suite_real_verifier_calibration_source(source).is_some() {
+                None
+            } else {
+                Some(
+                    "calibration_source is not a clean validation-passing real verifier bundle"
+                        .into(),
+                )
+            }
         }
-        "proof-corpus-replay" => {
-            suite_proof_corpus_metadata_matches_source(manifest, source).unwrap_or(false)
-        }
-        _ => false,
+        "proof-corpus-replay" => match suite_proof_corpus_metadata_rejection(manifest, source) {
+            Ok(rejection) => rejection,
+            Err(err) => Some(format!("proof corpus metadata read failed: {err}")),
+        },
+        _ => Some(format!("unsupported calibration_model {model}")),
     }
 }
 
@@ -8716,12 +8745,14 @@ fn calibration_artifact_content_hash(artifact: &CalibrationArtifact) -> B256 {
     keccak256(hash_input)
 }
 
-fn suite_proof_corpus_metadata_matches_source(
+fn suite_proof_corpus_metadata_rejection(
     manifest: &HarnessManifest,
     source: &Path,
-) -> Result<bool, Box<dyn std::error::Error>> {
+) -> Result<Option<String>, Box<dyn std::error::Error>> {
     if manifest.run.proof_corpus_binding.as_deref() != Some("manifest-hash+public-input-hash") {
-        return Ok(false);
+        return Ok(Some(
+            "proof_corpus_binding is not manifest-hash+public-input-hash".into(),
+        ));
     }
     let Some(sampling_seed) = manifest
         .run
@@ -8729,61 +8760,131 @@ fn suite_proof_corpus_metadata_matches_source(
         .as_deref()
         .and_then(parse_proof_corpus_sampling_seed)
     else {
-        return Ok(false);
+        return Ok(Some(
+            "proof_corpus_sampling is missing or not deterministic-seeded-round-robin".into(),
+        ));
     };
     let Some(stream_config) = manifest.run.stream_config.as_ref() else {
-        return Ok(false);
+        return Ok(Some(
+            "missing stream_config for proof corpus seed binding".into(),
+        ));
     };
     if sampling_seed != stream_config.seed {
-        return Ok(false);
+        return Ok(Some(format!(
+            "proof corpus sampling seed {sampling_seed} does not match stream seed {}",
+            stream_config.seed
+        )));
     }
     let Some(recorded_size) = manifest.run.proof_corpus_size else {
-        return Ok(false);
+        return Ok(Some("missing proof_corpus_size".into()));
     };
     if recorded_size < SUITE_MIN_PROOF_CORPUS_SIZE {
-        return Ok(false);
+        return Ok(Some(format!(
+            "proof_corpus_size {recorded_size} is below required floor {SUITE_MIN_PROOF_CORPUS_SIZE}"
+        )));
     }
     let corpus_path = proof_corpus_path_from_calibration_source(source);
     let entries: Vec<ProofCorpusEntry> = read_jsonl(&corpus_path)?;
     if entries.len() != recorded_size {
-        return Ok(false);
+        return Ok(Some(format!(
+            "proof corpus source has {} rows but manifest records {recorded_size}",
+            entries.len()
+        )));
     }
-    if !suite_proof_corpus_entries_have_internal_binding(manifest, &entries) {
-        return Ok(false);
+    if let Some(rejection) =
+        suite_proof_corpus_entries_internal_binding_rejection(manifest, &entries)
+    {
+        return Ok(Some(rejection));
     }
     let computed_hash = proof_corpus_hash(&entries)?.to_string();
     let Some(recorded_hash) = manifest.run.proof_corpus_hash.as_deref() else {
-        return Ok(false);
+        return Ok(Some("missing proof_corpus_hash".into()));
     };
     if recorded_hash.parse::<B256>().is_err() {
-        return Ok(false);
+        return Ok(Some("proof_corpus_hash is not a B256 value".into()));
     }
-    Ok(recorded_hash == computed_hash
-        && suite_verifier_calibration_source_bundle_ready(&corpus_path, SUITE_PROOF_CORPUS_FILE))
+    if recorded_hash != computed_hash {
+        return Ok(Some(format!(
+            "proof_corpus_hash mismatch: manifest {recorded_hash}, computed {computed_hash}"
+        )));
+    }
+    if !suite_verifier_calibration_source_bundle_ready(&corpus_path, SUITE_PROOF_CORPUS_FILE) {
+        return Ok(Some(
+            "proof corpus source bundle is not clean validation-passing evidence".into(),
+        ));
+    }
+    Ok(None)
 }
 
-fn suite_proof_corpus_entries_have_internal_binding(
+fn suite_proof_corpus_entries_internal_binding_rejection(
     manifest: &HarnessManifest,
     entries: &[ProofCorpusEntry],
-) -> bool {
+) -> Option<String> {
     let Ok(suite) = resolve_commitment_suite(&manifest.run.commitment_suite_id) else {
-        return false;
+        return Some("unknown commitment_suite_id for proof corpus binding".into());
     };
-    entries.iter().enumerate().all(|(expected_index, entry)| {
-        entry.schema_version == 1
-            && entry.sample_index == expected_index
-            && entry.manifest_hash == manifest.run.proof_manifest_hash
-            && entry.public_inputs.chain_id == manifest.run.chain_id
-            && entry.public_inputs.protocol_version == manifest.run.protocol_version
-            && entry.public_input_hash == suite.leaf_public_inputs_hash(&entry.public_inputs)
-            && entry.proof_size_bytes == entry.proof.data.len()
-    })
+    for (expected_index, entry) in entries.iter().enumerate() {
+        if entry.schema_version != 1 {
+            return Some(format!(
+                "proof corpus entry {expected_index} has schema_version {}",
+                entry.schema_version
+            ));
+        }
+        if entry.sample_index != expected_index {
+            return Some(format!(
+                "proof corpus entry {expected_index} has sample_index {}",
+                entry.sample_index
+            ));
+        }
+        if entry.manifest_hash != manifest.run.proof_manifest_hash {
+            return Some(format!(
+                "proof corpus entry {expected_index} manifest_hash {} does not match run proof_manifest_hash {}",
+                entry.manifest_hash, manifest.run.proof_manifest_hash
+            ));
+        }
+        if entry.public_inputs.chain_id != manifest.run.chain_id {
+            return Some(format!(
+                "proof corpus entry {expected_index} chain_id {} does not match run chain_id {}",
+                entry.public_inputs.chain_id, manifest.run.chain_id
+            ));
+        }
+        if entry.public_inputs.protocol_version != manifest.run.protocol_version {
+            return Some(format!(
+                "proof corpus entry {expected_index} protocol_version {} does not match run protocol_version {}",
+                entry.public_inputs.protocol_version, manifest.run.protocol_version
+            ));
+        }
+        let computed_public_input_hash = suite.leaf_public_inputs_hash(&entry.public_inputs);
+        if entry.public_input_hash != computed_public_input_hash {
+            return Some(format!(
+                "proof corpus entry {expected_index} public_input_hash {} does not match computed {}",
+                entry.public_input_hash, computed_public_input_hash
+            ));
+        }
+        if entry.proof_size_bytes != entry.proof.data.len() {
+            return Some(format!(
+                "proof corpus entry {expected_index} proof_size_bytes {} does not match proof bytes {}",
+                entry.proof_size_bytes,
+                entry.proof.data.len()
+            ));
+        }
+    }
+    None
 }
 
 fn suite_required_values(
     requirement: &str,
     expected: BTreeSet<String>,
     observed: BTreeSet<String>,
+) -> PaperSuiteCoverageRequirement {
+    suite_required_values_with_rejections(requirement, expected, observed, &BTreeMap::new())
+}
+
+fn suite_required_values_with_rejections(
+    requirement: &str,
+    expected: BTreeSet<String>,
+    observed: BTreeSet<String>,
+    rejected: &BTreeMap<String, BTreeSet<String>>,
 ) -> PaperSuiteCoverageRequirement {
     let missing = expected
         .difference(&observed)
@@ -8799,6 +8900,14 @@ fn suite_required_values(
             expected.len(),
             suite_preview_values(&missing, 12),
             suite_preview_values(&observed, 12)
+        )
+    };
+    let details = if missing.is_empty() || rejected.is_empty() {
+        details
+    } else {
+        format!(
+            "{details}; rejected candidates: {}",
+            suite_preview_rejections(rejected, 6)
         )
     };
     PaperSuiteCoverageRequirement {
@@ -8828,6 +8937,31 @@ fn suite_preview_values(values: &BTreeSet<String>, limit: usize) -> String {
     let mut preview = values.iter().take(limit).cloned().collect::<Vec<_>>();
     if values.len() > limit {
         preview.push(format!("... +{} more", values.len() - limit));
+    }
+    preview.join(" | ")
+}
+
+fn suite_preview_rejections(rejected: &BTreeMap<String, BTreeSet<String>>, limit: usize) -> String {
+    if rejected.is_empty() {
+        return "none".into();
+    }
+    let mut preview = rejected
+        .iter()
+        .take(limit)
+        .map(|(point, reasons)| {
+            format!(
+                "{point} ({})",
+                reasons
+                    .iter()
+                    .take(2)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            )
+        })
+        .collect::<Vec<_>>();
+    if rejected.len() > limit {
+        preview.push(format!("... {} more", rejected.len() - limit));
     }
     preview.join(" | ")
 }
@@ -13750,6 +13884,16 @@ mod tests {
                 .as_ref()
                 .is_some_and(|blocker| blocker.contains("missing"))
         );
+        assert!(
+            incomplete_e5.coverage_requirements[1]
+                .details
+                .contains("rejected candidates")
+        );
+        assert!(
+            incomplete_e5.coverage_requirements[1]
+                .details
+                .contains("proof_corpus_binding")
+        );
 
         let mut weak_volume_rows = complete_rows.clone();
         weak_volume_rows[0].4["count_reconciliation"]["prepared"] = serde_json::json!(0);
@@ -13923,6 +14067,10 @@ mod tests {
             &replay,
             "proof-corpus-replay"
         ));
+        assert!(
+            suite_calibration_metadata_rejection(&replay, "proof-corpus-replay")
+                .is_some_and(|rejection| rejection.contains("manifest_hash"))
+        );
         replay.1.run.proof_manifest_hash = corpus_manifest_hash;
         replay.1.run.proof_corpus_sampling = Some("deterministic-seeded-round-robin:1".into());
         assert!(!suite_calibration_metadata_ready(

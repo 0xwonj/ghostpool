@@ -78,14 +78,19 @@ support stronger claims than its label allows.
 - `measure envelope-size` now normalizes summary rows to
   `scenario=envelope-size-analysis` and `workload=samples:<N>`, so generated
   measurement bundles satisfy the manifest/summary consistency gate.
-- Clean local E1 through E9 paper artifacts are now available with
-  `dirty_worktree=false`. The current combined clean suite package at
+- Clean local E1 through E9 paper artifacts exist with `dirty_worktree=false`,
+  but the historical combined package now has one stale result family under the
+  current stricter gate. The package at
   `target/eval/combined-e1-e9-plus-e5-28ee3c9-20260520/aggregate-f07fcfc`
-  contains 122 validation-passing paper-usable runs and marks E1, E2, E3, E4,
-  E5, E6, E7, E8, and E9 `present-paper-usable`. The final fail-closed gate
-  still reports `9/10 required experiments are paper-usable`; the remaining
-  blocker is E10 Reth-backed live submission evidence.
-- The clean E5 calibrated mempool-scale paper matrix has been produced at
+  contains 122 validation-passing paper-usable runs and previously marked E1,
+  E2, E3, E4, E5, E6, E7, E8, and E9 `present-paper-usable`. A refreshed
+  strict aggregate at
+  `target/eval/combined-e1-e9-plus-e5-28ee3c9-20260520/aggregate-strict-214ffd2`
+  correctly reports `8/10 required experiments are paper-usable`: the E5
+  modeled-queue matrix still passes, but the old E5 1k proof-corpus-replay rows
+  predate the stricter manifest-hash binding and must be regenerated before
+  final paper admission; E10 is still missing real Reth/operator evidence.
+- The historical E5 calibrated mempool-scale paper matrix was produced at
   `target/eval/e5-sp1-modeled-paper-seed0-55d0169-20260520/aggregate-28ee3c9`.
   It contains 48 validation-passing paper-usable runs: the 36-row
   `modeled-queue` matrix across 1k/10k/100k pool sizes, below/near/above
@@ -93,7 +98,9 @@ support stronger claims than its label allows.
   12-row 1k `proof-corpus-replay` verifier-cost anchor matrix across the same
   arrival and worker axes. Suite admission now requires and validates the
   calibration/corpus metadata for both tracks before marking E5
-  `present-paper-usable`.
+  `present-paper-usable`; under the current proof-manifest-hash/public-input
+  /proof-size binding gate, the old proof-corpus-replay rows are stale and
+  should be regenerated or re-imported before the final strict suite.
 - The clean local E1/E6/E7/E8/E9 paper artifacts were regenerated on revision
   `db5fec5dacdcaff23a8ff1f062160ddbdaca6cdc` with
   `dirty_worktree=false`; the earlier combined package at
@@ -722,17 +729,21 @@ that must stay outside final paper claims until the matching evidence exists.
   another: `claims.csv`, `figures.csv`, and figure bundle metadata include chain
   source, proof modes, proof backend, calibration model/source, proof-corpus
   hash/size/sampling/binding, chain-evidence label, ZK-evidence label,
-  unsupported claims, and limitations as appropriate. The latest local clean
+  unsupported claims, and limitations as appropriate. The historical local clean
   package at
   `target/eval/combined-e1-e9-plus-e5-28ee3c9-20260520/aggregate-f07fcfc`
-  reaches 9/10 paper-usable experiments, and the required-suite gate fails only
-  on E10. The top-level `preset suite` command now plans the full suite and final
-  aggregate command, but it still only produces a runnable plan; paper-ready
-  completeness requires executing or replacing the claim-gated rows with real
-  artifacts. Real E2/E3 SP1 compressed calibration artifacts are now available
-  in this workspace and satisfy the suite-level E2/E3 gates, and the E5
-  modeled-queue plus 1k proof-corpus replay anchor package now satisfies the
-  suite-level E5 gate. The final gate still cannot pass until an
+  previously reached 9/10 paper-usable experiments, but a refreshed strict gate
+  at
+  `target/eval/combined-e1-e9-plus-e5-28ee3c9-20260520/aggregate-strict-214ffd2`
+  now reports 8/10 because E5 proof-corpus-replay rows predate the current
+  proof-manifest-hash binding and E10 is absent. The top-level `preset suite`
+  command now plans the full suite and final aggregate command, but it still
+  only produces a runnable plan; paper-ready completeness requires executing or
+  replacing the claim-gated rows with real artifacts. Real E2/E3 SP1 compressed
+  calibration artifacts are now available in this workspace and satisfy the
+  suite-level E2/E3 gates, while E5 needs refreshed 1k proof-corpus-replay rows
+  before it can satisfy the current suite-level E5 gate again. The final gate
+  still cannot pass until an
   operator-produced Reth-backed E10 live-submission bundle is supplied alongside
   the local/evidence bundles; the current `reth-live-prepare` path is
   exact-witness prepare-only evidence, not live-submission evidence.

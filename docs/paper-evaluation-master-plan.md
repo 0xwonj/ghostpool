@@ -125,10 +125,11 @@ artifact pipeline exists to keep these evidence classes separated.
 As of the 2026-05-20 checkpoint, the harness structure supports the planned
 paper-evaluation flow:
 
-- E1 through E9 have validation-passing, paper-usable local artifacts in the
-  current clean aggregate checkpoint;
-- E5 now has both the modeled-queue scale matrix and the 1k
-  proof-corpus-replay verifier-cost anchor admitted by suite aggregation;
+- E1 through E4 and E6 through E9 have validation-passing, paper-usable local
+  artifacts in the current clean aggregate checkpoint; E5's modeled-queue
+  matrix is present, while the historical 1k proof-corpus-replay anchor rows
+  must be regenerated or re-imported under the current proof-manifest-hash
+  binding gate before the final paper suite can admit E5 again;
 - aggregate figure bundling separates incompatible CSV headers instead of
   merging heterogeneous sources;
 - E10 suite admission already requires three distinct evidence pieces:
@@ -145,10 +146,12 @@ paper-evaluation flow:
   placeholder inputs.
 
 The remaining gap after the harness milestone is therefore experiment
-production, not an unresolved harness-design question: an operator must produce
-a real validation-passing E10 Reth live-submit bundle, the final E1-E10 suite
-aggregate must be run with that bundle included, and the admitted figure inputs
-must be rendered and reviewed as paper figures.
+production, not an unresolved harness-design question: the stale E5
+proof-corpus-replay anchor rows must be refreshed under the current binding
+contract, an operator must produce a real validation-passing E10 Reth
+live-submit bundle, the final E1-E10 suite aggregate must be run with those
+bundles included, and the admitted figure inputs must be rendered and reviewed
+as paper figures.
 
 ### E10 Real-Reth And Proof Path
 
