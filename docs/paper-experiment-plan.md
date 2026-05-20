@@ -647,6 +647,9 @@ artifact_mode = full | summary
 Workload:
 
 - real or recorded headers and exact-block account proofs;
+- Reth-anchored GhostPool client preparation with real proof generation when a
+  real proof backend is available; the paper-preferred path uses SP1 compressed
+  proving with the operator-supplied SP1 ELF;
 - recorded transaction arrival trace when available;
 - confirmed-nullifier extraction only if implemented;
 - imported live submit/include/confirm evidence only when the operator JSON
@@ -667,11 +670,16 @@ Metrics:
 Paper use:
 
 > Real chain data and exact-block witness integration evidence, only for the
-> specific implemented path.
+> specific implemented path. When the E10 prepare path is run with a real proof
+> backend, it may also support a Reth-anchored proof-generation claim for that
+> client path.
 
 Limitations:
 
 - Reth anchor lookup alone is not txpool or builder integration;
+- fixture/native prepare runs are not ZK proof-generation evidence;
+- Reth-anchored SP1 prepare evidence is not on-chain GhostPool state mutation or
+  production-admission ZK completion by itself;
 - no direct payload-builder claim without a matching adapter artifact;
 - no live submission, inclusion, confirmation, or latency claim from an
   imported bundle that lacks source attestation for exact-block witnesses, live

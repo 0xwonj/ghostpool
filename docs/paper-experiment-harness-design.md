@@ -535,13 +535,19 @@ Live backends should reuse the same scenario state machines:
 
 - exact block hash anchors;
 - `eth_getProof` or database proof lookup at that exact block;
+- GhostPool client preparation against the real anchor and exact witness;
+- real proof generation when the selected backend is admission-relevant for the
+  experiment, with SP1 compressed as the preferred E10 paper path when the ELF
+  is available;
 - canonical hash-number checks;
 - block-scoped confirmed-nullifier extraction when available;
 - explicit labels when confirmed-nullifier artifacts are externally supplied or
   absent.
 
 Reth anchor lookup alone is not txpool, payload-builder, or live nullifier
-integration evidence.
+integration evidence. Reth-anchored proof generation strengthens the
+client-preparation evidence, but it is still not on-chain GhostPool state
+mutation or production deployment unless a separate deployed integration exists.
 
 ## Metrics Schema
 

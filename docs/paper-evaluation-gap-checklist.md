@@ -218,7 +218,8 @@ support stronger claims than its label allows.
   floor before bandwidth/artifact-size evidence counts as paper-usable. E10
   suite coverage now requires three separate Reth-backed evidence pieces:
   recorded canonical `new-block` events from `reth-live`, exact-witness
-  prepare-only evidence from `reth-live-prepare`, and a live
+  prepare-only evidence from `reth-live-prepare`, preferably with SP1
+  compressed real proof generation enabled for the paper run, and a live
   submit/include/confirm latency bundle with `live_submission_transport=true`,
   real `events`, `txs`, `witnesses`, `replay_inputs`, `inclusions`,
   `filtering`, confirmed-nullifier event artifacts, the required positive
@@ -249,10 +250,15 @@ support stronger claims than its label allows.
   slice when built with `--features "reth json-rpc"` and supplied
   `--witness-rpc`/`--prepare-signing-scalar`. The prepare-only slice records a
   Reth anchor, JSON-RPC exact-block witness, prepared tx, witness row, and
-  replay input, but it intentionally records no submission, txpool, payload
-  builder, inclusion, or confirmation evidence. Preset rows remain dry-run
-  because a Reth MDBX database and witness endpoint are operator/environment
-  supplied and cannot be inferred from the preset. E4 and E5 paper-scale
+  replay input. The paper-preferred operator action builds with
+  `--features "reth json-rpc sp1"` and runs the prepare path with
+  `--proof-backend sp1-compressed --sp1-elf <SP1_ELF>` so the Reth-anchored
+  client preparation also carries real proof-generation evidence. This still
+  intentionally records no submission, txpool, payload builder, inclusion, or
+  confirmation evidence. Preset rows remain dry-run because a Reth MDBX
+  database, witness endpoint, signing scalar, and SP1 ELF are
+  operator/environment supplied and cannot be inferred from the preset. E4 and
+  E5 paper-scale
   presets expand 1k/10k/100k pool sizes across below/near/above
   capacity-relative arrival-rate points; E5 crosses verifier-worker
   concurrency points with `modeled-queue`, and emits `proof-corpus-replay` only
@@ -544,8 +550,11 @@ support stronger claims than its label allows.
   preset rows intentionally remain
   dry-run until an operator supplies `--reth-db` and, for the prepare-only
   path, `--witness-rpc` plus a signing scalar while building with
-  `--features "reth json-rpc"`, or supplies a validation-passing live-submit
-  evidence JSON for the import path.
+  `--features "reth json-rpc sp1"` and a compiled SP1 ELF for the
+  paper-preferred real-proof path, or supplies a validation-passing live-submit
+  evidence JSON for the import path. A fixture/native prepare smoke remains a
+  control-plane check only and must not be cited as ZK proof-generation
+  evidence.
 - Full event-driven scenario execution for every event kind. The current
   `mempool-scale` execution consumes generated `TxArrival`, `ProofReady`,
   `VerifyReady`, `BlockSlot`, `ChainEventReady`, and trace-local `ReplayInput`
@@ -728,6 +737,9 @@ cargo run -p ghostpool-harness -- aggregate target/eval/<suite-root> --suite --r
 The implemented slice supports local synthetic actor-boundary, fixture-verifier
 scale, and artifact-discipline claims when validation passes. It does not
 support claims of 100k real proof-bound transaction admission,
-production-admission ZK completion, exact EVM execution cost, live Ethereum
-txpool behavior, Reth payload-builder integration, or calibrated proof-cost
-evidence from fixture calibration or fixture proof corpora.
+production-admission ZK completion, on-chain GhostPool state mutation from
+E10, exact EVM execution cost, live Ethereum txpool behavior, Reth
+payload-builder integration, or calibrated proof-cost evidence from fixture
+calibration or fixture proof corpora. Reth-anchored SP1 prepare evidence may
+support a real proof-backend generation claim for that client path, but not
+deployment, txpool, inclusion, or production-admission claims by itself.

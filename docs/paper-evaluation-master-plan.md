@@ -129,6 +129,37 @@ a real validation-passing E10 Reth live-submit bundle, the final E1-E10 suite
 aggregate must be run with that bundle included, and the admitted figure inputs
 must be rendered and reviewed as paper figures.
 
+### E10 Real-Reth And Proof Path
+
+E10 is the external-validity bridge between the local/calibrated paper harness
+and a real Ethereum client environment. The intended paper-preferred path is:
+
+1. observe canonical block anchors from a read-only Reth database;
+2. obtain exact-block account/storage witnesses through JSON-RPC
+   `eth_getProof`;
+3. prepare a GhostPool encrypted transaction against that real Reth anchor;
+4. generate proof evidence with a real backend, preferably SP1 compressed when
+   the SP1 ELF is available;
+5. submit the prepared GhostPool artifact through the local/operator
+   GhostPool lifecycle rather than mutating Ethereum chain state;
+6. verify and import the resulting lifecycle evidence as normal paper
+   artifacts.
+
+This does not turn E10 into a production deployment claim. GhostPool is not
+deployed to the chain in this milestone, and E10 does not claim that the
+GhostPool result mutates canonical Ethereum state. The claim is that every part
+that can realistically be connected to the live client environment is connected
+to Reth: the chain anchor, exact witness source, proof-producing client
+preparation path, and operator-produced submit/include/confirm lifecycle. The
+parts that cannot be reflected on-chain without a production deployment remain
+inside the GhostPool harness/operator environment and are labeled accordingly.
+
+Real proof generation is therefore part of the preferred E10 evidence package,
+but it is not allowed to overstate the result. Fixture/native proof-shaped
+artifacts remain non-ZK evidence; SP1 compressed artifacts are real proof-backend
+evidence, but still not production-admission ZK completion or on-chain
+deployment evidence unless a future admission-grade deployment path exists.
+
 ### Fairness Contract
 
 All comparative paper claims must be evaluated under a shared experiment
@@ -171,7 +202,7 @@ Allowed claim classes after the harness milestone:
 | Adversarial rejection behavior | E7 required rejection classes and pressure points | Implemented local adversarial controls | Not live mixed-rate adversarial network traffic |
 | Retention and reorg behavior | E8 batch x horizon x depth matrix | Local confirmed-nullifier retention and synthetic reorg rollback | Not live L1/L2 reorg economics |
 | Reth canonical observation | E10 `reth-live` canonical new-block events | Canonical Reth header observation | Not tx submission or inclusion |
-| Reth exact-witness prepare | E10 `reth-live-prepare` exact-block witness and prepared tx evidence | Prepare-only client/witness bridge | Not txpool admission, inclusion, confirmation, or latency |
+| Reth exact-witness prepare and proof generation | E10 `reth-live-prepare` exact-block witness, prepared tx evidence, proof backend identity, and, for the paper-preferred path, SP1 compressed proof generation artifacts | Prepare-only client/witness/proof bridge bound to a real Reth anchor | Not txpool admission, inclusion, confirmation, latency, on-chain state mutation, or production-admission ZK completion |
 | Reth live submit/include/confirm | E10 validation-passing operator live-submit import with source attestation, lifecycle records, positive latency steps, confirmed-nullifier event artifacts, and contiguous capture range | Real operator/Reth sidecar evidence for live transport and confirmation path | Operator attestation plus deterministic source-to-record hash binding, not independently signed sidecar provenance |
 
 Disallowed claim classes remain disallowed until separate evidence exists:
@@ -184,6 +215,9 @@ Disallowed claim classes remain disallowed until separate evidence exists:
   latency from local synthetic evidence;
 - live Reth txpool submission, inclusion, confirmation, or latency from
   `reth-live` or `reth-live-prepare` alone;
+- on-chain GhostPool state mutation from E10; E10 binds to real Reth
+  anchors/witnesses but keeps GhostPool execution in the harness/operator
+  environment;
 - exact EVM execution or gas-accounting claims from nonce-only local synthetic
   projection.
 
@@ -762,10 +796,13 @@ Implement and validate this package first:
    plus the local 1/10/100-round burst-pressure preset rows.
 9. E8 confirmed-nullifier retention/reorg/readmission experiment.
 10. E10 Reth evidence package with canonical header observations,
-    exact-witness prepare-only client evidence, and live submit/include/confirm
-    latency evidence imported from operator-produced real sidecar/Reth runs
-    when operator infrastructure is available. The import path validates the
-    operator JSON against the checked-in draft-2020-12 input schema and
+    exact-witness prepare-only client evidence, real proof generation on the
+    paper-preferred SP1 path, and live submit/include/confirm latency evidence
+    imported from operator-produced real sidecar/Reth runs when operator
+    infrastructure is available. If the operator must use a fixture/native
+    prover for a smoke run, that bundle remains useful control-plane evidence
+    but cannot support a ZK proof-generation claim. The import path validates
+    the operator JSON against the checked-in draft-2020-12 input schema and
     validates supplied lifecycle arrays against the checked-in artifact schemas.
     The live-submit source attestation must preserve operator provenance,
     endpoint fingerprints, a deterministic hash over the imported users, latency
@@ -805,6 +842,9 @@ Allowed claims, if validation passes:
   implemented local stream;
 - Reth canonical-header observation and, when explicitly run, prepare-only
   exact-block JSON-RPC witness/client-preparation evidence;
+- Reth-anchored GhostPool proof generation when E10 prepare is run with a real
+  proof backend such as SP1 compressed and the resulting manifest/prover reports
+  validate; this is proof-backend evidence, not on-chain deployment evidence;
 - live Reth submission, inclusion, confirmation, and latency only from a
   validation-passing live-submission bundle that records
   `live_submission_transport=true`, lifecycle files, confirmed-nullifier event
@@ -817,6 +857,8 @@ Disallowed claims until separate evidence exists:
 - 100k real proof-bound transaction admission unless all 100k proofs are
   generated for their corresponding envelopes;
 - production-admission ZK completion from fixture or calibrated runs;
+- production-admission ZK completion or on-chain GhostPool state mutation from
+  Reth-anchored SP1 prepare evidence alone;
 - exact EVM execution cost from nonce-only local synthetic projection;
 - live Ethereum txpool or payload-builder integration from local synthetic
   evidence;

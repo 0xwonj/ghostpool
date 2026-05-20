@@ -3930,16 +3930,23 @@ fn preset_operator_actions(experiment: PaperPresetArg) -> Vec<OperatorAction> {
         },
         OperatorAction {
             action_id: "e10-reth-exact-witness-prepare".into(),
-            title: "Prepare one exact-witness Reth client transaction".into(),
-            evidence_role: "reth-live-prepare exact-block witness and prepared transaction coverage".into(),
+            title: "Prepare one exact-witness Reth client transaction with real proof generation"
+                .into(),
+            evidence_role:
+                "reth-live-prepare exact-block witness, prepared transaction, and real-proof coverage"
+                    .into(),
             command_template: [
-                "cargo run -p ghostpool-harness --features 'reth json-rpc' --",
+                "cargo run -p ghostpool-harness --features 'reth json-rpc sp1' --",
                 "run reth-live",
                 "--backend reth",
                 "--event-source reth-live",
                 "--reth-db <RETH_DB>",
                 "--witness-rpc <WITNESS_RPC>",
                 "--prepare-signing-scalar <PREPARE_SIGNING_SCALAR_HEX>",
+                "--prover-mode real",
+                "--verifier-mode real",
+                "--proof-backend sp1-compressed",
+                "--sp1-elf <SP1_ELF>",
                 "--block-count <BLOCK_COUNT>",
                 "--profile evidence",
                 "--artifact-mode full",
@@ -3947,19 +3954,21 @@ fn preset_operator_actions(experiment: PaperPresetArg) -> Vec<OperatorAction> {
                 "--out <E10_PREPARE_OUT_DIR>",
             ]
             .join(" "),
-            required_features: vec!["reth".into(), "json-rpc".into()],
+            required_features: vec!["reth".into(), "json-rpc".into(), "sp1".into()],
             required_operator_inputs: vec![
                 "read-only Reth MDBX database path".into(),
                 "JSON-RPC endpoint serving eth_getProof for the same canonical range".into(),
                 "operator-controlled secp256k1 signing scalar for a disposable local prepare transaction".into(),
+                "compiled SP1 leaf guest ELF for real proof generation".into(),
             ],
             expected_artifacts: vec![
                 "evidence/witnesses.jsonl retained by artifact_mode=full".into(),
                 "evidence/replay_inputs.jsonl retained by artifact_mode=full".into(),
                 "evidence/txs.jsonl with prepared transaction diagnostics".into(),
+                "manifest proof identity and prover report entries for the real proof backend".into(),
                 "validation.json with paper_usable=true".into(),
             ],
-            paper_admission_gate: "counts only as the E10 prepare-only piece; it must not support live submission, inclusion, confirmation, or latency claims".into(),
+            paper_admission_gate: "counts only as the E10 prepare-only piece; real-proof evidence strengthens the Reth-anchored client path but still must not support live submission, inclusion, confirmation, on-chain state mutation, or latency claims".into(),
         },
         OperatorAction {
             action_id: "e10-reth-live-submit-import".into(),
@@ -10817,7 +10826,19 @@ mod tests {
             prepare["command_template"]
                 .as_str()
                 .unwrap()
-                .contains("--features 'reth json-rpc'")
+                .contains("--features 'reth json-rpc sp1'")
+        );
+        assert!(
+            prepare["command_template"]
+                .as_str()
+                .unwrap()
+                .contains("--proof-backend sp1-compressed")
+        );
+        assert!(
+            prepare["command_template"]
+                .as_str()
+                .unwrap()
+                .contains("--sp1-elf <SP1_ELF>")
         );
         let submit = actions
             .iter()
