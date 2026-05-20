@@ -270,6 +270,38 @@ else
     "assembly manifest is missing"
 fi
 
+env_probe_report="${suite_root}/operator/e10-environment-probe-final.json"
+if [[ -f "${env_probe_report}" ]] && jq_available; then
+  probe_status="$(jq -r '.status // "unknown"' "${env_probe_report}")"
+  probe_scalar_redacted="$(jq -r '(.environment // {}).GHOSTPOOL_E10_SIGNING_SCALAR.value_redacted // false | tostring' "${env_probe_report}")"
+  probe_candidate_count="$(jq -r '(.search // {}).candidate_count // "unknown"' "${env_probe_report}")"
+  probe_reth_status="$(jq -r '(.environment // {}).GHOSTPOOL_RETH_DB.status // "missing"' "${env_probe_report}")"
+  probe_rpc_status="$(jq -r '(.environment // {}).GHOSTPOOL_WITNESS_RPC.status // "missing"' "${env_probe_report}")"
+  probe_scalar_status="$(jq -r '(.environment // {}).GHOSTPOOL_E10_SIGNING_SCALAR.status // "missing"' "${env_probe_report}")"
+  probe_sp1_status="$(jq -r '(.environment // {}).GHOSTPOOL_SP1_ELF.status // "missing"' "${env_probe_report}")"
+  probe_live_status="$(jq -r '(.environment // {}).GHOSTPOOL_LIVE_SUBMIT_EVIDENCE.status // "missing"' "${env_probe_report}")"
+  probe_tool_fields="$(jq -r '(.tools // {} | (has("reth") and has("jq") and has("curl") and has("cargo"))) | tostring' "${env_probe_report}")"
+  if [[ "${probe_scalar_redacted}" == "true" && "${probe_tool_fields}" == "true" && "${probe_candidate_count}" != "unknown" ]]; then
+    add_check "e10_environment_probe_report" \
+      "Final-suite E10 environment discovery must be recorded without leaking signing material." \
+      "${env_probe_report}" \
+      "pass" \
+      "probe status=${probe_status}; candidates=${probe_candidate_count}; env_statuses=reth_db:${probe_reth_status},rpc:${probe_rpc_status},scalar:${probe_scalar_status},sp1:${probe_sp1_status},live_submit:${probe_live_status}"
+  else
+    add_check "e10_environment_probe_report" \
+      "Final-suite E10 environment discovery must be recorded without leaking signing material." \
+      "${env_probe_report}" \
+      "fail" \
+      "probe report is malformed or may expose signing material: status=${probe_status}, scalar_redacted=${probe_scalar_redacted}, tool_fields=${probe_tool_fields}, candidates=${probe_candidate_count}"
+  fi
+else
+  add_check "e10_environment_probe_report" \
+    "Final-suite E10 environment discovery must be recorded without leaking signing material." \
+    "${env_probe_report}" \
+    "fail" \
+    "environment probe report is missing or jq is unavailable"
+fi
+
 pre_e10_package="${suite_root}/aggregate-strict-pre-e10/paper-package.json"
 if [[ -f "${pre_e10_package}" ]] && jq_available; then
   pre_validation="$(jq -r '.validation_summary.all_validation_passed | tostring' "${pre_e10_package}")"

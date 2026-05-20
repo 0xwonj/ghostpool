@@ -620,7 +620,10 @@ that must stay outside final paper claims until the matching evidence exists.
   DB marker candidates. The final suite launcher runs this probe before the
   readiness gate and writes `operator/e10-environment-probe-final.json`, so a
   blocked E10 run has reproducible local-environment evidence instead of an ad
-  hoc shell search. `scripts/e10_operator_handoff.sh` writes the concrete
+  hoc shell search. The harness and full-goal audits now inspect that generated
+  probe report for the expected tool/environment/search fields and redacted
+  signing-scalar status instead of treating the probe script alone as evidence.
+  `scripts/e10_operator_handoff.sh` writes the concrete
   operator bundle for a suite root: `env.template`, shell-safe ordered
   commands, the live-submit packaging command, `required-inputs.json`, operator
   templates, README, claim-boundary checklist, and a machine-readable handoff

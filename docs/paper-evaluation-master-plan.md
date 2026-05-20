@@ -216,7 +216,11 @@ paper-evaluation flow:
   disclosure, optional witness-RPC health, SP1 ELF path status, and bounded
   Reth DB marker candidates. Against this shell it records no `reth` binary, no
   candidate Reth DB markers under `/home/wonjae` at depth 6, and missing E10
-  environment variables, matching the readiness blocker.
+  environment variables, matching the readiness blocker. The harness and
+  full-goal audits inspect the generated
+  `operator/e10-environment-probe-final.json` report for the expected
+  tool/environment/search fields and redacted scalar status, rather than
+  accepting script existence as sufficient evidence.
 - `scripts/e10_operator_handoff.sh` writes a concrete operator handoff bundle
   for a suite root: `env.template`, ordered commands, a live-submit packaging
   command, `required-inputs.json`, operator JSON/JSONL templates, a
