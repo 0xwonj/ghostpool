@@ -13,9 +13,9 @@ Required environment:
                                       --preflight-only also opens it and checks canonical headers.
   GHOSTPOOL_WITNESS_RPC             JSON-RPC endpoint serving EIP-1898 eth_getProof.
   GHOSTPOOL_E10_SIGNING_SCALAR      Disposable secp256k1 scalar for prepare-only tx.
-  GHOSTPOOL_SP1_ELF                 SP1 leaf ELF path, usually target/sp1/ghostpool-sp1-leaf.
 
 Optional environment:
+  GHOSTPOOL_SP1_ELF                 SP1 leaf ELF path. Default: target/sp1/ghostpool-sp1-leaf.
   GHOSTPOOL_E10_ROOT                Output root. Default: target/eval/e10-operator-<utc>.
   GHOSTPOOL_E10_RUN_ID              Run-id prefix. Default: e10-operator-<utc>.
   GHOSTPOOL_E10_FEATURES            Cargo features. Default: reth json-rpc sp1.
@@ -142,9 +142,9 @@ require_feature() {
 require_env GHOSTPOOL_RETH_DB
 require_env GHOSTPOOL_WITNESS_RPC
 require_env GHOSTPOOL_E10_SIGNING_SCALAR
-require_env GHOSTPOOL_SP1_ELF
 
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+sp1_elf="${GHOSTPOOL_SP1_ELF:-target/sp1/ghostpool-sp1-leaf}"
 suite_root="${GHOSTPOOL_E10_SUITE_ROOT:-}"
 if [[ -n "${GHOSTPOOL_E10_ROOT:-}" ]]; then
   root="${GHOSTPOOL_E10_ROOT}"
@@ -163,7 +163,7 @@ features="${GHOSTPOOL_E10_FEATURES:-reth json-rpc sp1}"
 block_count="${GHOSTPOOL_E10_BLOCK_COUNT:-1}"
 chain_id="${GHOSTPOOL_E10_CHAIN_ID:-31337}"
 require_reth_db GHOSTPOOL_RETH_DB "${GHOSTPOOL_RETH_DB}"
-require_readable_file GHOSTPOOL_SP1_ELF "${GHOSTPOOL_SP1_ELF}"
+require_readable_file GHOSTPOOL_SP1_ELF "${sp1_elf}"
 require_hex_32_bytes GHOSTPOOL_E10_SIGNING_SCALAR "${GHOSTPOOL_E10_SIGNING_SCALAR}"
 require_positive_uint GHOSTPOOL_E10_BLOCK_COUNT "${block_count}"
 require_positive_uint GHOSTPOOL_E10_CHAIN_ID "${chain_id}"
@@ -212,6 +212,7 @@ if [[ "${preflight_only}" -eq 1 ]]; then
   echo "E10 preflight passed."
   echo "E10 output root: ${root}"
   echo "E10 chain id: ${chain_id}"
+  echo "SP1 ELF: ${sp1_elf}"
   echo "Reth block range args: ${reth_range_args[*]}"
   if [[ -n "${GHOSTPOOL_E10_TX_SOURCE:-}" ]]; then
     echo "Expected live-submit tx_source: ${GHOSTPOOL_E10_TX_SOURCE}"
@@ -235,6 +236,7 @@ mkdir -p "${operator_dir}"
 
 echo "E10 output root: ${root}"
 echo "E10 chain id: ${chain_id}"
+echo "SP1 ELF: ${sp1_elf}"
 echo "Reth block range args: ${reth_range_args[*]}"
 echo "Running canonical Reth header observation..."
 cargo run -p ghostpool-harness --features "${features}" -- \
@@ -263,7 +265,7 @@ cargo run -p ghostpool-harness --features "${features}" -- \
   --prover-mode real \
   --verifier-mode real \
   --proof-backend sp1-compressed \
-  --sp1-elf "${GHOSTPOOL_SP1_ELF}" \
+  --sp1-elf "${sp1_elf}" \
   "${reth_range_args[@]}" \
   --run-id "${run_id}-sp1-prepare" \
   --out "${prepare_out}"

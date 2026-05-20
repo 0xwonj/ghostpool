@@ -25,7 +25,8 @@ Reth DB value must be the MDBX database directory containing mdbx.dat, not the
 datadir root or the mdbx.dat file itself. When that marker exists and the
 chain/range inputs are valid, the report also runs ghostpool-harness
 measure reth-db-check so marker-only or unreadable canonical-header databases
-remain blocked.
+remain blocked. If GHOSTPOOL_SP1_ELF is unset, the report uses
+target/sp1/ghostpool-sp1-leaf as the default SP1 leaf ELF path.
 USAGE
 }
 
@@ -61,6 +62,12 @@ done
 
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 generated_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+default_sp1_elf="target/sp1/ghostpool-sp1-leaf"
+sp1_elf="${GHOSTPOOL_SP1_ELF:-${default_sp1_elf}}"
+sp1_elf_source="env"
+if [[ -z "${GHOSTPOOL_SP1_ELF:-}" ]]; then
+  sp1_elf_source="default"
+fi
 if [[ -z "${out}" ]]; then
   if [[ -n "${suite_root}" ]]; then
     out="${suite_root}/operator/e10-readiness-report.json"
@@ -216,12 +223,10 @@ else
   add_check "GHOSTPOOL_E10_SIGNING_SCALAR" "pass" "32-byte hex scalar is configured"
 fi
 
-if [[ -z "${GHOSTPOOL_SP1_ELF:-}" ]]; then
-  add_check "GHOSTPOOL_SP1_ELF" "fail" "missing SP1 leaf ELF path"
-elif [[ ! -f "${GHOSTPOOL_SP1_ELF}" || ! -r "${GHOSTPOOL_SP1_ELF}" ]]; then
-  add_check "GHOSTPOOL_SP1_ELF" "fail" "SP1 ELF is not a readable file: ${GHOSTPOOL_SP1_ELF}"
+if [[ ! -f "${sp1_elf}" || ! -r "${sp1_elf}" ]]; then
+  add_check "GHOSTPOOL_SP1_ELF" "fail" "SP1 ELF is not a readable file: ${sp1_elf} (${sp1_elf_source})"
 else
-  add_check "GHOSTPOOL_SP1_ELF" "pass" "SP1 ELF is readable: ${GHOSTPOOL_SP1_ELF}"
+  add_check "GHOSTPOOL_SP1_ELF" "pass" "SP1 ELF is readable: ${sp1_elf} (${sp1_elf_source})"
 fi
 
 features="${GHOSTPOOL_E10_FEATURES:-reth json-rpc sp1}"

@@ -35,12 +35,12 @@ requires the same real-environment variables as scripts/e10_operator_run.sh:
   GHOSTPOOL_RETH_DB
   GHOSTPOOL_WITNESS_RPC
   GHOSTPOOL_E10_SIGNING_SCALAR
-  GHOSTPOOL_SP1_ELF
   GHOSTPOOL_LIVE_SUBMIT_EVIDENCE
 
+GHOSTPOOL_SP1_ELF is optional when target/sp1/ghostpool-sp1-leaf exists.
 Use --preflight-only --allow-missing-live-submit before the live-submit sidecar
 JSON exists. Use --prepare-only only when the Reth DB, witness RPC, signing
-scalar, and SP1 ELF are available and the operator intentionally wants to
+scalar, and SP1 leaf ELF are available and the operator intentionally wants to
 produce the header/prepare bundles before the live-submit import. The readiness
 gate opens the configured Reth MDBX directory through the harness provider and
 requires canonical-header access; a readable mdbx.dat marker is not sufficient.

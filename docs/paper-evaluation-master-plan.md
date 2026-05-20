@@ -162,12 +162,13 @@ paper-evaluation flow:
   root, assembly manifest, operator-wrapper, pre-E10 aggregate, and fail-closed
   aggregate checks, then exits nonzero because the current shell still lacks
   a real Reth MDBX database directory containing `mdbx.dat`, witness RPC,
-  disposable signing scalar, and operator-produced live-submit evidence. With
-  `GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf`, the SP1 ELF check passes
-  and those external operator inputs remain the only readiness blockers. When
-  a candidate Reth DB marker exists, the readiness report also opens that DB
-  through `ghostpool-harness measure reth-db-check` and verifies canonical
-  header access before reporting the DB as ready.
+  disposable signing scalar, and operator-produced live-submit evidence. The
+  SP1 ELF check uses `GHOSTPOOL_SP1_ELF` when supplied and otherwise defaults
+  to `target/sp1/ghostpool-sp1-leaf`, so a locally built default ELF is not
+  treated as an external operator input. When a candidate Reth DB marker exists,
+  the readiness report also opens that DB through
+  `ghostpool-harness measure reth-db-check` and verifies canonical header access
+  before reporting the DB as ready.
 - `scripts/final_paper_suite.sh` is the checked-in end-to-end final-suite
   launcher. It either reuses an assembled suite root or calls
   `scripts/assemble_final_suite.sh`, runs the E10 readiness gate, runs the

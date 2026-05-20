@@ -271,9 +271,10 @@ support stronger claims than its label allows.
   client preparation also carries real proof-generation evidence. This still
   intentionally records no submission, txpool, payload builder, inclusion, or
   confirmation evidence. Preset rows remain dry-run because a Reth MDBX
-  database, witness endpoint, signing scalar, and SP1 ELF are
-  operator/environment supplied and cannot be inferred from the preset. E4 and
-  E5 paper-scale
+  database, witness endpoint, and signing scalar are operator/environment
+  supplied and cannot be inferred from the preset; the SP1 ELF is supplied
+  explicitly or resolved through the default local build path. E4 and E5
+  paper-scale
   presets expand 1k/10k/100k pool sizes across below/near/above
   capacity-relative arrival-rate points; E5 crosses verifier-worker
   concurrency points with `modeled-queue`, and emits `proof-corpus-replay` only
@@ -631,10 +632,11 @@ that must stay outside final paper claims until the matching evidence exists.
   suite root, assembly manifest, operator wrapper, pre-E10 aggregate, and
   fail-closed aggregate checks, then blocks because the local shell lacks the
   real Reth MDBX database directory containing `mdbx.dat`, witness RPC, signing
-  scalar, and operator live-submit evidence. With
-  `GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf`, the SP1 ELF check also
-  passes. When a candidate Reth DB marker exists, the readiness report opens
-  the database through `ghostpool-harness measure reth-db-check` and records a
+  scalar, and operator live-submit evidence. The SP1 ELF check uses
+  `GHOSTPOOL_SP1_ELF` when supplied and otherwise defaults to the local
+  `target/sp1/ghostpool-sp1-leaf` build output. When a candidate Reth DB marker
+  exists, the readiness report opens the database through
+  `ghostpool-harness measure reth-db-check` and records a
   `reth_db_canonical_access` result, so a readable `mdbx.dat` marker is not
   enough for final readiness. The operator preflight rejects arbitrary existing
   directories before cargo execution and then runs the same `reth-db-check` path

@@ -23,7 +23,8 @@ The probe does not start Reth, download chain data, or reveal private material.
 It records paths, tool availability, candidate DB markers, and sanitized
 environment status so E10 blockers are reproducible. A configured Reth DB path
 must be the MDBX database directory containing mdbx.dat, not the datadir root or
-the mdbx.dat file itself.
+the mdbx.dat file itself. If GHOSTPOOL_SP1_ELF is unset, the probe checks the
+default target/sp1/ghostpool-sp1-leaf path.
 USAGE
 }
 
@@ -226,7 +227,12 @@ if [[ -n "${GHOSTPOOL_WITNESS_RPC:-}" ]]; then
   witness_rpc_status="configured"
 fi
 signing_scalar_status="$(hex_32_status "${GHOSTPOOL_E10_SIGNING_SCALAR:-}")"
-sp1_status="$(readable_file_status "${GHOSTPOOL_SP1_ELF:-}")"
+sp1_elf="${GHOSTPOOL_SP1_ELF:-target/sp1/ghostpool-sp1-leaf}"
+sp1_elf_source="env"
+if [[ -z "${GHOSTPOOL_SP1_ELF:-}" ]]; then
+  sp1_elf_source="default"
+fi
+sp1_status="$(readable_file_status "${sp1_elf}")"
 live_submit_status="$(readable_file_status "${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE:-}")"
 
 overall_status="blocked"
@@ -266,9 +272,10 @@ fi
     "$(if [[ -n "${GHOSTPOOL_WITNESS_RPC:-}" ]]; then printf 'true'; else printf 'false'; fi)"
   printf '    "GHOSTPOOL_E10_SIGNING_SCALAR": {"status": "%s", "value_redacted": true},\n' \
     "$(json_escape "${signing_scalar_status}")"
-  printf '    "GHOSTPOOL_SP1_ELF": {"status": "%s", "path": "%s"},\n' \
+  printf '    "GHOSTPOOL_SP1_ELF": {"status": "%s", "path": "%s", "source": "%s"},\n' \
     "$(json_escape "${sp1_status}")" \
-    "$(json_escape "$(fingerprint_path "${GHOSTPOOL_SP1_ELF:-}")")"
+    "$(json_escape "$(fingerprint_path "${sp1_elf}")")" \
+    "$(json_escape "${sp1_elf_source}")"
   printf '    "GHOSTPOOL_LIVE_SUBMIT_EVIDENCE": {"status": "%s", "path": "%s"}\n' \
     "$(json_escape "${live_submit_status}")" \
     "$(json_escape "$(fingerprint_path "${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE:-}")")"
