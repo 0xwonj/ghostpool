@@ -6103,6 +6103,16 @@ fn validate_reth_live_submit_source_event_range(
             last.block_hash
         ));
     }
+    for pair in reth_events.windows(2) {
+        let current = pair[0];
+        let next = pair[1];
+        if current.block_number.checked_add(1) != Some(next.block_number) {
+            violations.push(format!(
+                "reth-live-submit source capture range is not contiguous: block {} is followed by block {}",
+                current.block_number, next.block_number
+            ));
+        }
+    }
 }
 
 fn deterministic_replay_hash(records: &LifecycleRecords) -> B256 {
@@ -10911,6 +10921,41 @@ mod tests {
             .unwrap();
         assert_eq!(consistency.status, ValidationStatus::Fail);
         assert!(consistency.details.contains("capture end"));
+
+        let mut sparse_source_records = records.clone();
+        let mut sparse_end = sparse_source_records.events[0].clone();
+        sparse_end.block_number += 2;
+        sparse_end.block_hash = B256::with_last_byte(3);
+        sparse_source_records.events.push(sparse_end);
+        {
+            let source = sparse_source_records
+                .live_submission_source
+                .as_mut()
+                .unwrap();
+            source.capture_end_block += 2;
+            source.capture_end_block_hash = B256::with_last_byte(3);
+        }
+        let sparse_metrics = build_metrics(&manifest.run, &summary, &sparse_source_records);
+        let sparse_claims = structured_claims(&manifest.run, &sparse_source_records);
+        let sparse_report = validate_bundle_with_summary(
+            &manifest,
+            Some(&summary),
+            &sparse_source_records,
+            &sparse_metrics,
+            &sparse_claims,
+            Vec::new(),
+        );
+        let sparse_consistency = sparse_report
+            .gates
+            .iter()
+            .find(|gate| gate.gate == "consistency")
+            .unwrap();
+        assert_eq!(sparse_consistency.status, ValidationStatus::Fail);
+        assert!(
+            sparse_consistency
+                .details
+                .contains("capture range is not contiguous")
+        );
 
         let mut zero_hash_source_records = records.clone();
         zero_hash_source_records

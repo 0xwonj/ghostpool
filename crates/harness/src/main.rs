@@ -3359,6 +3359,17 @@ fn validate_reth_live_submit_source_event_range(
         )
         .into());
     }
+    for pair in reth_events.windows(2) {
+        let current = pair[0];
+        let next = pair[1];
+        if current.block_number.checked_add(1) != Some(next.block_number) {
+            return Err(format!(
+                "reth live submit source capture range is not contiguous: block {} is followed by block {}",
+                current.block_number, next.block_number
+            )
+            .into());
+        }
+    }
     Ok(())
 }
 
@@ -9515,6 +9526,28 @@ mod tests {
         .unwrap_err();
         assert!(err.contains("external draft-2020-12 schema validation failed"));
         assert!(err.contains("operator_secret"));
+    }
+
+    #[cfg(feature = "reth")]
+    #[test]
+    fn reth_live_submit_source_range_rejects_sparse_reth_events() {
+        let evidence = minimal_reth_live_submit_schema_value();
+        let mut source: RethLiveSubmitSourceRecord =
+            serde_json::from_value(evidence["source"].clone()).unwrap();
+        source.capture_start_block_hash = B256::with_last_byte(1);
+        source.capture_end_block = 3;
+        source.capture_end_block_hash = B256::with_last_byte(3);
+
+        let err = validate_reth_live_submit_source_event_range(
+            &source,
+            &[
+                reth_live_event_record(1, B256::with_last_byte(1), Vec::new()),
+                reth_live_event_record(3, B256::with_last_byte(3), Vec::new()),
+            ],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("capture range is not contiguous"));
     }
 
     #[cfg(feature = "reth")]
