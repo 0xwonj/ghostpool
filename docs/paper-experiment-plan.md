@@ -651,7 +651,9 @@ Workload:
 - confirmed-nullifier extraction only if implemented;
 - imported live submit/include/confirm evidence only when the operator JSON
   carries a source attestation that the harness preserves as
-  `evidence/live_submission_source.json`.
+  `evidence/live_submission_source.json`; E10 and suite presets write the
+  operator input schema at
+  `operator-input-schemas/reth-live-submit-evidence.schema.json`.
 
 Metrics:
 

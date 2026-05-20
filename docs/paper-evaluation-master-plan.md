@@ -447,7 +447,9 @@ Implement and validate this package first:
 10. E10 Reth evidence package with canonical header observations,
     exact-witness prepare-only client evidence, and live submit/include/confirm
     latency evidence imported from operator-produced real sidecar/Reth runs
-    when operator infrastructure is available.
+    when operator infrastructure is available. E10 and suite preset artifacts
+    include the operator JSON schema under `operator-input-schemas/` so the
+    imported evidence contract is explicit before execution.
 11. Minimal artifact-mode, verifier-mode, and calibration-model ablations.
 
 This supports the paper claim that GhostPool preserves the required

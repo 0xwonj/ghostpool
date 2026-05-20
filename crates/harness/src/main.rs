@@ -3438,8 +3438,12 @@ struct PaperPresetMetadata {
     claim_status: String,
     measured_run_count: usize,
     warmup_run_count: usize,
+    operator_input_schemas: Vec<String>,
     notes: Vec<String>,
 }
+
+const RETH_LIVE_SUBMIT_EVIDENCE_INPUT_SCHEMA: &str =
+    include_str!("../schemas/reth-live-submit-evidence.schema.json");
 
 fn preset_command(command: PresetCommand) -> Result<(), Box<dyn std::error::Error>> {
     if command.repetitions == 0 {
@@ -3482,6 +3486,7 @@ fn preset_command(command: PresetCommand) -> Result<(), Box<dyn std::error::Erro
         preserve_dry_run: false,
     })?;
     orchestrator.write_artifacts(&plan)?;
+    let operator_input_schemas = write_preset_operator_input_schemas(&out, command.experiment)?;
     let metadata = PaperPresetMetadata {
         schema_version: 1,
         experiment_id,
@@ -3492,6 +3497,7 @@ fn preset_command(command: PresetCommand) -> Result<(), Box<dyn std::error::Erro
         claim_status: command.experiment.claim_status().into(),
         measured_run_count: plan.rows.iter().filter(|row| row.aggregate).count(),
         warmup_run_count: plan.warmup_rows().count(),
+        operator_input_schemas,
         notes: preset_notes(&command),
     };
     write_json(out.join("preset.json"), &metadata)?;
@@ -3545,6 +3551,27 @@ fn build_preset_rows(
         }
     }
     Ok(rows)
+}
+
+fn write_preset_operator_input_schemas(
+    out: &Path,
+    experiment: PaperPresetArg,
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    if !matches!(
+        experiment,
+        PaperPresetArg::E10RethLive | PaperPresetArg::Suite
+    ) {
+        return Ok(Vec::new());
+    }
+    let relative_dir = Path::new("operator-input-schemas");
+    let relative_path = relative_dir.join("reth-live-submit-evidence.schema.json");
+    let schema_dir = out.join(relative_dir);
+    fs::create_dir_all(&schema_dir)?;
+    fs::write(
+        out.join(&relative_path),
+        RETH_LIVE_SUBMIT_EVIDENCE_INPUT_SCHEMA,
+    )?;
+    Ok(vec![relative_path.display().to_string()])
 }
 
 fn build_suite_preset_rows(
@@ -9693,6 +9720,47 @@ mod tests {
         assert!(rows[0].command.contains("--dry-run"));
         assert!(rows[0].command.contains("--backend reth"));
         assert!(rows[0].command.contains("--event-source reth-live"));
+    }
+
+    #[test]
+    fn e10_preset_writes_operator_live_submit_input_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let command = PresetCommand {
+            experiment: PaperPresetArg::E10RethLive,
+            scale: PresetScaleArg::Smoke,
+            out: Some(dir.path().to_path_buf()),
+            run_id: Some("e10-operator-contract".into()),
+            seeds: Some("0".into()),
+            repetitions: 1,
+            warmup_runs: 0,
+            calibration_source: None,
+            #[cfg(feature = "sp1")]
+            sp1_elf: None,
+        };
+
+        preset_command(command).unwrap();
+
+        let schema_path = dir
+            .path()
+            .join("operator-input-schemas")
+            .join("reth-live-submit-evidence.schema.json");
+        assert!(schema_path.is_file());
+        let schema: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(schema_path).unwrap()).unwrap();
+        assert_eq!(schema["properties"]["schema_version"]["const"], 1);
+        assert_eq!(schema["properties"]["source"]["$ref"], "#/$defs/source");
+        assert_eq!(
+            schema["$defs"]["source"]["properties"]["live_submission_transport"]["const"],
+            true
+        );
+
+        let preset: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.path().join("preset.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            preset["operator_input_schemas"][0],
+            "operator-input-schemas/reth-live-submit-evidence.schema.json"
+        );
     }
 
     #[test]

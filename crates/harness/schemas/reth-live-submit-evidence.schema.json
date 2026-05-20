@@ -1,0 +1,382 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "nonemptyString": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "hex": {
+      "pattern": "^0x[0-9a-fA-F]+$",
+      "type": "string"
+    },
+    "address": {
+      "pattern": "^0x[0-9a-fA-F]{40}$",
+      "type": "string"
+    },
+    "source": {
+      "additionalProperties": true,
+      "properties": {
+        "capture_duration_ms": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "captured_at_unix_ms": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "chain_id": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "confirmation_observer": {
+          "const": "confirmed-nullifier-event",
+          "type": "string"
+        },
+        "confirmed_nullifier_events": {
+          "const": true,
+          "type": "boolean"
+        },
+        "event_source": {
+          "const": "reth-live",
+          "type": "string"
+        },
+        "exact_block_witnesses": {
+          "const": true,
+          "type": "boolean"
+        },
+        "inclusion_observer": {
+          "const": "reth-canonical-chain",
+          "type": "string"
+        },
+        "live_submission_transport": {
+          "const": true,
+          "type": "boolean"
+        },
+        "operator_notes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "privacy_class": {
+          "const": "aggregate",
+          "type": "string"
+        },
+        "reth_node_label": {
+          "$ref": "#/$defs/nonemptyString"
+        },
+        "sidecar_run_id": {
+          "$ref": "#/$defs/nonemptyString"
+        },
+        "source_command_hash": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/hex"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_kind": {
+          "const": "operator-reth-live-submit",
+          "type": "string"
+        },
+        "submission_transport": {
+          "const": "live-sidecar",
+          "type": "string"
+        },
+        "tx_source": {
+          "$ref": "#/$defs/nonemptyString"
+        },
+        "witness_provider_label": {
+          "$ref": "#/$defs/nonemptyString"
+        }
+      },
+      "required": [
+        "privacy_class",
+        "source_kind",
+        "chain_id",
+        "event_source",
+        "tx_source",
+        "sidecar_run_id",
+        "captured_at_unix_ms",
+        "capture_duration_ms",
+        "reth_node_label",
+        "witness_provider_label",
+        "submission_transport",
+        "inclusion_observer",
+        "confirmation_observer",
+        "exact_block_witnesses",
+        "live_submission_transport",
+        "confirmed_nullifier_events"
+      ],
+      "type": "object"
+    },
+    "step": {
+      "additionalProperties": true,
+      "properties": {
+        "elapsed_ns": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "label": {
+          "$ref": "#/$defs/nonemptyString"
+        },
+        "status": {
+          "const": "ok",
+          "type": "string"
+        },
+        "step_id": {
+          "enum": [
+            "prepare-reth-live-exact-witness-tx",
+            "submit-reth-live-envelope",
+            "observe-reth-live-builder-inclusion",
+            "observe-reth-live-confirmation"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "step_id",
+        "label",
+        "elapsed_ns",
+        "status"
+      ],
+      "type": "object"
+    },
+    "manifestUser": {
+      "additionalProperties": true,
+      "properties": {
+        "address": {
+          "$ref": "#/$defs/address"
+        },
+        "label": {
+          "$ref": "#/$defs/nonemptyString"
+        },
+        "nonce_plan": {
+          "$ref": "#/$defs/nonemptyString"
+        },
+        "privacy_class": {
+          "const": "restricted-diagnostic",
+          "type": "string"
+        },
+        "tx_source": {
+          "$ref": "#/$defs/nonemptyString"
+        }
+      },
+      "required": [
+        "privacy_class",
+        "label",
+        "address",
+        "tx_source",
+        "nonce_plan"
+      ],
+      "type": "object"
+    },
+    "recordArray": {
+      "items": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "nonemptyRecordArray": {
+      "items": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "records": {
+      "additionalProperties": false,
+      "properties": {
+        "account_state": {
+          "$ref": "#/$defs/recordArray"
+        },
+        "blocks": {
+          "$ref": "#/$defs/recordArray"
+        },
+        "events": {
+          "$ref": "#/$defs/nonemptyRecordArray"
+        },
+        "filtering": {
+          "$ref": "#/$defs/nonemptyRecordArray"
+        },
+        "inclusion_candidates": {
+          "$ref": "#/$defs/nonemptyRecordArray"
+        },
+        "inclusions": {
+          "$ref": "#/$defs/nonemptyRecordArray"
+        },
+        "opened_payload_diagnostics": {
+          "$ref": "#/$defs/recordArray"
+        },
+        "openings": {
+          "$ref": "#/$defs/recordArray"
+        },
+        "pool_metrics": {
+          "$ref": "#/$defs/recordArray"
+        },
+        "projection_links": {
+          "$ref": "#/$defs/recordArray"
+        },
+        "replay_inputs": {
+          "$ref": "#/$defs/nonemptyRecordArray"
+        },
+        "scheduler": {
+          "$ref": "#/$defs/recordArray"
+        },
+        "txs": {
+          "$ref": "#/$defs/nonemptyRecordArray"
+        },
+        "verifier_queue": {
+          "$ref": "#/$defs/recordArray"
+        },
+        "witnesses": {
+          "$ref": "#/$defs/nonemptyRecordArray"
+        },
+        "workload_events": {
+          "$ref": "#/$defs/recordArray"
+        }
+      },
+      "required": [
+        "events",
+        "txs",
+        "witnesses",
+        "replay_inputs",
+        "filtering",
+        "inclusion_candidates",
+        "inclusions"
+      ],
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "properties": {
+        "steps": {
+          "contains": {
+            "properties": {
+              "step_id": {
+                "const": "prepare-reth-live-exact-witness-tx",
+                "type": "string"
+              }
+            },
+            "required": [
+              "step_id"
+            ],
+            "type": "object"
+          },
+          "minContains": 1
+        }
+      }
+    },
+    {
+      "properties": {
+        "steps": {
+          "contains": {
+            "properties": {
+              "step_id": {
+                "const": "submit-reth-live-envelope",
+                "type": "string"
+              }
+            },
+            "required": [
+              "step_id"
+            ],
+            "type": "object"
+          },
+          "minContains": 1
+        }
+      }
+    },
+    {
+      "properties": {
+        "steps": {
+          "contains": {
+            "properties": {
+              "step_id": {
+                "const": "observe-reth-live-builder-inclusion",
+                "type": "string"
+              }
+            },
+            "required": [
+              "step_id"
+            ],
+            "type": "object"
+          },
+          "minContains": 1
+        }
+      }
+    },
+    {
+      "properties": {
+        "steps": {
+          "contains": {
+            "properties": {
+              "step_id": {
+                "const": "observe-reth-live-confirmation",
+                "type": "string"
+              }
+            },
+            "required": [
+              "step_id"
+            ],
+            "type": "object"
+          },
+          "minContains": 1
+        }
+      }
+    }
+  ],
+  "properties": {
+    "records": {
+      "$ref": "#/$defs/records"
+    },
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "source": {
+      "$ref": "#/$defs/source"
+    },
+    "steps": {
+      "items": {
+        "$ref": "#/$defs/step"
+      },
+      "minItems": 4,
+      "type": "array"
+    },
+    "users": {
+      "items": {
+        "$ref": "#/$defs/manifestUser"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "workload": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "source",
+    "users",
+    "steps",
+    "records"
+  ],
+  "title": "GhostPool operator Reth live-submit evidence input",
+  "type": "object"
+}
