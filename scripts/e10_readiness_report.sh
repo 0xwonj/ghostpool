@@ -129,6 +129,11 @@ jq_available() {
   command -v jq >/dev/null 2>&1
 }
 
+last_nonempty_line() {
+  local value="$1"
+  printf '%s\n' "${value}" | sed '/^[[:space:]]*$/d' | tail -n 1
+}
+
 if [[ -z "${suite_root}" ]]; then
   add_check "suite_root" "fail" "GHOSTPOOL_E10_SUITE_ROOT or --suite-root is required for final-suite readiness"
 elif [[ ! -d "${suite_root}" ]]; then
@@ -239,11 +244,34 @@ else
   add_check "GHOSTPOOL_E10_BLOCK_COUNT" "fail" "block count must be a positive integer: ${block_count}"
 fi
 
+start_block_valid=1
 if [[ -n "${GHOSTPOOL_E10_START_BLOCK:-}" ]]; then
   if is_uint "${GHOSTPOOL_E10_START_BLOCK}"; then
     add_check "GHOSTPOOL_E10_START_BLOCK" "pass" "start block is a nonnegative integer: ${GHOSTPOOL_E10_START_BLOCK}"
   else
+    start_block_valid=0
     add_check "GHOSTPOOL_E10_START_BLOCK" "fail" "start block must be a nonnegative integer: ${GHOSTPOOL_E10_START_BLOCK}"
+  fi
+fi
+
+if [[ "${reth_status}" == "has-mdbx-dat" ]] \
+  && feature_present reth "${features}" \
+  && is_positive_uint "${chain_id}" \
+  && is_positive_uint "${block_count}" \
+  && [[ "${start_block_valid}" -eq 1 ]]; then
+  reth_range_args=(--block-count "${block_count}")
+  if [[ -n "${GHOSTPOOL_E10_START_BLOCK:-}" ]]; then
+    reth_range_args+=(--start-block "${GHOSTPOOL_E10_START_BLOCK}")
+  fi
+  if reth_check_output="$(cargo run -p ghostpool-harness --features "${features}" -- \
+    measure reth-db-check \
+    --reth-db "${GHOSTPOOL_RETH_DB}" \
+    --chain-id "${chain_id}" \
+    "${reth_range_args[@]}" 2>&1)"; then
+    add_check "reth_db_canonical_access" "pass" "Reth DB opened read-only and canonical-header access passed"
+  else
+    reth_check_tail="$(last_nonempty_line "${reth_check_output}")"
+    add_check "reth_db_canonical_access" "fail" "Reth DB marker exists but canonical-header access failed: ${reth_check_tail}"
   fi
 fi
 
