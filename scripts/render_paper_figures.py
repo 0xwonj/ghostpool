@@ -14,6 +14,7 @@ import csv
 import html
 import json
 import math
+import os
 import re
 from pathlib import Path
 from statistics import mean
@@ -158,8 +159,18 @@ def svg_doc(width: int, height: int, body: list[str]) -> str:
     )
 
 
+def write_text_atomic(path: Path, content: str) -> None:
+    tmp_path = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+    try:
+        tmp_path.write_text(content, encoding="utf-8")
+        tmp_path.replace(path)
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink()
+
+
 def write_svg(path: Path, width: int, height: int, body: list[str]) -> None:
-    path.write_text(svg_doc(width, height, body), encoding="utf-8")
+    write_text_atomic(path, svg_doc(width, height, body))
 
 
 def nice_ticks(max_value: float, count: int = 5) -> list[float]:
@@ -487,9 +498,9 @@ def render_all(aggregate_dir: Path, out_dir: Path) -> dict:
         },
         "outputs": outputs,
     }
-    (out_dir / "manifest.json").write_text(
+    write_text_atomic(
+        out_dir / "manifest.json",
         json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
     )
     return manifest
 
