@@ -431,6 +431,7 @@ mod tests {
             calibration_model: None,
             calibration_source: None,
             proof_corpus_hash: None,
+            proof_corpus_manifest_hash: None,
             proof_corpus_size: None,
             proof_corpus_sampling: None,
             proof_corpus_binding: None,

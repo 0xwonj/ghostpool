@@ -542,6 +542,8 @@ impl ProofCorpusEntry {
 pub struct ProofCorpusMetadata {
     /// Deterministic hash over the JSONL corpus entries.
     pub hash: B256,
+    /// Proof backend manifest hash shared by every corpus entry.
+    pub manifest_hash: B256,
     /// Number of corpus entries.
     pub size: usize,
     /// Sampling policy label.
@@ -580,12 +582,14 @@ impl ProofCorpusReplayModel {
         }
         validate_replay_corpus_entries(&entries)?;
         let hash = proof_corpus_hash(&entries)?;
+        let manifest_hash = entries[0].manifest_hash;
         let size = entries.len();
         Ok(Self {
             entries: Arc::new(entries),
             seed,
             metadata: ProofCorpusMetadata {
                 hash,
+                manifest_hash,
                 size,
                 sampling: proof_corpus_sampling_label(seed),
                 binding: "manifest-hash+public-input-hash".into(),
@@ -639,6 +643,7 @@ impl ProofCorpusReplayModel {
 }
 
 fn validate_replay_corpus_entries(entries: &[ProofCorpusEntry]) -> HarnessResult<()> {
+    let corpus_manifest_hash = entries.first().map(|entry| entry.manifest_hash);
     for (expected_index, entry) in entries.iter().enumerate() {
         if entry.schema_version != 1 {
             return Err(HarnessError::InvalidConfig(format!(
@@ -650,6 +655,16 @@ fn validate_replay_corpus_entries(entries: &[ProofCorpusEntry]) -> HarnessResult
             return Err(HarnessError::InvalidConfig(format!(
                 "proof corpus entry at row {expected_index} has sample_index {}; proof-corpus-replay requires zero-based contiguous sample indices",
                 entry.sample_index
+            )));
+        }
+        if Some(entry.manifest_hash) != corpus_manifest_hash {
+            return Err(HarnessError::InvalidConfig(format!(
+                "proof corpus entry {} manifest_hash {} does not match corpus manifest_hash {}",
+                entry.sample_index,
+                entry.manifest_hash,
+                corpus_manifest_hash
+                    .map(|hash| hash.to_string())
+                    .unwrap_or_else(|| "none".into())
             )));
         }
         if entry.proof_size_bytes != entry.proof.data.len() {
@@ -902,6 +917,25 @@ mod tests {
             .to_string();
 
         assert!(err.contains("zero-based contiguous sample indices"));
+    }
+
+    #[test]
+    fn proof_corpus_replay_rejects_mixed_manifest_hashes() {
+        let verifier = InsecureFixtureVerifier::new();
+        let inputs = test_leaf_inputs(verifier.manifest());
+        let proof =
+            fixtures::make_insecure_leaf_proof_with_manifest(verifier.manifest(), &inputs).unwrap();
+        let first =
+            ProofCorpusEntry::new(0, verifier.manifest(), proof.clone(), inputs.clone()).unwrap();
+        let mut second = ProofCorpusEntry::new(1, verifier.manifest(), proof, inputs).unwrap();
+        second.manifest_hash = B256::repeat_byte(0x42);
+
+        let err = ProofCostController::proof_corpus_replay(vec![first, second], 0)
+            .unwrap_err()
+            .to_string();
+
+        assert!(err.contains("manifest_hash"));
+        assert!(err.contains("does not match corpus manifest_hash"));
     }
 
     #[test]

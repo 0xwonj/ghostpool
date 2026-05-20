@@ -186,6 +186,9 @@ struct CommonRunArgs {
     /// Internal proof corpus hash discovered from --calibration-source.
     #[arg(skip)]
     proof_corpus_hash: Option<String>,
+    /// Internal proof corpus source manifest hash discovered from --calibration-source.
+    #[arg(skip)]
+    proof_corpus_manifest_hash: Option<String>,
     /// Internal proof corpus entry count discovered from --calibration-source.
     #[arg(skip)]
     proof_corpus_size: Option<usize>,
@@ -3322,6 +3325,7 @@ async fn execute_reth_live_submit_import_row(
             .as_ref()
             .map(|path| path.display().to_string()),
         proof_corpus_hash: common.proof_corpus_hash,
+        proof_corpus_manifest_hash: common.proof_corpus_manifest_hash,
         proof_corpus_size: common.proof_corpus_size,
         proof_corpus_sampling: common.proof_corpus_sampling,
         proof_corpus_binding: common.proof_corpus_binding,
@@ -6055,6 +6059,7 @@ async fn measure_envelope_size(
         calibration_model: None,
         calibration_source: None,
         proof_corpus_hash: None,
+        proof_corpus_manifest_hash: None,
         proof_corpus_size: None,
         proof_corpus_sampling: None,
         proof_corpus_binding: None,
@@ -6324,6 +6329,7 @@ fn run_descriptor(
             .as_ref()
             .map(|path| path.display().to_string()),
         proof_corpus_hash: common.proof_corpus_hash.clone(),
+        proof_corpus_manifest_hash: common.proof_corpus_manifest_hash.clone(),
         proof_corpus_size: common.proof_corpus_size,
         proof_corpus_sampling: common.proof_corpus_sampling.clone(),
         proof_corpus_binding: common.proof_corpus_binding.clone(),
@@ -6379,6 +6385,7 @@ fn calibration_run_descriptor(
         calibration_model: None,
         calibration_source: None,
         proof_corpus_hash: None,
+        proof_corpus_manifest_hash: None,
         proof_corpus_size: None,
         proof_corpus_sampling: None,
         proof_corpus_binding: None,
@@ -6853,6 +6860,7 @@ fn proof_corpus_path_from_calibration_source(source: &Path) -> PathBuf {
 
 fn apply_proof_corpus_metadata(common: &mut CommonRunArgs, metadata: &ProofCorpusMetadata) {
     common.proof_corpus_hash = Some(metadata.hash.to_string());
+    common.proof_corpus_manifest_hash = Some(metadata.manifest_hash.to_string());
     common.proof_corpus_size = Some(metadata.size);
     common.proof_corpus_sampling = Some(metadata.sampling.clone());
     common.proof_corpus_binding = Some(metadata.binding.clone());
@@ -7051,6 +7059,7 @@ struct PaperPackageCompatibility {
     calibration_model: Option<String>,
     calibration_source: Option<String>,
     proof_corpus_hash: Option<String>,
+    proof_corpus_manifest_hash: Option<String>,
     proof_corpus_binding: Option<String>,
     chain_id: u64,
     protocol_version: u8,
@@ -7124,6 +7133,7 @@ struct PaperPackageRun {
     calibration_model: Option<String>,
     calibration_source: Option<String>,
     proof_corpus_hash: Option<String>,
+    proof_corpus_manifest_hash: Option<String>,
     proof_corpus_size: Option<usize>,
     proof_corpus_sampling: Option<String>,
     proof_corpus_binding: Option<String>,
@@ -7164,6 +7174,7 @@ struct PaperPackageFigureInput {
     calibration_model: Option<String>,
     calibration_source: Option<String>,
     proof_corpus_hash: Option<String>,
+    proof_corpus_manifest_hash: Option<String>,
     proof_corpus_size: Option<usize>,
     proof_corpus_sampling: Option<String>,
     proof_corpus_binding: Option<String>,
@@ -7292,6 +7303,19 @@ fn ensure_aggregate_compatible(rows: &[AggregateRow]) -> Result<(), Box<dyn std:
                     .unwrap_or_else(|| "none".into()),
             ),
             (
+                "proof_corpus_manifest_hash",
+                first
+                    .run
+                    .proof_corpus_manifest_hash
+                    .clone()
+                    .unwrap_or_else(|| "none".into()),
+                manifest
+                    .run
+                    .proof_corpus_manifest_hash
+                    .clone()
+                    .unwrap_or_else(|| "none".into()),
+            ),
+            (
                 "proof_corpus_binding",
                 first
                     .run
@@ -7369,6 +7393,7 @@ fn build_paper_package_index(
                 calibration_model: manifest.run.calibration_model.clone(),
                 calibration_source: manifest.run.calibration_source.clone(),
                 proof_corpus_hash: manifest.run.proof_corpus_hash.clone(),
+                proof_corpus_manifest_hash: manifest.run.proof_corpus_manifest_hash.clone(),
                 proof_corpus_size: manifest.run.proof_corpus_size,
                 proof_corpus_sampling: manifest.run.proof_corpus_sampling.clone(),
                 proof_corpus_binding: manifest.run.proof_corpus_binding.clone(),
@@ -7416,6 +7441,7 @@ fn build_paper_package_index(
                         calibration_model: manifest.run.calibration_model.clone(),
                         calibration_source: manifest.run.calibration_source.clone(),
                         proof_corpus_hash: manifest.run.proof_corpus_hash.clone(),
+                        proof_corpus_manifest_hash: manifest.run.proof_corpus_manifest_hash.clone(),
                         proof_corpus_size: manifest.run.proof_corpus_size,
                         proof_corpus_sampling: manifest.run.proof_corpus_sampling.clone(),
                         proof_corpus_binding: manifest.run.proof_corpus_binding.clone(),
@@ -7467,6 +7493,9 @@ fn build_paper_package_index(
             }),
             proof_corpus_hash: compatibility_option_string(rows, |manifest| {
                 manifest.run.proof_corpus_hash.clone()
+            }),
+            proof_corpus_manifest_hash: compatibility_option_string(rows, |manifest| {
+                manifest.run.proof_corpus_manifest_hash.clone()
             }),
             proof_corpus_binding: compatibility_option_string(rows, |manifest| {
                 manifest.run.proof_corpus_binding.clone()
@@ -8791,9 +8820,19 @@ fn suite_proof_corpus_metadata_rejection(
             entries.len()
         )));
     }
-    if let Some(rejection) =
-        suite_proof_corpus_entries_internal_binding_rejection(manifest, &entries)
-    {
+    let Some(recorded_manifest_hash) = manifest.run.proof_corpus_manifest_hash.as_deref() else {
+        return Ok(Some("missing proof_corpus_manifest_hash".into()));
+    };
+    let Ok(recorded_manifest_hash) = recorded_manifest_hash.parse::<B256>() else {
+        return Ok(Some(
+            "proof_corpus_manifest_hash is not a B256 value".into(),
+        ));
+    };
+    if let Some(rejection) = suite_proof_corpus_entries_internal_binding_rejection(
+        manifest,
+        &entries,
+        recorded_manifest_hash,
+    ) {
         return Ok(Some(rejection));
     }
     let computed_hash = proof_corpus_hash(&entries)?.to_string();
@@ -8819,6 +8858,7 @@ fn suite_proof_corpus_metadata_rejection(
 fn suite_proof_corpus_entries_internal_binding_rejection(
     manifest: &HarnessManifest,
     entries: &[ProofCorpusEntry],
+    recorded_manifest_hash: B256,
 ) -> Option<String> {
     let Ok(suite) = resolve_commitment_suite(&manifest.run.commitment_suite_id) else {
         return Some("unknown commitment_suite_id for proof corpus binding".into());
@@ -8836,10 +8876,10 @@ fn suite_proof_corpus_entries_internal_binding_rejection(
                 entry.sample_index
             ));
         }
-        if entry.manifest_hash != manifest.run.proof_manifest_hash {
+        if entry.manifest_hash != recorded_manifest_hash {
             return Some(format!(
-                "proof corpus entry {expected_index} manifest_hash {} does not match run proof_manifest_hash {}",
-                entry.manifest_hash, manifest.run.proof_manifest_hash
+                "proof corpus entry {expected_index} manifest_hash {} does not match proof_corpus_manifest_hash {}",
+                entry.manifest_hash, recorded_manifest_hash
             ));
         }
         if entry.public_inputs.chain_id != manifest.run.chain_id {
@@ -9120,13 +9160,13 @@ fn write_aggregate_claims(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut file = BufWriter::new(File::create(path)?);
     file.write_all(
-        b"run_id,scenario,profile,artifact_mode,chain_backend,event_source,tx_source,prover_mode,verifier_mode,proof_backend,calibration_model,calibration_source,proof_corpus_hash,proof_corpus_size,proof_corpus_sampling,proof_corpus_binding,builder_surface,client_path_coverage,chain_evidence_label,zk_evidence_label,unsupported_claims,limitations,validation_status,paper_usable\n",
+        b"run_id,scenario,profile,artifact_mode,chain_backend,event_source,tx_source,prover_mode,verifier_mode,proof_backend,calibration_model,calibration_source,proof_corpus_hash,proof_corpus_manifest_hash,proof_corpus_size,proof_corpus_sampling,proof_corpus_binding,builder_surface,client_path_coverage,chain_evidence_label,zk_evidence_label,unsupported_claims,limitations,validation_status,paper_usable\n",
     )?;
     for row in rows {
         let (_, manifest, _, claims, validation) = row;
         writeln!(
             file,
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             csv_escape(&manifest.run.run_id),
             csv_escape(&manifest.run.scenario),
             csv_escape(&manifest.run.profile),
@@ -9140,6 +9180,13 @@ fn write_aggregate_claims(
             csv_escape(manifest.run.calibration_model.as_deref().unwrap_or("")),
             csv_escape(manifest.run.calibration_source.as_deref().unwrap_or("")),
             csv_escape(manifest.run.proof_corpus_hash.as_deref().unwrap_or("")),
+            csv_escape(
+                manifest
+                    .run
+                    .proof_corpus_manifest_hash
+                    .as_deref()
+                    .unwrap_or("")
+            ),
             manifest
                 .run
                 .proof_corpus_size
@@ -9190,12 +9237,12 @@ fn write_paper_figure_inputs(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut file = BufWriter::new(File::create(path)?);
     file.write_all(
-        b"figure_input,run_id,scenario,profile,artifact_mode,chain_backend,event_source,tx_source,prover_mode,verifier_mode,proof_backend,calibration_model,calibration_source,proof_corpus_hash,proof_corpus_size,proof_corpus_sampling,proof_corpus_binding,chain_evidence_label,zk_evidence_label,validation_status,paper_usable,artifact_status,source_plot,path\n",
+        b"figure_input,run_id,scenario,profile,artifact_mode,chain_backend,event_source,tx_source,prover_mode,verifier_mode,proof_backend,calibration_model,calibration_source,proof_corpus_hash,proof_corpus_manifest_hash,proof_corpus_size,proof_corpus_sampling,proof_corpus_binding,chain_evidence_label,zk_evidence_label,validation_status,paper_usable,artifact_status,source_plot,path\n",
     )?;
     for input in figure_inputs {
         writeln!(
             file,
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             csv_escape(&input.figure_input),
             csv_escape(&input.run_id),
             csv_escape(&input.scenario),
@@ -9210,6 +9257,7 @@ fn write_paper_figure_inputs(
             csv_escape(input.calibration_model.as_deref().unwrap_or("")),
             csv_escape(input.calibration_source.as_deref().unwrap_or("")),
             csv_escape(input.proof_corpus_hash.as_deref().unwrap_or("")),
+            csv_escape(input.proof_corpus_manifest_hash.as_deref().unwrap_or("")),
             input
                 .proof_corpus_size
                 .map(|value| value.to_string())
@@ -9328,6 +9376,7 @@ fn figure_bundle_metadata_header() -> Vec<String> {
         "calibration_model",
         "calibration_source",
         "proof_corpus_hash",
+        "proof_corpus_manifest_hash",
         "proof_corpus_size",
         "proof_corpus_sampling",
         "proof_corpus_binding",
@@ -9360,6 +9409,7 @@ fn figure_bundle_metadata_row(input: &PaperPackageFigureInput) -> Vec<String> {
         input.calibration_model.clone().unwrap_or_default(),
         input.calibration_source.clone().unwrap_or_default(),
         input.proof_corpus_hash.clone().unwrap_or_default(),
+        input.proof_corpus_manifest_hash.clone().unwrap_or_default(),
         input
             .proof_corpus_size
             .map(|value| value.to_string())
@@ -12341,6 +12391,7 @@ mod tests {
         set_validation_counts(&mut row, expected_txs, expected_txs, expected_txs, 0, 0, 0);
         if proof_corpus_ready {
             row.1.run.proof_corpus_hash = Some(format!("0x{:064x}", 1));
+            row.1.run.proof_corpus_manifest_hash = Some(format!("0x{:064x}", 1));
             row.1.run.proof_corpus_size = Some(SUITE_MIN_PROOF_CORPUS_SIZE);
             row.1.run.proof_corpus_sampling = Some("deterministic-seeded-round-robin:0".into());
             row.1.run.proof_corpus_binding = Some("manifest-hash+public-input-hash".into());
@@ -12362,6 +12413,11 @@ mod tests {
             Some("proof-corpus-replay") => {
                 row.1.run.calibration_source = Some(corpus_source.display().to_string());
                 row.1.run.proof_corpus_hash = Some(corpus_hash.to_owned());
+                row.1.run.proof_corpus_manifest_hash =
+                    read_jsonl::<ProofCorpusEntry>(corpus_source)
+                        .unwrap()
+                        .first()
+                        .map(|entry| entry.manifest_hash.to_string());
                 row.1.run.proof_corpus_size = Some(corpus_size);
                 row.1.run.proof_corpus_sampling = Some("deterministic-seeded-round-robin:0".into());
                 row.1.run.proof_corpus_binding = Some("manifest-hash+public-input-hash".into());
@@ -13287,13 +13343,13 @@ mod tests {
 
         let figures_csv = fs::read_to_string(out.join("figures.csv")).unwrap();
         assert!(figures_csv.contains(
-            "calibration_model,calibration_source,proof_corpus_hash,proof_corpus_size,proof_corpus_sampling,proof_corpus_binding,chain_evidence_label,zk_evidence_label"
+            "calibration_model,calibration_source,proof_corpus_hash,proof_corpus_manifest_hash,proof_corpus_size,proof_corpus_sampling,proof_corpus_binding,chain_evidence_label,zk_evidence_label"
         ));
         assert!(figures_csv.contains("counts,agg-run,verifier-calibration,evaluation"));
         assert!(figures_csv.contains("fixture-or-reference-only,pass,true,pass,plots/counts.csv"));
         let claims_csv = fs::read_to_string(out.join("claims.csv")).unwrap();
         assert!(claims_csv.contains(
-            "run_id,scenario,profile,artifact_mode,chain_backend,event_source,tx_source,prover_mode,verifier_mode,proof_backend,calibration_model,calibration_source,proof_corpus_hash,proof_corpus_size,proof_corpus_sampling,proof_corpus_binding,builder_surface,client_path_coverage,chain_evidence_label,zk_evidence_label,unsupported_claims,limitations,validation_status,paper_usable"
+            "run_id,scenario,profile,artifact_mode,chain_backend,event_source,tx_source,prover_mode,verifier_mode,proof_backend,calibration_model,calibration_source,proof_corpus_hash,proof_corpus_manifest_hash,proof_corpus_size,proof_corpus_sampling,proof_corpus_binding,builder_surface,client_path_coverage,chain_evidence_label,zk_evidence_label,unsupported_claims,limitations,validation_status,paper_usable"
         ));
         assert!(claims_csv.contains("agg-run,verifier-calibration,evaluation"));
         assert!(claims_csv.contains(
@@ -13304,7 +13360,7 @@ mod tests {
         ));
         let counts_bundle = fs::read_to_string(out.join("figures").join("counts.csv")).unwrap();
         assert!(counts_bundle.contains(
-            "figure_input,run_id,scenario,profile,artifact_mode,chain_backend,event_source,tx_source,prover_mode,verifier_mode,proof_backend,calibration_model,calibration_source,proof_corpus_hash,proof_corpus_size,proof_corpus_sampling,proof_corpus_binding,chain_evidence_label,zk_evidence_label,validation_status,paper_usable,artifact_status,source_plot,source_path,name,value"
+            "figure_input,run_id,scenario,profile,artifact_mode,chain_backend,event_source,tx_source,prover_mode,verifier_mode,proof_backend,calibration_model,calibration_source,proof_corpus_hash,proof_corpus_manifest_hash,proof_corpus_size,proof_corpus_sampling,proof_corpus_binding,chain_evidence_label,zk_evidence_label,validation_status,paper_usable,artifact_status,source_plot,source_path,name,value"
         ));
         assert!(
             counts_bundle.contains("fixture-or-reference-only,pass,true,pass,plots/counts.csv")
@@ -14057,21 +14113,24 @@ mod tests {
         ));
         let corpus_manifest_hash =
             read_jsonl::<ProofCorpusEntry>(&corpus_source).unwrap()[0].manifest_hash;
-        replay.1.run.proof_manifest_hash = corpus_manifest_hash;
+        assert_eq!(
+            replay.1.run.proof_corpus_manifest_hash.as_deref(),
+            Some(corpus_manifest_hash.to_string().as_str())
+        );
         assert!(suite_calibration_metadata_ready(
             &replay,
             "proof-corpus-replay"
         ));
-        replay.1.run.proof_manifest_hash = B256::repeat_byte(0x11);
+        replay.1.run.proof_corpus_manifest_hash = Some(B256::repeat_byte(0x11).to_string());
         assert!(!suite_calibration_metadata_ready(
             &replay,
             "proof-corpus-replay"
         ));
         assert!(
             suite_calibration_metadata_rejection(&replay, "proof-corpus-replay")
-                .is_some_and(|rejection| rejection.contains("manifest_hash"))
+                .is_some_and(|rejection| rejection.contains("proof_corpus_manifest_hash"))
         );
-        replay.1.run.proof_manifest_hash = corpus_manifest_hash;
+        replay.1.run.proof_corpus_manifest_hash = Some(corpus_manifest_hash.to_string());
         replay.1.run.proof_corpus_sampling = Some("deterministic-seeded-round-robin:1".into());
         assert!(!suite_calibration_metadata_ready(
             &replay,

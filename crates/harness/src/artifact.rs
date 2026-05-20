@@ -1859,6 +1859,8 @@ pub struct PaperClaims {
     pub calibration_model: Option<String>,
     /// Optional proof corpus hash.
     pub proof_corpus_hash: Option<String>,
+    /// Optional proof corpus source manifest hash.
+    pub proof_corpus_manifest_hash: Option<String>,
     /// Optional proof corpus size.
     pub proof_corpus_size: Option<usize>,
     /// Optional proof corpus sampling policy.
@@ -2101,6 +2103,8 @@ pub struct HarnessRunDescriptor {
     pub calibration_source: Option<String>,
     /// Optional proof corpus hash.
     pub proof_corpus_hash: Option<String>,
+    /// Optional proof corpus source manifest hash.
+    pub proof_corpus_manifest_hash: Option<String>,
     /// Optional proof corpus size.
     pub proof_corpus_size: Option<usize>,
     /// Optional proof corpus sampling policy.
@@ -2977,6 +2981,7 @@ pub fn structured_claims(run: &HarnessRunDescriptor, records: &LifecycleRecords)
         calibration_source: run.calibration_source.clone(),
         calibration_model: run.calibration_model.clone(),
         proof_corpus_hash: run.proof_corpus_hash.clone(),
+        proof_corpus_manifest_hash: run.proof_corpus_manifest_hash.clone(),
         proof_corpus_size: run.proof_corpus_size,
         proof_corpus_sampling: run.proof_corpus_sampling.clone(),
         proof_corpus_binding: run.proof_corpus_binding.clone(),
@@ -3315,6 +3320,12 @@ fn artifact_consistency_violations(
         "proof_corpus_hash",
         run.proof_corpus_hash.as_deref(),
         claims.proof_corpus_hash.as_deref(),
+    );
+    push_option_mismatch(
+        &mut violations,
+        "proof_corpus_manifest_hash",
+        run.proof_corpus_manifest_hash.as_deref(),
+        claims.proof_corpus_manifest_hash.as_deref(),
     );
     if run.proof_corpus_size != claims.proof_corpus_size {
         violations.push(format!(
@@ -5160,6 +5171,7 @@ fn validate_run_label_consistency(run: &HarnessRunDescriptor, violations: &mut V
         }
         Some("logical-delay" | "modeled-queue") => {
             if run.proof_corpus_hash.is_some()
+                || run.proof_corpus_manifest_hash.is_some()
                 || run.proof_corpus_size.is_some()
                 || run.proof_corpus_sampling.is_some()
                 || run.proof_corpus_binding.is_some()
@@ -5171,6 +5183,7 @@ fn validate_run_label_consistency(run: &HarnessRunDescriptor, violations: &mut V
         }
         _ => {
             if run.proof_corpus_hash.is_some()
+                || run.proof_corpus_manifest_hash.is_some()
                 || run.proof_corpus_size.is_some()
                 || run.proof_corpus_sampling.is_some()
                 || run.proof_corpus_binding.is_some()
@@ -5335,6 +5348,15 @@ fn validate_proof_corpus_replay_labels(run: &HarnessRunDescriptor, violations: &
         }
         Some(_) => {}
         None => violations.push("proof-corpus-replay requires proof_corpus_hash".into()),
+    }
+    match run.proof_corpus_manifest_hash.as_deref() {
+        Some(hash) if hash.parse::<B256>().is_err() => {
+            violations.push(format!(
+                "proof_corpus_manifest_hash {hash} is not a valid B256"
+            ));
+        }
+        Some(_) => {}
+        None => violations.push("proof-corpus-replay requires proof_corpus_manifest_hash".into()),
     }
     match run.proof_corpus_size {
         Some(size) if size > 0 => {}
@@ -8815,6 +8837,7 @@ fn schema_properties(path: &str) -> Option<serde_json::Value> {
                 },
                 "proof_corpus_binding": string_enum_or_null(PROOF_CORPUS_BINDINGS),
                 "proof_corpus_hash": string_or_null(),
+                "proof_corpus_manifest_hash": hex_string_or_null(),
                 "proof_corpus_sampling": proof_corpus_sampling_or_null(),
                 "proof_corpus_size": integer_or_null(),
                 "proof_manifest_hash": hex_string(),
@@ -8948,6 +8971,7 @@ fn schema_properties(path: &str) -> Option<serde_json::Value> {
             "proof_backend": { "enum": PROOF_BACKEND_LABELS, "type": "string" },
             "proof_corpus_binding": string_enum_or_null(PROOF_CORPUS_BINDINGS),
             "proof_corpus_hash": string_or_null(),
+            "proof_corpus_manifest_hash": hex_string_or_null(),
             "proof_corpus_sampling": proof_corpus_sampling_or_null(),
             "proof_corpus_size": integer_or_null(),
             "prover_mode": { "enum": ["fixture", "calibrated", "real"], "type": "string" },
@@ -10325,6 +10349,7 @@ mod tests {
             calibration_model: None,
             calibration_source: None,
             proof_corpus_hash: None,
+            proof_corpus_manifest_hash: None,
             proof_corpus_size: None,
             proof_corpus_sampling: None,
             proof_corpus_binding: None,
