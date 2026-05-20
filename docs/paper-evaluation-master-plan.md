@@ -799,6 +799,11 @@ Work:
   by prover or verifier calibration so concurrency rows measure verifier
   throughput over the same real proof set instead of regenerating proofs per
   concurrency point;
+- support explicit verifier proof-corpus replay, where `--samples` counts
+  actual verifier invocations and the calibration artifact records
+  `evidence_kind=proof-corpus-replay`, `unique_proof_count`, and
+  `verification_invocations`; this is the preferred 1k verifier figure path
+  when generating 1000 unique SP1 proofs is too expensive;
 - emit per-sample calibration evidence as a final validated
   `calibration/samples.jsonl` file and as incremental partial JSONL checkpoint
   streams during long real prover/verifier calibration runs; calibration
@@ -1019,9 +1024,13 @@ Implement and validate this package first:
 2. E2 prover calibration with 100 to 1000 samples when feasible. The preset
    supports `--samples <N>` so a result campaign can raise this without editing
    generated commands by hand.
-3. E3 verifier calibration with concurrency sweep. Use
-   `preset e3 --scale paper --samples 1000` for the preferred 1k real-verifier
-   figure campaign.
+3. E3 verifier calibration with concurrency sweep. For the preferred 1k
+   real-verifier figure campaign, first produce or reuse a 100+ row real SP1
+   `proof-corpus.jsonl`, then run
+   `preset e3 --scale paper --samples 1000 --calibration-source <proof-corpus.jsonl>`;
+   the generated commands add `--proof-corpus-replay`, so the figure claims
+   1000 actual verifier invocations over the explicitly reported unique proof
+   corpus rather than 1000 unique proof generations.
 4. E4 100k-scale mempool experiment with fixture verifier.
 5. E5 1k/10k/100k-scale mempool matrix with `modeled-queue` calibrated
    verifier evidence derived from real verifier calibration samples.

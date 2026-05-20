@@ -33,12 +33,30 @@
       "minLength": 1,
       "type": "string"
     },
+    "evidence_kind": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "mode": {
       "enum": [
         "fixture",
         "real"
       ],
       "type": "string"
+    },
+    "proof_corpus_sampling": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "proof_corpus_source": {
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "samples": {
       "minimum": 1,
@@ -51,6 +69,20 @@
       },
       "minItems": 1,
       "type": "array"
+    },
+    "unique_proof_count": {
+      "minimum": 1,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "verification_invocations": {
+      "minimum": 1,
+      "type": [
+        "integer",
+        "null"
+      ]
     }
   },
   "required": [

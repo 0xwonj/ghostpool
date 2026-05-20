@@ -673,14 +673,30 @@ def e3_verifier_latency(path: Path, package: dict, input_root: Path) -> dict | N
             "p50": percentile(latencies_ms, 0.50),
             "p95": percentile(latencies_ms, 0.95),
             "p99": percentile(latencies_ms, 0.99),
+            "samples": float(len(latencies_ms)),
+            "unique_proofs": float(
+                calibration.get("unique_proof_count") or len(latencies_ms)
+            ),
+            "replay": 1.0
+            if calibration.get("evidence_kind") == "proof-corpus-replay"
+            else 0.0,
         }
     if not rows:
         return None
     concurrencies = sorted(rows)
+    total_samples = int(sum(rows[concurrency]["samples"] for concurrency in concurrencies))
+    min_unique = int(min(rows[concurrency]["unique_proofs"] for concurrency in concurrencies))
+    replayed = any(rows[concurrency]["replay"] for concurrency in concurrencies)
+    subtitle = (
+        f"Real SP1 compressed verifier invocations, n={total_samples}; "
+        f"replayed corpus has at least {min_unique} unique proofs."
+        if replayed
+        else f"Real SP1 compressed verifier samples, n={total_samples}; latency percentiles are per proof."
+    )
     rendered = grouped_bar_chart(
         path,
         "E3 Verification Latency By Concurrency",
-        "Real SP1 compressed verifier samples; latency percentiles are per proof.",
+        subtitle,
         [str(concurrency) for concurrency in concurrencies],
         [
             ("p50", [rows[concurrency]["p50"] for concurrency in concurrencies], COLORS["teal"]),
@@ -696,6 +712,7 @@ def e3_verifier_latency(path: Path, package: dict, input_root: Path) -> dict | N
 
 def e3_verifier_throughput(path: Path, package: dict, input_root: Path) -> dict | None:
     throughput: dict[int, float] = {}
+    unique_by_concurrency: dict[int, int] = {}
     for run_id in admitted_run_ids(package, "E3"):
         calibration = read_calibration(input_root, run_id, "verifier-calibration.json")
         if not calibration or calibration.get("kind") != "verifier":
@@ -707,13 +724,23 @@ def e3_verifier_throughput(path: Path, package: dict, input_root: Path) -> dict 
         if not latencies_s:
             continue
         throughput[concurrency] = concurrency / mean(latencies_s)
+        if calibration.get("evidence_kind") == "proof-corpus-replay":
+            unique_by_concurrency[concurrency] = int(
+                calibration.get("unique_proof_count") or len(latencies_s)
+            )
     if not throughput:
         return None
     concurrencies = sorted(throughput)
+    replayed = bool(unique_by_concurrency)
+    min_unique = min(unique_by_concurrency.values()) if replayed else 0
     rendered = grouped_bar_chart(
         path,
         "E3 Verification Throughput Vs Concurrency",
-        "Throughput is concurrency divided by mean real verifier latency.",
+        (
+            f"Throughput is concurrency divided by mean real verifier latency; replay corpus >= {min_unique} unique proofs."
+            if replayed
+            else "Throughput is concurrency divided by mean real verifier latency."
+        ),
         [str(concurrency) for concurrency in concurrencies],
         [
             (

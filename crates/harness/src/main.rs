@@ -430,6 +430,9 @@ struct CalibrationArgs {
     /// Existing proof corpus JSONL to reuse for verifier calibration.
     #[arg(long)]
     proof_corpus_source: Option<PathBuf>,
+    /// Replay --samples verifier invocations over the source corpus instead of requiring one unique proof per sample.
+    #[arg(long)]
+    proof_corpus_replay: bool,
     /// Resume from calibration/*.partial.jsonl in the output directory.
     #[arg(long)]
     resume: bool,
@@ -3814,6 +3817,7 @@ struct PresetPoint {
     suffix: String,
     args: Vec<String>,
     accepts_seed: bool,
+    proof_corpus_source_path: Option<String>,
     proof_corpus_source_suffix: Option<String>,
     proof_corpus_source_experiment_id: Option<String>,
     requires_sp1_feature: bool,
@@ -4448,7 +4452,10 @@ fn push_preset_row(
     }
     args.push("--".into());
     args.extend(point.args.clone());
-    if let Some(source_suffix) = &point.proof_corpus_source_suffix {
+    if let Some(source_path) = &point.proof_corpus_source_path {
+        args.push("--proof-corpus-source".into());
+        args.push(source_path.clone());
+    } else if let Some(source_suffix) = &point.proof_corpus_source_suffix {
         let source_experiment_id = point
             .proof_corpus_source_experiment_id
             .as_deref()
@@ -4559,6 +4566,7 @@ fn preset_points_for_experiment(
             vec![PresetPoint {
                 suffix: "boundary".into(),
                 accepts_seed: true,
+                proof_corpus_source_path: None,
                 proof_corpus_source_suffix: None,
                 proof_corpus_source_experiment_id: None,
                 requires_sp1_feature: false,
@@ -4583,6 +4591,7 @@ fn preset_points_for_experiment(
         PaperPresetArg::E2ProverCalibration => vec![PresetPoint {
             suffix: "samples".into(),
             accepts_seed: false,
+            proof_corpus_source_path: None,
             proof_corpus_source_suffix: None,
             proof_corpus_source_experiment_id: None,
             requires_sp1_feature: sp1_elf.is_some(),
@@ -4593,10 +4602,17 @@ fn preset_points_for_experiment(
             .map(|concurrency| PresetPoint {
                 suffix: format!("concurrency-{concurrency}"),
                 accepts_seed: false,
-                proof_corpus_source_suffix: (concurrency != 1).then(|| "concurrency-1".into()),
+                proof_corpus_source_path: calibration_source.map(|path| path.display().to_string()),
+                proof_corpus_source_suffix: (calibration_source.is_none() && concurrency != 1)
+                    .then(|| "concurrency-1".into()),
                 proof_corpus_source_experiment_id: None,
                 requires_sp1_feature: sp1_elf.is_some(),
-                args: calibration_args("verifier", samples, concurrency, sp1_elf),
+                args: verifier_calibration_args(
+                    samples,
+                    concurrency,
+                    sp1_elf,
+                    calibration_source.is_some(),
+                ),
             })
             .collect(),
         PaperPresetArg::E4FixtureMempoolScale => preset_pool_sizes(scale)
@@ -4678,6 +4694,7 @@ fn preset_points_for_experiment(
         PaperPresetArg::E9BandwidthSize => vec![PresetPoint {
             suffix: "envelope-size".into(),
             accepts_seed: false,
+            proof_corpus_source_path: None,
             proof_corpus_source_suffix: None,
             proof_corpus_source_experiment_id: None,
             requires_sp1_feature: false,
@@ -4765,6 +4782,7 @@ fn mempool_scale_point(config: MempoolScalePointConfig<'_>) -> PresetPoint {
         ),
         args,
         accepts_seed,
+        proof_corpus_source_path: None,
         proof_corpus_source_suffix: None,
         proof_corpus_source_experiment_id: None,
         requires_sp1_feature,
@@ -4788,6 +4806,7 @@ fn planned_point(scenario: &str, suffix: &str, extra_args: Option<Vec<String>>) 
         suffix: suffix.into(),
         args,
         accepts_seed: true,
+        proof_corpus_source_path: None,
         proof_corpus_source_suffix: None,
         proof_corpus_source_experiment_id: None,
         requires_sp1_feature: false,
@@ -4810,6 +4829,7 @@ fn adversarial_point(rounds: usize) -> PresetPoint {
             "invalid-opening-duplicate-malformed-invalid-proof-underpriced-forged-stale-rounds-{rounds}"
         ),
         accepts_seed: true,
+        proof_corpus_source_path: None,
         proof_corpus_source_suffix: None,
         proof_corpus_source_experiment_id: None,
         requires_sp1_feature: false,
@@ -4834,6 +4854,7 @@ fn local_stream_e2e_point() -> PresetPoint {
     PresetPoint {
         suffix: "client-prepare-submit-include".into(),
         accepts_seed: true,
+        proof_corpus_source_path: None,
         proof_corpus_source_suffix: None,
         proof_corpus_source_experiment_id: None,
         requires_sp1_feature: false,
@@ -4876,6 +4897,7 @@ fn retention_point(
             "confirmed-nullifier-batch-{confirmed_batch_size}-horizon-{reorg_horizon_blocks}-depth-{reorg_depth_blocks}"
         ),
         accepts_seed: true,
+        proof_corpus_source_path: None,
         proof_corpus_source_suffix: None,
         proof_corpus_source_experiment_id: None,
         requires_sp1_feature: false,
@@ -4946,6 +4968,19 @@ fn calibration_args(
         args.extend(["--proof-backend".into(), "insecure-native".into()]);
     }
     args.extend(["--artifact-mode".into(), "summary".into()]);
+    args
+}
+
+fn verifier_calibration_args(
+    samples: usize,
+    concurrency: usize,
+    sp1_elf: Option<&Path>,
+    proof_corpus_replay: bool,
+) -> Vec<String> {
+    let mut args = calibration_args("verifier", samples, concurrency, sp1_elf);
+    if proof_corpus_replay {
+        args.push("--proof-corpus-replay".into());
+    }
     args
 }
 
@@ -5112,13 +5147,31 @@ fn preset_notes(command: &PresetCommand) -> Vec<String> {
         PaperPresetArg::E2ProverCalibration | PaperPresetArg::E3VerifierCalibration
             if preset_sp1_elf(command).is_some() =>
         {
-            vec![
+            let mut notes = vec![
                 "The generated commands use the feature-gated sp1-compressed backend and require the supplied --sp1-elf path to exist on the execution host.".into(),
-            ]
+            ];
+            if command.experiment == PaperPresetArg::E3VerifierCalibration
+                && command.calibration_source.is_some()
+            {
+                notes.push(
+                    "E3 uses --calibration-source as a proof-corpus JSONL source and adds --proof-corpus-replay, so --samples counts actual verifier invocations rather than unique proof generation.".into(),
+                );
+            }
+            notes
         },
-        PaperPresetArg::E2ProverCalibration | PaperPresetArg::E3VerifierCalibration => vec![
-            "The generated commands use insecure-native by default in this build; those artifacts remain fixture/reference timing unless replaced by a real backend.".into(),
-        ],
+        PaperPresetArg::E2ProverCalibration | PaperPresetArg::E3VerifierCalibration => {
+            let mut notes = vec![
+                "The generated commands use insecure-native by default in this build; those artifacts remain fixture/reference timing unless replaced by a real backend.".into(),
+            ];
+            if command.experiment == PaperPresetArg::E3VerifierCalibration
+                && command.calibration_source.is_some()
+            {
+                notes.push(
+                    "E3 uses --calibration-source as a proof-corpus JSONL source and adds --proof-corpus-replay, so --samples counts actual verifier invocations rather than unique proof generation.".into(),
+                );
+            }
+            notes
+        }
         PaperPresetArg::E5CalibratedMempoolScale => vec![
             "The calibrated scale preset requires a real verifier calibration artifact. Fixture calibration artifacts are intentionally rejected by execution.".into(),
         ],
@@ -5252,6 +5305,12 @@ async fn calibrate(kind: &str, args: CalibrationArgs) -> Result<(), Box<dyn std:
     if kind != "verifier" && args.proof_corpus_source.is_some() {
         return Err("--proof-corpus-source is only valid for verifier calibration".into());
     }
+    if kind != "verifier" && args.proof_corpus_replay {
+        return Err("--proof-corpus-replay is only valid for verifier calibration".into());
+    }
+    if args.proof_corpus_replay && args.proof_corpus_source.is_none() {
+        return Err("--proof-corpus-replay requires --proof-corpus-source".into());
+    }
     let run_id = run_id(args.run_id.as_deref(), &format!("{kind}-calibration"), 0);
     let out = output_dir(args.out.as_ref(), &run_id);
     let calibration_dir = out.join("calibration");
@@ -5283,11 +5342,12 @@ async fn calibrate(kind: &str, args: CalibrationArgs) -> Result<(), Box<dyn std:
         concurrency: args.concurrency,
         backend_label: args.proof_backend.as_str(),
         proof_corpus_source: args.proof_corpus_source.as_deref(),
+        proof_corpus_replay: args.proof_corpus_replay,
         progress_sink: &progress_sink,
     })
     .await?;
     samples.ensure_complete(args.samples)?;
-    let artifact = calibration_artifact(
+    let mut artifact = calibration_artifact(
         kind,
         args.proof_backend.as_str(),
         args.samples,
@@ -5295,6 +5355,16 @@ async fn calibrate(kind: &str, args: CalibrationArgs) -> Result<(), Box<dyn std:
         samples.latency_ns,
         samples.size_bytes,
     );
+    if samples.proof_corpus_replay {
+        artifact.evidence_kind = Some("proof-corpus-replay".into());
+        artifact.proof_corpus_source = args
+            .proof_corpus_source
+            .as_ref()
+            .map(|source| source.display().to_string());
+        artifact.unique_proof_count = Some(samples.proof_corpus.len());
+        artifact.verification_invocations = Some(args.samples);
+        artifact.proof_corpus_sampling = Some("deterministic-round-robin".into());
+    }
     let records = LifecycleRecords::default();
     let run = calibration_run_descriptor(&run_id, kind, args.artifact_mode, args.chain_id, &prover);
     let manifest =
@@ -5327,6 +5397,7 @@ struct CalibrationSamples {
     size_bytes: Vec<usize>,
     proof_corpus: Vec<ProofCorpusEntry>,
     sample_records: Vec<CalibrationSampleRecord>,
+    proof_corpus_replay: bool,
 }
 
 impl CalibrationSamples {
@@ -5345,7 +5416,18 @@ impl CalibrationSamples {
             )
             .into());
         }
-        if self.proof_corpus.len() != expected_samples {
+        if self.proof_corpus_replay {
+            if self.proof_corpus.is_empty() {
+                return Err("calibration replay collected no proof corpus rows".into());
+            }
+            if self.proof_corpus.len() > expected_samples {
+                return Err(format!(
+                    "calibration replay collected {} proof corpus rows, but --samples requires {expected_samples}",
+                    self.proof_corpus.len()
+                )
+                .into());
+            }
+        } else if self.proof_corpus.len() != expected_samples {
             return Err(format!(
                 "calibration collected {} proof corpus rows, but --samples requires {expected_samples}",
                 self.proof_corpus.len()
@@ -5488,6 +5570,7 @@ struct CalibrationCollectionConfig<'a> {
     concurrency: usize,
     backend_label: &'a str,
     proof_corpus_source: Option<&'a Path>,
+    proof_corpus_replay: bool,
     progress_sink: &'a CalibrationProgressSink,
 }
 
@@ -5497,6 +5580,7 @@ fn normalize_calibration_resume_state(
     expected_samples: usize,
     manifest: &ghostpool_proof_types::ProofBackendManifest,
     state: &CalibrationResumeState,
+    proof_corpus_replay: bool,
 ) -> Result<CalibrationResumeState, Box<dyn std::error::Error>> {
     if state.proof_corpus.len() > expected_samples {
         return Err(format!(
@@ -5541,12 +5625,23 @@ fn normalize_calibration_resume_state(
             )
             .into());
         }
-        let Some(entry) = proof_corpus.get(record.sample_index) else {
-            return Err(format!(
-                "resume sample {} has no matching proof corpus row",
-                record.sample_index
-            )
-            .into());
+        let entry = if proof_corpus_replay {
+            proof_corpus
+                .iter()
+                .find(|entry| entry.sample_index == record.proof_corpus_sample_index)
+                .ok_or_else(|| {
+                    format!(
+                        "resume sample {} references missing proof corpus sample_index {}",
+                        record.sample_index, record.proof_corpus_sample_index
+                    )
+                })?
+        } else {
+            proof_corpus.get(record.sample_index).ok_or_else(|| {
+                format!(
+                    "resume sample {} has no matching proof corpus row",
+                    record.sample_index
+                )
+            })?
         };
         validate_resume_sample_record(record, entry)?;
         if by_sample_index[record.sample_index]
@@ -5689,6 +5784,7 @@ async fn collect_calibration_samples(
         concurrency,
         backend_label,
         proof_corpus_source,
+        proof_corpus_replay,
         progress_sink,
     } = config;
     let verifier = prover.verifier()?;
@@ -5698,6 +5794,7 @@ async fn collect_calibration_samples(
         samples,
         verifier.manifest(),
         progress_sink.resume_state(),
+        proof_corpus_replay,
     )?;
     progress_sink.rewrite_partials(&resume_state)?;
     if let Some(source) = proof_corpus_source {
@@ -5705,15 +5802,28 @@ async fn collect_calibration_samples(
             return Err("--proof-corpus-source is only valid for verifier calibration".into());
         }
         let mut proof_corpus: Vec<ProofCorpusEntry> = read_jsonl(source)?;
-        if proof_corpus.len() < samples {
+        if proof_corpus_replay {
+            if proof_corpus.is_empty() {
+                return Err(format!(
+                    "--proof-corpus-source {} has no rows to replay",
+                    source.display()
+                )
+                .into());
+            }
+            proof_corpus.truncate(samples.min(proof_corpus.len()));
+        } else if proof_corpus.len() < samples {
             return Err(format!(
                 "--proof-corpus-source {} has {} rows, but --samples requires {samples}",
                 source.display(),
                 proof_corpus.len()
             )
             .into());
+        } else {
+            proof_corpus.truncate(samples);
         }
-        proof_corpus.truncate(samples);
+        for (index, entry) in proof_corpus.iter().enumerate() {
+            validate_resume_proof_corpus_entry(index, entry, verifier.manifest())?;
+        }
         if resume_state.proof_corpus.len() > proof_corpus.len() {
             return Err(format!(
                 "resume proof corpus has {} rows, but --proof-corpus-source only supplied {} rows",
@@ -5736,11 +5846,13 @@ async fn collect_calibration_samples(
         let verified = verify_calibration_corpus(
             verifier,
             &proof_corpus,
+            samples,
             concurrency,
             kind,
             backend_label,
             progress_sink,
             &resume_state.sample_records,
+            proof_corpus_replay,
         )
         .await?;
         return Ok(CalibrationSamples {
@@ -5748,6 +5860,7 @@ async fn collect_calibration_samples(
             size_bytes: verified.size_bytes,
             proof_corpus,
             sample_records: verified.sample_records,
+            proof_corpus_replay,
         });
     }
 
@@ -5866,11 +5979,13 @@ async fn collect_calibration_samples(
         let verified = verify_calibration_corpus(
             verifier,
             &proof_corpus,
+            samples,
             concurrency,
             kind,
             backend_label,
             progress_sink,
             &sample_records,
+            false,
         )
         .await?;
         latency_ns = verified.latency_ns;
@@ -5882,6 +5997,7 @@ async fn collect_calibration_samples(
         size_bytes,
         proof_corpus,
         sample_records,
+        proof_corpus_replay: false,
     })
 }
 
@@ -5901,18 +6017,44 @@ struct CalibrationMeasurement {
 async fn verify_calibration_corpus(
     verifier: std::sync::Arc<dyn ghostpool_verifier::LeafVerifier>,
     proof_corpus: &[ProofCorpusEntry],
+    sample_count: usize,
     concurrency: usize,
     kind: &str,
     backend_label: &str,
     progress_sink: &CalibrationProgressSink,
     existing_sample_records: &[CalibrationSampleRecord],
+    proof_corpus_replay: bool,
 ) -> Result<CalibrationVerificationSamples, Box<dyn std::error::Error>> {
-    let mut reports = vec![None; proof_corpus.len()];
+    if proof_corpus.is_empty() {
+        return Err("verifier calibration requires at least one proof corpus row".into());
+    }
+    if !proof_corpus_replay && proof_corpus.len() != sample_count {
+        return Err(format!(
+            "verifier calibration proof corpus has {} rows, but sample_count is {sample_count}",
+            proof_corpus.len()
+        )
+        .into());
+    }
+    let mut reports = vec![None; sample_count];
     for record in existing_sample_records {
         if record.sample_index >= reports.len() {
             return Err(format!(
                 "resume sample_index {} has no proof corpus row",
                 record.sample_index
+            )
+            .into());
+        }
+        let expected_corpus_index = proof_corpus_index_for_sample(
+            record.sample_index,
+            proof_corpus.len(),
+            proof_corpus_replay,
+        )?;
+        if record.proof_corpus_sample_index != proof_corpus[expected_corpus_index].sample_index {
+            return Err(format!(
+                "resume sample {} proof_corpus_sample_index {} does not match replay schedule sample_index {}",
+                record.sample_index,
+                record.proof_corpus_sample_index,
+                proof_corpus[expected_corpus_index].sample_index
             )
             .into());
         }
@@ -5923,18 +6065,23 @@ async fn verify_calibration_corpus(
     }
     let mut pending = tokio::task::JoinSet::new();
     let mut next_sample = 0usize;
-    while next_sample < proof_corpus.len() || !pending.is_empty() {
-        while next_sample < proof_corpus.len() && reports[next_sample].is_some() {
+    while next_sample < sample_count || !pending.is_empty() {
+        while next_sample < sample_count && reports[next_sample].is_some() {
             next_sample += 1;
         }
-        while next_sample < proof_corpus.len() && pending.len() < concurrency {
+        while next_sample < sample_count && pending.len() < concurrency {
             if reports[next_sample].is_some() {
                 next_sample += 1;
                 continue;
             }
             let verifier = verifier.clone();
-            let entry = proof_corpus[next_sample].clone();
             let report_index = next_sample;
+            let proof_corpus_index = proof_corpus_index_for_sample(
+                report_index,
+                proof_corpus.len(),
+                proof_corpus_replay,
+            )?;
+            let entry = proof_corpus[proof_corpus_index].clone();
             pending.spawn(async move {
                 let report = verifier.verify(&entry.proof, &entry.public_inputs).await?;
                 Ok::<_, ghostpool_verifier::VerifyError>((
@@ -5945,7 +6092,7 @@ async fn verify_calibration_corpus(
             });
             next_sample += 1;
         }
-        if pending.is_empty() && next_sample >= proof_corpus.len() {
+        if pending.is_empty() && next_sample >= sample_count {
             break;
         }
         let joined = pending
@@ -5971,7 +6118,11 @@ async fn verify_calibration_corpus(
             report_index,
             measurement.latency_ns,
             measurement.size_bytes,
-            &proof_corpus[report_index],
+            &proof_corpus[proof_corpus_index_for_sample(
+                report_index,
+                proof_corpus.len(),
+                proof_corpus_replay,
+            )?],
         );
         progress_sink.append_sample_record(&sample_record)?;
         reports[report_index] = Some(measurement);
@@ -5994,7 +6145,11 @@ async fn verify_calibration_corpus(
             sample_index,
             measurement.latency_ns,
             measurement.size_bytes,
-            &proof_corpus[sample_index],
+            &proof_corpus[proof_corpus_index_for_sample(
+                sample_index,
+                proof_corpus.len(),
+                proof_corpus_replay,
+            )?],
         );
         latency_ns.push(measurement.latency_ns);
         size_bytes.push(measurement.size_bytes);
@@ -6005,6 +6160,26 @@ async fn verify_calibration_corpus(
         size_bytes,
         sample_records,
     })
+}
+
+fn proof_corpus_index_for_sample(
+    sample_index: usize,
+    proof_corpus_len: usize,
+    proof_corpus_replay: bool,
+) -> Result<usize, Box<dyn std::error::Error>> {
+    if proof_corpus_len == 0 {
+        return Err("proof corpus is empty".into());
+    }
+    if proof_corpus_replay {
+        Ok(sample_index % proof_corpus_len)
+    } else if sample_index < proof_corpus_len {
+        Ok(sample_index)
+    } else {
+        Err(
+            format!("sample_index {sample_index} exceeds proof corpus length {proof_corpus_len}")
+                .into(),
+        )
+    }
 }
 
 async fn measure_command(command: MeasureCommand) -> Result<(), Box<dyn std::error::Error>> {
@@ -7340,6 +7515,11 @@ fn calibration_artifact(
             "real backend micro-cost evidence; system-level claims still require harness scenarios"
                 .into()
         },
+        evidence_kind: None,
+        proof_corpus_source: None,
+        unique_proof_count: None,
+        verification_invocations: None,
+        proof_corpus_sampling: None,
     }
 }
 
@@ -10373,6 +10553,7 @@ mod tests {
             "4",
             "--proof-corpus-source",
             "target/eval/e3/calibration/proof-corpus.jsonl",
+            "--proof-corpus-replay",
             "--resume",
         ])
         .unwrap();
@@ -10389,6 +10570,7 @@ mod tests {
             args.proof_corpus_source.as_deref(),
             Some(Path::new("target/eval/e3/calibration/proof-corpus.jsonl"))
         );
+        assert!(args.proof_corpus_replay);
         assert!(args.resume);
     }
 
@@ -12048,6 +12230,41 @@ mod tests {
     }
 
     #[test]
+    fn e3_paper_preset_can_replay_external_proof_corpus_for_1k_invocations() {
+        let command = PresetCommand {
+            experiment: PaperPresetArg::E3VerifierCalibration,
+            scale: PresetScaleArg::Paper,
+            samples: Some(1000),
+            out: None,
+            run_id: Some("e3-1k-replay".into()),
+            seeds: None,
+            repetitions: 1,
+            warmup_runs: 0,
+            calibration_source: Some(PathBuf::from(
+                "target/eval/e2-sp1/runs/e2-sp1-samples-seed-0-rep-0/calibration/proof-corpus.jsonl",
+            )),
+            #[cfg(feature = "sp1")]
+            sp1_elf: None,
+        };
+        let rows = build_preset_rows(
+            &command,
+            "e3-1k-replay",
+            Path::new("target/eval/e3-1k-replay"),
+            &[0],
+        )
+        .unwrap();
+
+        assert_eq!(rows.len(), 4);
+        assert!(rows.iter().all(|row| {
+            row.command.contains("--samples 1000")
+                && row.command.contains("--proof-corpus-replay")
+                && row.command.contains(
+                    "--proof-corpus-source target/eval/e2-sp1/runs/e2-sp1-samples-seed-0-rep-0/calibration/proof-corpus.jsonl",
+                )
+        }));
+    }
+
+    #[test]
     fn preset_samples_override_updates_sample_based_commands() {
         let command = PresetCommand {
             experiment: PaperPresetArg::E3VerifierCalibration,
@@ -12793,6 +13010,7 @@ mod tests {
             concurrency: 1,
             backend_label: "insecure-native",
             proof_corpus_source: None,
+            proof_corpus_replay: false,
             progress_sink: &generated_sink,
         })
         .await
@@ -12812,6 +13030,7 @@ mod tests {
             concurrency: 2,
             backend_label: "insecure-native",
             proof_corpus_source: Some(&corpus_path),
+            proof_corpus_replay: false,
             progress_sink: &imported_sink,
         })
         .await
@@ -12821,6 +13040,61 @@ mod tests {
         assert_eq!(imported.latency_ns.len(), 1);
         assert_eq!(imported.size_bytes.len(), 1);
         assert_eq!(imported.sample_records.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn verifier_calibration_can_replay_smaller_proof_corpus() {
+        force_clean_provenance_for_command_artifact_tests();
+        let dir = tempfile::tempdir().unwrap();
+        let (corpus_path, _, _) = write_valid_proof_corpus_source(dir.path(), "source.jsonl", 1);
+        let out = dir.path().join("replay-verifier");
+
+        calibrate(
+            "verifier",
+            CalibrationArgs {
+                samples: 3,
+                concurrency: 2,
+                proof_backend: ProofBackendArg::InsecureNative,
+                #[cfg(feature = "sp1")]
+                sp1_elf: None,
+                proof_corpus_source: Some(corpus_path),
+                proof_corpus_replay: true,
+                resume: false,
+                out: Some(out.clone()),
+                run_id: Some("replay-verifier".into()),
+                chain_id: 31337,
+                artifact_mode: ArtifactModeArg::Summary,
+            },
+        )
+        .await
+        .unwrap();
+
+        let artifact: CalibrationArtifact =
+            read_json(out.join("calibration").join("verifier-calibration.json")).unwrap();
+        assert_eq!(artifact.samples, 3);
+        assert_eq!(
+            artifact.evidence_kind.as_deref(),
+            Some("proof-corpus-replay")
+        );
+        assert_eq!(artifact.unique_proof_count, Some(1));
+        assert_eq!(artifact.verification_invocations, Some(3));
+
+        let proof_corpus: Vec<ProofCorpusEntry> =
+            read_jsonl(out.join("calibration").join("proof-corpus.jsonl")).unwrap();
+        assert_eq!(proof_corpus.len(), 1);
+
+        let sample_records: Vec<CalibrationSampleRecord> =
+            read_jsonl(out.join("calibration").join("samples.jsonl")).unwrap();
+        assert_eq!(sample_records.len(), 3);
+        assert!(
+            sample_records
+                .iter()
+                .all(|record| record.proof_corpus_sample_index == 0)
+        );
+
+        let validation: serde_json::Value = read_json(out.join("validation.json")).unwrap();
+        assert_eq!(validation["status"], "pass");
+        assert_eq!(validation["paper_usable"], true);
     }
 
     #[tokio::test]
@@ -12856,6 +13130,7 @@ mod tests {
                 #[cfg(feature = "sp1")]
                 sp1_elf: None,
                 proof_corpus_source: Some(corpus_path),
+                proof_corpus_replay: false,
                 resume: true,
                 out: Some(out.clone()),
                 run_id: Some("resume-verifier".into()),
@@ -12904,6 +13179,7 @@ mod tests {
             2,
             prover.manifest(),
             &state,
+            false,
         )
         .unwrap_err();
         assert!(err.to_string().contains("contiguous"));

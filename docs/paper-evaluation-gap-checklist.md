@@ -163,7 +163,11 @@ support stronger claims than its label allows.
   existing `proof-corpus.jsonl` with `--proof-corpus-source`, the standalone
   paper E3 preset points the 2/4/8-concurrency rows at the concurrency-1 corpus
   for the same seed/repetition, and the full suite preset points E3 verifier
-  rows at the matching E2 prover-calibration corpus. A one-sample real SP1
+  rows at the matching E2 prover-calibration corpus. E3 can also use
+  `preset e3 --scale paper --samples 1000 --calibration-source <proof-corpus.jsonl>`
+  to generate a replayed verifier campaign: each row records 1000 actual
+  verifier invocations while the artifact separately reports the smaller
+  unique proof-corpus size. A one-sample real SP1
   prover smoke with final and partial calibration sample streams has been
   produced at `target/eval/e2-sp1-smoke-s1-sample-stream`. The clean
   100-sample real SP1 E2 prover calibration bundle has also been produced at

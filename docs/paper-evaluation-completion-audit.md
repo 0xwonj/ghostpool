@@ -198,12 +198,12 @@ The remaining work is experiment production, not harness architecture:
 1. Use the assembled suite root
    `target/eval/final-suite-ready-e10-9891326-20260521` or rebuild it with
    `scripts/assemble_final_suite.sh`.
-2. For stronger paper figures, regenerate or add E3 verifier calibration with
-   `cargo run -p ghostpool-harness -- preset e3 --scale paper --samples 1000`
-   before refreshing the E5 proof-corpus-replay rows. The current admitted
-   E2/E3 calibration rows are 100-sample SP1 rows; the harness now exposes the
-   sample override so the next result campaign can target the 1k real-verifier
-   claim directly.
+2. For stronger paper figures, add E3 verifier calibration with
+   `cargo run -p ghostpool-harness --features sp1 -- preset e3 --scale paper --samples 1000 --sp1-elf target/sp1/ghostpool-sp1-leaf --calibration-source <real-sp1-proof-corpus.jsonl>`
+   before refreshing the E5 proof-corpus-replay rows. The generated rows add
+   `--proof-corpus-replay`, so the result is a 1k actual-verifier-invocation
+   campaign over an explicitly reported 100+ unique proof corpus, not an
+   unstated 1k unique proof-generation claim.
 3. Provide E10 operator environment:
    `GHOSTPOOL_RETH_DB`, `GHOSTPOOL_WITNESS_RPC`,
    `GHOSTPOOL_E10_SIGNING_SCALAR`, and `GHOSTPOOL_LIVE_SUBMIT_EVIDENCE` for

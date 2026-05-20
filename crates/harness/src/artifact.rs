@@ -2003,6 +2003,21 @@ pub struct CalibrationArtifact {
     pub artifact_hash: B256,
     /// Limitation label.
     pub limitation: String,
+    /// Optional evidence-kind label for calibration variants.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_kind: Option<String>,
+    /// Optional source corpus path for replayed verifier measurements.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof_corpus_source: Option<String>,
+    /// Optional unique proof count when verifier samples replay a smaller corpus.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unique_proof_count: Option<usize>,
+    /// Optional count of actual verifier calls represented by latency_ns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification_invocations: Option<usize>,
+    /// Optional corpus sampling policy for replayed verifier measurements.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof_corpus_sampling: Option<String>,
 }
 
 /// One measured calibration sample bound to the replayable proof corpus.
@@ -7539,15 +7554,54 @@ fn validate_calibration_samples_file(path: &Path) -> Result<(), String> {
         }
     }
 
+    let proof_corpus_replay = calibration.kind == "verifier"
+        && calibration.evidence_kind.as_deref() == Some("proof-corpus-replay");
+    if proof_corpus_replay {
+        if calibration.verification_invocations != Some(calibration.samples) {
+            return Err(format!(
+                "{calibration_filename} proof-corpus-replay verification_invocations {:?} does not match samples {}",
+                calibration.verification_invocations, calibration.samples
+            ));
+        }
+        match calibration.unique_proof_count {
+            Some(count) if count > 0 && count <= calibration.samples => {}
+            Some(count) => {
+                return Err(format!(
+                    "{calibration_filename} proof-corpus-replay unique_proof_count {count} must be in 1..=samples"
+                ));
+            }
+            None => {
+                return Err(format!(
+                    "{calibration_filename} proof-corpus-replay requires unique_proof_count"
+                ));
+            }
+        }
+    }
+
     let proof_corpus_path = calibration_dir.join("proof-corpus.jsonl");
     let proof_corpus: Vec<ProofCorpusEntry> =
         read_artifact_jsonl(&proof_corpus_path, "calibration/proof-corpus.jsonl")?;
-    if proof_corpus.len() != calibration.samples {
+    if proof_corpus_replay {
+        if proof_corpus.len() != calibration.unique_proof_count.unwrap_or_default() {
+            return Err(format!(
+                "calibration/proof-corpus.jsonl row count {} does not match replay unique_proof_count {:?}",
+                proof_corpus.len(),
+                calibration.unique_proof_count
+            ));
+        }
+    } else if proof_corpus.len() != calibration.samples {
         return Err(format!(
             "calibration/proof-corpus.jsonl row count {} does not match calibration samples {}",
             proof_corpus.len(),
             calibration.samples
         ));
+    }
+    let proof_corpus_by_sample_index = proof_corpus
+        .iter()
+        .map(|entry| (entry.sample_index, entry))
+        .collect::<HashMap<_, _>>();
+    if proof_corpus_by_sample_index.len() != proof_corpus.len() {
+        return Err("calibration/proof-corpus.jsonl contains duplicate sample_index rows".into());
     }
 
     for sample_index in 0..calibration.samples {
@@ -7567,7 +7621,19 @@ fn validate_calibration_samples_file(path: &Path) -> Result<(), String> {
             ));
         }
 
-        let proof_entry = &proof_corpus[sample_index];
+        let proof_entry = if proof_corpus_replay {
+            proof_corpus_by_sample_index
+                .get(&record.proof_corpus_sample_index)
+                .copied()
+                .ok_or_else(|| {
+                    format!(
+                        "calibration/samples.jsonl sample {sample_index} references missing proof corpus sample_index {}",
+                        record.proof_corpus_sample_index
+                    )
+                })?
+        } else {
+            &proof_corpus[sample_index]
+        };
         if record.proof_corpus_sample_index != proof_entry.sample_index {
             return Err(format!(
                 "calibration/samples.jsonl sample {sample_index} proof_corpus_sample_index {} does not match proof corpus sample_index {}",
@@ -8681,16 +8747,21 @@ fn schema_properties(path: &str) -> Option<serde_json::Value> {
                 "type": "array"
             },
             "limitation": nonempty_string(),
+            "evidence_kind": string_or_null(),
             "mode": {
                 "enum": CALIBRATION_MODES,
                 "type": "string"
             },
+            "proof_corpus_sampling": string_or_null(),
+            "proof_corpus_source": string_or_null(),
             "samples": positive_integer(),
             "size_bytes": {
                 "items": integer(),
                 "minItems": 1,
                 "type": "array"
-            }
+            },
+            "unique_proof_count": positive_integer_or_null(),
+            "verification_invocations": positive_integer_or_null()
         })
     };
     let stream_config = || {
@@ -13311,6 +13382,11 @@ mod tests {
             size_bytes: vec![size_bytes],
             artifact_hash: B256::repeat_byte(0x42),
             limitation: "test fixture calibration".into(),
+            evidence_kind: None,
+            proof_corpus_source: None,
+            unique_proof_count: None,
+            verification_invocations: None,
+            proof_corpus_sampling: None,
         };
         let sample_record = CalibrationSampleRecord::new(
             "prover",
