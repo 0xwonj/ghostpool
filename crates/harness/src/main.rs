@@ -39,13 +39,13 @@ use ghostpool_harness::{
     LifecycleRecorder, LifecycleRecords, LocalBaseFeePolicy, LocalBuilderPolicy, LocalEnv,
     LocalStreamClockMode, LocalStreamConfig, LocalStreamScenario, LogicalDelayModel,
     ProofCorpusEntry, ProofCorpusMetadata, ProofCostController, RecordedBackend,
-    ReplayEnvelopeExpectation, ReplayInputRecord, RetentionConfig, RetentionScenario, Scenario,
-    ScenarioReport, ScheduledEvent, SharedSignerWitnessProvider, StepMeasurement,
-    TxLifecycleRecord, VerifierQueueMonitor, VerifierQueueRecord, VerifierQueueSnapshot,
-    WitnessLifecycleRecord, Workload, WorkloadEventKind, WorkloadEventRecord, WorkloadGenerator,
-    WorkloadGeneratorConfig, WorkloadKind, WorkloadMix, checked_in_artifact_schema_text,
-    generated_user_signing_scalar, parse_proof_corpus_sampling_seed, proof_corpus_hash,
-    write_artifact_bundle,
+    ReplayEnvelopeExpectation, ReplayInputRecord, RetentionConfig, RetentionConfirmationKind,
+    RetentionScenario, Scenario, ScenarioReport, ScheduledEvent, SharedSignerWitnessProvider,
+    StepMeasurement, TxLifecycleRecord, VerifierQueueMonitor, VerifierQueueRecord,
+    VerifierQueueSnapshot, WitnessLifecycleRecord, Workload, WorkloadEventKind,
+    WorkloadEventRecord, WorkloadGenerator, WorkloadGeneratorConfig, WorkloadKind, WorkloadMix,
+    checked_in_artifact_schema_text, generated_user_signing_scalar,
+    parse_proof_corpus_sampling_seed, proof_corpus_hash, write_artifact_bundle,
 };
 #[cfg(feature = "reth")]
 use ghostpool_harness::{
@@ -342,9 +342,27 @@ struct RetentionRunArgs {
     /// Synthetic canonical blocks removed and replaced by the reorg.
     #[arg(long, default_value_t = 1)]
     reorg_depth_blocks: u64,
+    /// Confirmation source kind for the control nullifier.
+    #[arg(long, value_enum, default_value_t = RetentionConfirmationKindArg::EncryptedEnvelope)]
+    confirmation_kind: RetentionConfirmationKindArg,
     /// Generate matrix/reproduction artifacts without executing.
     #[arg(long)]
     dry_run: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum RetentionConfirmationKindArg {
+    EncryptedEnvelope,
+    PlaintextDleq,
+}
+
+impl RetentionConfirmationKindArg {
+    const fn into_config(self) -> RetentionConfirmationKind {
+        match self {
+            Self::EncryptedEnvelope => RetentionConfirmationKind::EncryptedEnvelope,
+            Self::PlaintextDleq => RetentionConfirmationKind::PlaintextDleq,
+        }
+    }
 }
 
 #[derive(Debug, ClapArgs, Clone)]
@@ -1704,16 +1722,21 @@ async fn execute_retention_row(
         env.users,
         recorder.clone(),
     )?;
-    let workload =
-        Workload::new(WorkloadKind::ReplayRange, args.confirmed_batch_size).with_label(format!(
-            "retention:confirmed-nullifier-reorg-readmit:batch-{}:horizon-{}:depth-{}",
-            args.confirmed_batch_size, args.reorg_horizon_blocks, args.reorg_depth_blocks
-        ));
+    let confirmation_kind = args.confirmation_kind.into_config();
+    let workload_mix = retention_workload_mix_label(
+        args.confirmed_batch_size,
+        args.reorg_horizon_blocks,
+        args.reorg_depth_blocks,
+        confirmation_kind,
+    );
+    let workload = Workload::new(WorkloadKind::ReplayRange, args.confirmed_batch_size)
+        .with_label(format!("retention:{workload_mix}"));
     let mut scenario = RetentionScenario::new(RetentionConfig {
         block_time_ms: args.block_time_ms,
         seed: common.seed,
         confirmed_batch_size: args.confirmed_batch_size,
         reorg_depth_blocks: args.reorg_depth_blocks,
+        confirmation_kind,
     });
     let report = scenario.run(&mut runtime, workload.clone()).await?;
     let records = recorder.snapshot();
@@ -1733,10 +1756,7 @@ async fn execute_retention_row(
         seed: common.seed,
         arrival_model: None,
         arrival_rate_tps: None,
-        workload_mix: Some(format!(
-            "confirmed-nullifier-reorg-readmit:batch-{}:horizon-{}:depth-{}",
-            args.confirmed_batch_size, args.reorg_horizon_blocks, args.reorg_depth_blocks
-        )),
+        workload_mix: Some(workload_mix),
         verify_workers: None,
         max_pool_size: Some(1),
     };
@@ -4831,6 +4851,7 @@ fn retention_points(scale: PresetScaleArg) -> Vec<PresetPoint> {
                     }
                 }
             }
+            points.push(retention_mixed_namespace_point());
             points
         }
     }
@@ -4864,6 +4885,31 @@ fn retention_point(
             reorg_depth_blocks.to_string(),
         ],
     }
+}
+
+fn retention_mixed_namespace_point() -> PresetPoint {
+    let mut point = retention_point(1, 64, 1);
+    point.suffix = "mixed-plaintext-dleq-encrypted-namespace".into();
+    point
+        .args
+        .extend(["--confirmation-kind".into(), "plaintext-dleq".into()]);
+    point
+}
+
+fn retention_workload_mix_label(
+    confirmed_batch_size: usize,
+    reorg_horizon_blocks: u64,
+    reorg_depth_blocks: u64,
+    confirmation_kind: RetentionConfirmationKind,
+) -> String {
+    let mut label = format!(
+        "confirmed-nullifier-reorg-readmit:batch-{confirmed_batch_size}:horizon-{reorg_horizon_blocks}:depth-{reorg_depth_blocks}"
+    );
+    if confirmation_kind != RetentionConfirmationKind::EncryptedEnvelope {
+        label.push_str(":confirmation-");
+        label.push_str(confirmation_kind.as_str());
+    }
+    label
 }
 
 fn calibration_args(
@@ -5074,7 +5120,7 @@ fn preset_notes(command: &PresetCommand) -> Vec<String> {
             "The executable adversarial preset covers invalid payload opening, duplicate-nullifier rejection, malformed-ciphertext commitment rejection, invalid-proof rejection, honest-client underpriced public fee-cap rejection, forged-envelope underpriced admission rejection, and stale-anchor rejection, with paper scale adding 1/10/100-round burst-pressure sweep points.".into(),
         ],
         PaperPresetArg::E8RetentionReorg => vec![
-            "The executable retention preset sweeps confirmed-nullifier batch size, configured retention horizon, and synthetic reorg depth at paper scale; real-chain extraction remains future work.".into(),
+            "The executable retention preset sweeps confirmed-nullifier batch size, configured retention horizon, and synthetic reorg depth at paper scale, plus a mixed plaintext-DLEQ/encrypted namespace row; real-chain extraction remains future work.".into(),
         ],
         PaperPresetArg::E10RethLive => vec![
             "The executable Reth/live slice observes canonical headers from a read-only Reth MDBX database when the harness is built with --features reth; preset rows remain dry-run until an operator supplies --reth-db.".into(),
@@ -7404,6 +7450,7 @@ struct PaperSuiteCoverageRequirement {
     requirement: String,
     status: String,
     details: String,
+    observed_values: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -8314,6 +8361,7 @@ fn suite_coverage_e7_adversarial(rows: &[&AggregateRow]) -> Vec<PaperSuiteCovera
 
 fn suite_coverage_e8_retention(rows: &[&AggregateRow]) -> Vec<PaperSuiteCoverageRequirement> {
     let mut observed = BTreeSet::new();
+    let mut observed_mixed_namespace = BTreeSet::new();
     for row in rows {
         let aggregate = *row;
         if !aggregate_row_paper_usable(aggregate) {
@@ -8325,6 +8373,10 @@ fn suite_coverage_e8_retention(rows: &[&AggregateRow]) -> Vec<PaperSuiteCoverage
             observed.insert(format!(
                 "batch={batch_size},horizon={horizon_blocks},depth={depth_blocks}"
             ));
+        }
+        if suite_retention_mixed_namespace_ready(aggregate) {
+            observed_mixed_namespace
+                .insert("plaintext-dleq-confirms-encrypted-candidate".to_owned());
         }
     }
 
@@ -8339,11 +8391,18 @@ fn suite_coverage_e8_retention(rows: &[&AggregateRow]) -> Vec<PaperSuiteCoverage
         }
     }
 
-    vec![suite_required_values(
-        "retention/reorg paper confirmed-nullifier batch x horizon x depth matrix",
-        expected,
-        observed,
-    )]
+    vec![
+        suite_required_values(
+            "retention/reorg paper confirmed-nullifier batch x horizon x depth matrix",
+            expected,
+            observed,
+        ),
+        suite_required_values(
+            "shared plaintext-DLEQ/encrypted namespace evidence inside E8 retention",
+            BTreeSet::from(["plaintext-dleq-confirms-encrypted-candidate".to_owned()]),
+            observed_mixed_namespace,
+        ),
+    ]
 }
 
 fn suite_coverage_e9_bandwidth(rows: &[&AggregateRow]) -> Vec<PaperSuiteCoverageRequirement> {
@@ -8803,6 +8862,7 @@ fn suite_e10_shared_chain_domain_requirement(
                 "observed shared domains: {}",
                 suite_preview_values(&shared, 3)
             ),
+            observed_values: shared.into_iter().collect(),
         };
     }
     PaperSuiteCoverageRequirement {
@@ -8814,6 +8874,7 @@ fn suite_e10_shared_chain_domain_requirement(
             suite_preview_values(prepare_domains, 3),
             suite_preview_values(submit_domains, 3)
         ),
+        observed_values: Vec::new(),
     }
 }
 
@@ -8838,6 +8899,7 @@ fn suite_e10_shared_anchor_requirement(
                 "observed shared anchors: {}",
                 suite_preview_values(&shared, 3)
             ),
+            observed_values: shared.into_iter().collect(),
         };
     }
     PaperSuiteCoverageRequirement {
@@ -8849,6 +8911,7 @@ fn suite_e10_shared_anchor_requirement(
             suite_preview_values(prepare_anchors, 3),
             suite_preview_values(submit_anchors, 3)
         ),
+        observed_values: Vec::new(),
     }
 }
 
@@ -8894,6 +8957,7 @@ fn suite_e10_shared_tx_lineage_requirement(
                 "observed shared tx lineage keys: {}",
                 suite_preview_values(&shared, 2)
             ),
+            observed_values: shared.into_iter().collect(),
         };
     }
     PaperSuiteCoverageRequirement {
@@ -8905,6 +8969,7 @@ fn suite_e10_shared_tx_lineage_requirement(
             suite_preview_values(prepare_tx_lineage, 2),
             suite_preview_values(submit_tx_lineage, 2)
         ),
+        observed_values: Vec::new(),
     }
 }
 
@@ -8973,6 +9038,71 @@ fn suite_retention_reorg_point(manifest: &HarnessManifest) -> Option<(usize, u64
         return None;
     }
     Some((batch_size, horizon_blocks, depth_blocks))
+}
+
+fn suite_retention_mixed_namespace_ready(row: &AggregateRow) -> bool {
+    let Some(config) = row.1.run.stream_config.as_ref() else {
+        return false;
+    };
+    let Some(workload_mix) = config.workload_mix.as_deref() else {
+        return false;
+    };
+    if !workload_mix.contains("confirmation-plaintext-dleq")
+        || suite_retention_reorg_point(&row.1).is_none()
+    {
+        return false;
+    }
+
+    let candidates =
+        read_jsonl::<serde_json::Value>(row.0.join("evidence").join("inclusion_candidates.jsonl"))
+            .unwrap_or_default();
+    let encrypted_candidate_nullifiers = candidates
+        .iter()
+        .filter(|record| {
+            record
+                .get("tx_commit")
+                .and_then(|value| value.as_str())
+                .is_some_and(|value| !value.is_empty())
+        })
+        .filter_map(|record| record.get("nullifier").and_then(|value| value.as_str()))
+        .collect::<BTreeSet<_>>();
+    if encrypted_candidate_nullifiers.is_empty() {
+        return false;
+    }
+
+    let filtering = read_jsonl::<serde_json::Value>(row.0.join("evidence").join("filtering.jsonl"))
+        .unwrap_or_default();
+    filtering.iter().any(|record| {
+        let candidate_count_before = record
+            .get("candidate_count_before")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(0);
+        let candidate_count_after = record
+            .get("candidate_count_after")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(u64::MAX);
+        candidate_count_before > 0
+            && candidate_count_after == 0
+            && record
+                .get("confirmed_artifacts")
+                .and_then(|value| value.as_array())
+                .is_some_and(|artifacts| {
+                    artifacts.iter().any(|artifact| {
+                        artifact.get("source_kind").and_then(|value| value.as_str())
+                            == Some("plaintext_dleq")
+                            && artifact
+                                .get("plaintext_certificate_hash")
+                                .and_then(|value| value.as_str())
+                                .is_some_and(|value| !value.is_empty())
+                            && artifact
+                                .get("nullifier_index")
+                                .and_then(|value| value.as_str())
+                                .is_some_and(|nullifier| {
+                                    encrypted_candidate_nullifiers.contains(nullifier)
+                                })
+                    })
+                })
+    })
 }
 
 fn suite_adversarial_pressure_rounds(manifest: &HarnessManifest) -> Option<usize> {
@@ -9260,6 +9390,7 @@ fn suite_required_values_with_rejections(
         requirement: requirement.into(),
         status: status.into(),
         details,
+        observed_values: observed.into_iter().collect(),
     }
 }
 
@@ -10343,6 +10474,8 @@ mod tests {
             "128",
             "--reorg-depth-blocks",
             "2",
+            "--confirmation-kind",
+            "plaintext-dleq",
         ])
         .unwrap();
 
@@ -10353,6 +10486,10 @@ mod tests {
                 assert_eq!(args.confirmed_batch_size, 3);
                 assert_eq!(args.reorg_horizon_blocks, 128);
                 assert_eq!(args.reorg_depth_blocks, 2);
+                assert_eq!(
+                    args.confirmation_kind,
+                    RetentionConfirmationKindArg::PlaintextDleq
+                );
             }
             _ => panic!("expected retention run command"),
         }
@@ -13065,6 +13202,48 @@ mod tests {
         row
     }
 
+    fn aggregate_mixed_namespace_retention_row(root: &Path, run_id: &str) -> AggregateRow {
+        let run_dir = root.join(run_id);
+        fs::create_dir_all(run_dir.join("evidence")).unwrap();
+        let nullifier = ghostpool_primitives::NullifierIndex::from_raw(B256::repeat_byte(0x42));
+        let tx_commit = ghostpool_primitives::TxCommit::from_raw(B256::repeat_byte(0x43));
+        let certificate_hash = B256::repeat_byte(0x44);
+        write_jsonl(
+            run_dir.join("evidence").join("inclusion_candidates.jsonl"),
+            &[serde_json::json!({
+                "block_number": 7,
+                "nullifier": nullifier,
+                "tx_commit": tx_commit,
+                "candidate_status": "selected",
+            })],
+        )
+        .unwrap();
+        write_jsonl(
+            run_dir.join("evidence").join("filtering.jsonl"),
+            &[serde_json::json!({
+                "source": "local-synthetic-retention-injection",
+                "confirmation_block_number": 7,
+                "candidate_count_before": 1,
+                "candidate_count_after": 0,
+                "confirmed_artifacts": [{
+                    "nullifier_index": nullifier,
+                    "source_kind": "plaintext_dleq",
+                    "plaintext_certificate_hash": certificate_hash,
+                    "tx_commit": null,
+                    "gamma_sec1": "0x030202020202020202020202020202020202020202020202020202020202020202",
+                }]
+            })],
+        )
+        .unwrap();
+
+        let mut row = aggregate_retention_row(run_id, 1, 64, 1);
+        row.0 = run_dir;
+        row.1.run.stream_config.as_mut().unwrap().workload_mix = Some(
+            retention_workload_mix_label(1, 64, 1, RetentionConfirmationKind::PlaintextDleq),
+        );
+        row
+    }
+
     fn aggregate_adversarial_row(root: &Path, run_id: &str, classes: &[&str]) -> AggregateRow {
         aggregate_adversarial_row_with_rounds(root, run_id, classes, 1)
     }
@@ -13655,6 +13834,10 @@ mod tests {
                 }
             }
         }
+        rows.push(aggregate_mixed_namespace_retention_row(
+            root,
+            "e8-mixed-plaintext-dleq-encrypted-namespace",
+        ));
         rows.push(aggregate_envelope_size_row(
             "e9-paper",
             SUITE_MIN_E9_ENVELOPE_SAMPLES,
@@ -14715,6 +14898,7 @@ mod tests {
 
     #[test]
     fn aggregate_suite_requires_full_e8_retention_reorg_matrix() {
+        let dir = tempfile::tempdir().unwrap();
         let mut rows = Vec::new();
         for batch_size in SUITE_REQUIRED_E8_CONFIRMED_BATCH_SIZES {
             for horizon_blocks in SUITE_REQUIRED_E8_REORG_HORIZON_BLOCKS {
@@ -14739,12 +14923,29 @@ mod tests {
                 .is_some_and(|blocker| blocker.contains("missing 17 of 18 required values"))
         );
 
+        let matrix_only_summary = build_paper_suite_summary(&rows);
+        let matrix_only_e8 = suite_experiment(&matrix_only_summary, "E8");
+        assert_eq!(matrix_only_e8.status.as_str(), "present-incomplete");
+        assert_eq!(
+            matrix_only_e8.coverage_requirements[0].status.as_str(),
+            "pass"
+        );
+        assert_eq!(
+            matrix_only_e8.coverage_requirements[1].status.as_str(),
+            "fail"
+        );
+
+        rows.push(aggregate_mixed_namespace_retention_row(
+            dir.path(),
+            "e8-mixed-namespace",
+        ));
         let complete_summary = build_paper_suite_summary(&rows);
         let complete_e8 = suite_experiment(&complete_summary, "E8");
         assert_eq!(complete_e8.status.as_str(), "present-paper-usable");
         assert!(complete_e8.blocker.is_none());
-        assert_eq!(complete_e8.paper_usable_run_count, 18);
+        assert_eq!(complete_e8.paper_usable_run_count, 19);
         assert_eq!(complete_e8.coverage_requirements[0].status.as_str(), "pass");
+        assert_eq!(complete_e8.coverage_requirements[1].status.as_str(), "pass");
         assert_eq!(complete_summary.paper_usable_experiment_count, 1);
     }
 

@@ -54,8 +54,8 @@ pub use runtime::{HarnessRunConfig, HarnessRuntime};
 pub use scenario::{
     AdversarialConfig, AdversarialScenario, FixedEncryptionRng, LocalBaseFeePolicy,
     LocalBuilderPolicy, LocalStreamClockMode, LocalStreamConfig, LocalStreamScenario,
-    RetentionConfig, RetentionScenario, RethLiveConfig, RethLiveScenario, Scenario, ScenarioReport,
-    Workload, WorkloadKind,
+    RetentionConfig, RetentionConfirmationKind, RetentionScenario, RethLiveConfig,
+    RethLiveScenario, Scenario, ScenarioReport, Workload, WorkloadKind,
 };
 pub use tx_source::{
     GeneratedEip1559TxConfig, GeneratedEip1559TxSource, SignedTxSource, StaticSignedTxSource,

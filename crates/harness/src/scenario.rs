@@ -30,8 +30,9 @@ use ghostpool_opening::{
 };
 use ghostpool_primitives::{
     ChainAnchor, CiphertextCommitment, CommitmentSuiteId, ConfirmedNullifierArtifact,
-    DomainBinding, LeafProof, NullifierH2cSuiteId, NullifierIndex, PayloadCommitment, PublicMeta,
-    TxCommit, TxEnvelope, TxEnvelopeBuilder,
+    DomainBinding, LeafProof, NullifierH2cSuiteId, NullifierIndex, PayloadCommitment,
+    PlaintextDleqCertificateArtifact, PlaintextDleqCertificateInput, PublicMeta, TxCommit,
+    TxEnvelope, TxEnvelopeBuilder,
 };
 use ghostpool_proof_types::ProofBackendManifest;
 use ghostpool_prover::LeafProver;
@@ -558,6 +559,9 @@ pub struct RetentionConfig {
     pub confirmed_batch_size: usize,
     /// Number of synthetic canonical blocks removed and replaced by the reorg.
     pub reorg_depth_blocks: u64,
+    /// Source kind used for the control nullifier confirmation.
+    #[serde(default)]
+    pub confirmation_kind: RetentionConfirmationKind,
 }
 
 impl Default for RetentionConfig {
@@ -567,6 +571,7 @@ impl Default for RetentionConfig {
             seed: 0,
             confirmed_batch_size: 1,
             reorg_depth_blocks: 1,
+            confirmation_kind: RetentionConfirmationKind::EncryptedEnvelope,
         }
     }
 }
@@ -594,6 +599,27 @@ impl RetentionConfig {
 
     fn block_time_secs(&self) -> u64 {
         self.block_time_ms.div_ceil(1_000)
+    }
+}
+
+/// Confirmation source kind for the retention/reorg control artifact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum RetentionConfirmationKind {
+    /// Confirm the control nullifier with an encrypted-envelope artifact.
+    #[default]
+    EncryptedEnvelope,
+    /// Confirm the control nullifier with a plaintext-DLEQ artifact.
+    PlaintextDleq,
+}
+
+impl RetentionConfirmationKind {
+    /// Stable command/artifact label.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::EncryptedEnvelope => "encrypted-envelope",
+            Self::PlaintextDleq => "plaintext-dleq",
+        }
     }
 }
 
@@ -813,14 +839,15 @@ impl Scenario for RetentionScenario {
             None,
         );
         let pool_size_before_confirmation = runtime.pool.stats().verified_count;
-        let old_artifact = ConfirmedNullifierArtifact::encrypted_envelope(
+        let old_artifact = retention_control_artifact(
             &domain,
-            manifest.commitment_suite_id.clone(),
-            manifest.nullifier_h2c_suite_id.clone(),
+            &manifest.commitment_suite_id,
+            &manifest.nullifier_h2c_suite_id,
             prepared.prepared.envelope.nullifier(),
-            None,
-            Some(prepared.prepared.envelope.tx_commit()),
-        );
+            prepared.prepared.envelope.tx_commit(),
+            runtime.users[0].address,
+            self.config.confirmation_kind,
+        )?;
         let old_artifacts = retention_confirmed_batch(
             &domain,
             &manifest.commitment_suite_id,
@@ -2213,6 +2240,72 @@ fn retention_confirmed_batch(
         ));
     }
     artifacts
+}
+
+fn retention_control_artifact(
+    domain: &DomainBinding,
+    commitment_suite_id: &CommitmentSuiteId,
+    nullifier_h2c_suite_id: &NullifierH2cSuiteId,
+    nullifier: NullifierIndex,
+    tx_commit: TxCommit,
+    address: Address,
+    confirmation_kind: RetentionConfirmationKind,
+) -> HarnessResult<ConfirmedNullifierArtifact> {
+    match confirmation_kind {
+        RetentionConfirmationKind::EncryptedEnvelope => {
+            Ok(ConfirmedNullifierArtifact::encrypted_envelope(
+                domain,
+                commitment_suite_id.clone(),
+                nullifier_h2c_suite_id.clone(),
+                nullifier,
+                None,
+                Some(tx_commit),
+            ))
+        }
+        RetentionConfirmationKind::PlaintextDleq => {
+            let tx_signing_hash = synthetic_plaintext_dleq_source_hash(nullifier, tx_commit);
+            let certificate =
+                PlaintextDleqCertificateArtifact::new(PlaintextDleqCertificateInput {
+                    protocol_version: domain.version,
+                    chain_id: domain.chain_id,
+                    admission_domain_id: domain.admission_domain_id,
+                    commitment_suite_id: commitment_suite_id.clone(),
+                    nullifier_h2c_suite_id: nullifier_h2c_suite_id.clone(),
+                    tx_type: 0x02,
+                    tx_signing_hash,
+                    address,
+                    nonce: 0,
+                    public_key_sec1: synthetic_compressed_sec1(0x02, 0x11),
+                    gamma_sec1: synthetic_compressed_sec1(0x03, 0x22),
+                    challenge: [0xC1; 32],
+                    response: [0xC2; 32],
+                })
+                .map_err(|err| {
+                    HarnessError::ScenarioAssertion(format!(
+                        "failed to build synthetic plaintext DLEQ retention artifact: {err}"
+                    ))
+                })?;
+            Ok(ConfirmedNullifierArtifact::plaintext_dleq(
+                &certificate,
+                nullifier,
+                Some(tx_signing_hash),
+            ))
+        }
+    }
+}
+
+fn synthetic_plaintext_dleq_source_hash(nullifier: NullifierIndex, tx_commit: TxCommit) -> B256 {
+    let mut input = Vec::with_capacity(80);
+    input.extend_from_slice(b"ghostpool-harness/plaintext-dleq-retention/v1");
+    input.extend_from_slice(nullifier.as_ref());
+    input.extend_from_slice(tx_commit.as_ref());
+    keccak256(input)
+}
+
+fn synthetic_compressed_sec1(prefix: u8, fill: u8) -> Bytes {
+    let mut value = vec![fill; 33];
+    value[0] = prefix;
+    Bytes::from(value)
 }
 
 fn synthetic_retention_nullifier(seed: u64) -> NullifierIndex {
@@ -4348,6 +4441,41 @@ mod tests {
         );
         assert_eq!(runtime.pool.stats().verified_count, 1);
         assert_eq!(runtime.encrypted_inclusion_candidates().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn retention_scenario_records_plaintext_dleq_mixed_namespace() {
+        let domain = DomainBinding::local();
+        let mut runtime = runtime(&domain, 1, 2);
+        let mut scenario = RetentionScenario::new(RetentionConfig {
+            confirmation_kind: RetentionConfirmationKind::PlaintextDleq,
+            ..RetentionConfig::default()
+        });
+
+        let report = scenario
+            .run(
+                &mut runtime,
+                Workload::new(WorkloadKind::ReplayRange, 1)
+                    .with_label("retention-mixed-namespace-test"),
+            )
+            .await
+            .unwrap();
+
+        let records = runtime.recorder.snapshot();
+        assert_eq!(report.status, "completed");
+        let artifact = &records.filtering[0].confirmed_artifacts[0];
+        assert_eq!(
+            artifact.source_kind,
+            ghostpool_primitives::ConfirmedNullifierSourceKind::PlaintextDleq
+        );
+        assert!(artifact.tx_commit.is_none());
+        assert!(artifact.plaintext_certificate_hash.is_some());
+        assert_eq!(
+            artifact.nullifier_index, records.inclusions[0].nullifier,
+            "plaintext DLEQ artifact must consume the encrypted candidate namespace"
+        );
+        assert_eq!(records.filtering[0].candidate_count_before, 1);
+        assert_eq!(records.filtering[0].candidate_count_after, 0);
     }
 
     #[tokio::test]

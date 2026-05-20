@@ -20,8 +20,8 @@ use ghostpool_mempool::{EncryptedInclusionCandidate, OpenedPayloadDiagnostic};
 use ghostpool_opening::OpeningState;
 use ghostpool_primitives::{
     AdmissionDomainId, ChainAnchor, CiphertextCommitment, CommitmentSuiteId,
-    ConfirmedNullifierArtifact, EncryptionBindingSuiteId, NullifierH2cSuiteId, NullifierIndex,
-    PayloadCommitment, TxCommit, TxEnvelope,
+    ConfirmedNullifierArtifact, ConfirmedNullifierSourceKind, EncryptionBindingSuiteId,
+    NullifierH2cSuiteId, NullifierIndex, PayloadCommitment, TxCommit, TxEnvelope,
 };
 use ghostpool_proof_types::{ProofBackendKind, ProofMode};
 use ghostpool_prover::ProverReport;
@@ -4890,7 +4890,9 @@ fn validate_inclusion_confirmation_artifact(
             inclusion.nullifier, artifact.nullifier_index
         ));
     }
-    if artifact.tx_commit != Some(inclusion.tx_commit) {
+    if artifact.source_kind != ConfirmedNullifierSourceKind::PlaintextDleq
+        && artifact.tx_commit != Some(inclusion.tx_commit)
+    {
         violations.push(format!(
             "inclusion {} confirmation artifact tx_commit {:?} does not match inclusion tx_commit {}",
             inclusion.nullifier, artifact.tx_commit, inclusion.tx_commit
@@ -5301,16 +5303,20 @@ fn retention_reorg_workload_mix_allowed(mix: &str) -> bool {
         return false;
     };
     let mut parts = rest.split(':');
+    let batch = parts.next();
+    let horizon = parts.next();
+    let depth = parts.next();
+    let confirmation = parts.next();
+    let no_extra = parts.next().is_none();
     matches!(
-        (parts.next(), parts.next(), parts.next(), parts.next()),
-        (
-            Some(batch),
-            Some(horizon),
-            Some(depth),
-            None
-        ) if positive_usize_suffix(batch, "batch-")
-            && positive_usize_suffix(horizon, "horizon-")
-            && positive_usize_suffix(depth, "depth-")
+        (batch, horizon, depth),
+        (Some(batch), Some(horizon), Some(depth))
+            if positive_usize_suffix(batch, "batch-")
+                && positive_usize_suffix(horizon, "horizon-")
+                && positive_usize_suffix(depth, "depth-")
+                && no_extra
+                && confirmation
+                    .is_none_or(|part| matches!(part, "confirmation-plaintext-dleq"))
     )
 }
 
@@ -8358,6 +8364,15 @@ fn schema_properties(path: &str) -> Option<serde_json::Value> {
             "type": "array"
         })
     };
+    let byte_array_or_hex_string_or_null = || {
+        serde_json::json!({
+            "anyOf": [
+                byte_array(),
+                hex_string(),
+                { "type": "null" }
+            ]
+        })
+    };
     let address_string =
         || serde_json::json!({ "pattern": "^0x[0-9a-fA-F]{40}$", "type": "string" });
     let anchor = || {
@@ -8468,7 +8483,7 @@ fn schema_properties(path: &str) -> Option<serde_json::Value> {
                 "admission_domain_id": hex_string(),
                 "chain_id": integer(),
                 "commitment_suite_id": byte_array(),
-                "gamma_sec1": hex_string_or_null(),
+                "gamma_sec1": byte_array_or_hex_string_or_null(),
                 "nullifier_h2c_suite_id": byte_array(),
                 "nullifier_index": hex_string(),
                 "plaintext_certificate_hash": hex_string_or_null(),
@@ -8721,7 +8736,7 @@ fn schema_properties(path: &str) -> Option<serde_json::Value> {
                             "type": "string"
                         },
                         {
-                            "pattern": "^confirmed-nullifier-reorg-readmit:batch-[1-9][0-9]*:horizon-[1-9][0-9]*:depth-[1-9][0-9]*$",
+                            "pattern": "^confirmed-nullifier-reorg-readmit:batch-[1-9][0-9]*:horizon-[1-9][0-9]*:depth-[1-9][0-9]*(?::confirmation-plaintext-dleq)?$",
                             "type": "string"
                         },
                         {

@@ -76,6 +76,7 @@ required_tests=(
   "tests::aggregate_suite_accepts_complete_e4_fixture_matrix"
   "tests::aggregate_suite_requires_e5_modeled_matrix_and_replay_anchor_metadata"
   "tests::aggregate_suite_audits_e5_calibration_source_files"
+  "tests::aggregate_suite_requires_full_e8_retention_reorg_matrix"
   "tests::aggregate_suite_requires_e10_reth_live_submission_package"
   "tests::aggregate_suite_strict_e10_requires_sp1_prepare_tier"
   "tests::aggregate_suite_rejects_e10_without_shared_reth_anchor"

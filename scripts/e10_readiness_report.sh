@@ -398,6 +398,20 @@ trap 'rm -f "${tmp_out}"' EXIT
   printf '  "status": "%s",\n' "$(json_escape "${overall_status}")"
   printf '  "suite_root": "%s",\n' "$(json_escape "${suite_root}")"
   printf '  "next_command": "%s",\n' "$(json_escape "${next_command}")"
+  printf '  "paper_claim_boundary": "%s",\n' "$(json_escape "E10 is not paper-complete until real Reth canonical-header evidence, real SP1 exact-witness prepare evidence, operator live-submit/include/confirm evidence, strict suite aggregation, and figure rendering all pass.")"
+  printf '  "required_external_inputs": [\n'
+  printf '    {"id": "GHOSTPOOL_RETH_DB", "purpose": "read-only Reth MDBX database directory with canonical-header access"},\n'
+  printf '    {"id": "GHOSTPOOL_WITNESS_RPC", "purpose": "JSON-RPC endpoint serving eth_chainId, eth_blockNumber, and exact-block eth_getProof"},\n'
+  printf '    {"id": "GHOSTPOOL_E10_SIGNING_SCALAR", "purpose": "disposable secp256k1 scalar for prepare-only transaction construction"},\n'
+  printf '    {"id": "GHOSTPOOL_SP1_ELF", "purpose": "compiled SP1 leaf guest ELF; defaults to target/sp1/ghostpool-sp1-leaf"},\n'
+  printf '    {"id": "GHOSTPOOL_LIVE_SUBMIT_EVIDENCE", "purpose": "operator-produced live-submit evidence JSON packaged from a real sidecar/Reth run"}\n'
+  printf '  ],\n'
+  printf '  "next_steps": [\n'
+  printf '    {"id": "environment_probe", "command": "%s", "goal": "record sanitized local Reth/RPC/SP1/operator readiness without creating evidence"},\n' "$(json_escape "scripts/e10_env_probe.sh --suite-root ${suite_root} --rpc-timeout ${rpc_timeout}")"
+  printf '    {"id": "operator_handoff", "command": "%s", "goal": "create the concrete operator input templates and ordered command bundle for this suite root"},\n' "$(json_escape "scripts/e10_operator_handoff.sh --suite-root ${suite_root}")"
+  printf '    {"id": "e10_execution", "command": "%s", "goal": "run canonical-header observation, SP1 exact-witness prepare, live-submit import, and strict aggregation after required inputs exist"},\n' "$(json_escape "${next_command}")"
+  printf '    {"id": "final_figures", "command": "%s", "goal": "render paper figures only after complete strict E1-E10 admission passes"}\n' "$(json_escape "scripts/final_paper_suite.sh --suite-root ${suite_root}")"
+  printf '  ],\n'
   printf '  "checks": [\n'
   for index in "${!ids[@]}"; do
     if [[ "${index}" -gt 0 ]]; then

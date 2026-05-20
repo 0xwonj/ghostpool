@@ -4,6 +4,12 @@ Date: 2026-05-13
 
 Status: Milestone 3 closure record.
 
+2026-05-21 paper-harness update: the E8 retention harness now includes a
+mixed namespace row that submits an encrypted GhostPool candidate and confirms
+the same `NullifierIndex` through a plaintext-DLEQ artifact. This makes the
+shared-namespace claim visible in the paper artifact stream while preserving
+the boundary that live Reth extraction remains E10 operator evidence.
+
 This record closes the repository-level path for encrypted and plaintext
 slot-consuming events to reach one confirmed-nullifier view inside a GhostPool
 admission domain.
@@ -115,7 +121,10 @@ Coverage added or preserved:
 - retention pruning still covers the configured reorg/freshness horizon;
 - valid plaintext DLEQ certificate produces a confirmed-nullifier artifact;
 - cross-domain plaintext DLEQ certificate is rejected;
-- replaying a certificate against a different signed transaction is rejected.
+- replaying a certificate against a different signed transaction is rejected;
+- the E8 retention harness records a plaintext-DLEQ confirmed artifact removing
+  an encrypted candidate with the same nullifier, and suite admission requires
+  that mixed row before E8 is paper-usable.
 
 ## Evidence Boundary
 

@@ -41,6 +41,14 @@
           "gamma_sec1": {
             "anyOf": [
               {
+                "items": {
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
                 "pattern": "^0x[0-9a-fA-F]+$",
                 "type": "string"
               },

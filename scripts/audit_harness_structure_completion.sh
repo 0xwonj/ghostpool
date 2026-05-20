@@ -170,12 +170,13 @@ if grep -q -- '-- --list' "scripts/verify_harness_structure.sh" \
   && grep -q 'aggregate_suite_requires_e10_reth_live_submission_package' "scripts/verify_harness_structure.sh" \
   && grep -q 'aggregate_suite_audits_e5_calibration_source_files' "scripts/verify_harness_structure.sh" \
   && grep -q 'aggregate_suite_accepts_complete_e4_fixture_matrix' "scripts/verify_harness_structure.sh" \
+  && grep -q 'aggregate_suite_requires_full_e8_retention_reorg_matrix' "scripts/verify_harness_structure.sh" \
   && grep -q 'aggregate_keeps_dirty_runs_out_of_paper_usable_outputs' "scripts/verify_harness_structure.sh"; then
   add_check "harness_verification_test_name_gate" \
     "Focused harness verification must prove the required test filters still map to real tests." \
     "scripts/verify_harness_structure.sh" \
     "pass" \
-    "verification launcher checks cargo test -- --list for E4, E5, E10, and dirty-provenance tests before running filtered gates"
+    "verification launcher checks cargo test -- --list for E4, E5, E8 mixed namespace, E10, and dirty-provenance tests before running filtered gates"
 else
   add_check "harness_verification_test_name_gate" \
     "Focused harness verification must prove the required test filters still map to real tests." \
@@ -440,6 +441,42 @@ else
     "pre-E10 package is missing or jq is unavailable"
 fi
 
+if [[ -f "${pre_e10_package}" ]] && jq_available; then
+  e8_mixed_status="$(jq -r '
+    ((.suite_summary.experiments // [])[]
+      | select(.experiment=="E8")
+      | (.coverage_requirements // [])[]
+      | select(.requirement | contains("plaintext-DLEQ/encrypted namespace"))
+      | .status) // "missing"
+  ' "${pre_e10_package}")"
+  e8_mixed_observed="$(jq -r '
+    ((.suite_summary.experiments // [])[]
+      | select(.experiment=="E8")
+      | (.coverage_requirements // [])[]
+      | select(.requirement | contains("plaintext-DLEQ/encrypted namespace"))
+      | .observed_values // []) | join(",")
+  ' "${pre_e10_package}")"
+  if [[ "${e8_mixed_status}" == "pass" && "${e8_mixed_observed}" == *"plaintext-dleq-confirms-encrypted-candidate"* ]]; then
+    add_check "e8_mixed_namespace_suite_evidence" \
+      "The local suite must visibly demonstrate that plaintext-DLEQ and encrypted GhostPool confirmations share one nullifier namespace." \
+      "${pre_e10_package}" \
+      "pass" \
+      "E8 mixed namespace coverage is admitted: ${e8_mixed_observed}"
+  else
+    add_check "e8_mixed_namespace_suite_evidence" \
+      "The local suite must visibly demonstrate that plaintext-DLEQ and encrypted GhostPool confirmations share one nullifier namespace." \
+      "${pre_e10_package}" \
+      "fail" \
+      "E8 mixed namespace coverage is missing or incomplete: status=${e8_mixed_status}, observed=${e8_mixed_observed:-none}"
+  fi
+else
+  add_check "e8_mixed_namespace_suite_evidence" \
+    "The local suite must visibly demonstrate that plaintext-DLEQ and encrypted GhostPool confirmations share one nullifier namespace." \
+    "${pre_e10_package}" \
+    "fail" \
+    "pre-E10 package is missing or jq is unavailable"
+fi
+
 require_complete_package="${suite_root}/aggregate-strict-require-complete-missing-e10/paper-package.json"
 if [[ -f "${require_complete_package}" ]] && jq_available; then
   required_present="$(jq -r '.suite_summary.all_required_present | tostring' "${require_complete_package}")"
@@ -566,6 +603,33 @@ if [[ -f "${readiness_report}" ]] && jq_available; then
 else
   add_check "e10_readiness_boundary" \
     "E10 readiness may be blocked only by external real-environment inputs." \
+    "${readiness_report}" \
+    "fail" \
+    "readiness report is missing or jq is unavailable"
+fi
+
+if [[ -f "${readiness_report}" ]] && jq_available; then
+  readiness_input_count="$(jq -r '(.required_external_inputs // []) | length' "${readiness_report}")"
+  readiness_step_ids="$(jq -r '[.next_steps[]?.id] | sort | join(",")' "${readiness_report}")"
+  readiness_claim_boundary_present="$(jq -r '(.paper_claim_boundary // "" | contains("real Reth canonical-header evidence") and contains("figure rendering")) | tostring' "${readiness_report}")"
+  if [[ "${readiness_input_count}" == "5" \
+    && "${readiness_step_ids}" == "e10_execution,environment_probe,final_figures,operator_handoff" \
+    && "${readiness_claim_boundary_present}" == "true" ]]; then
+    add_check "e10_readiness_handoff_metadata" \
+      "E10 readiness must expose the external inputs and execution-to-figure handoff needed for the next result-production session." \
+      "${readiness_report}" \
+      "pass" \
+      "readiness report lists ${readiness_input_count} external inputs and next steps: ${readiness_step_ids}"
+  else
+    add_check "e10_readiness_handoff_metadata" \
+      "E10 readiness must expose the external inputs and execution-to-figure handoff needed for the next result-production session." \
+      "${readiness_report}" \
+      "fail" \
+      "readiness report is missing structured handoff metadata: inputs=${readiness_input_count}, steps=${readiness_step_ids:-none}, claim_boundary=${readiness_claim_boundary_present}"
+  fi
+else
+  add_check "e10_readiness_handoff_metadata" \
+    "E10 readiness must expose the external inputs and execution-to-figure handoff needed for the next result-production session." \
     "${readiness_report}" \
     "fail" \
     "readiness report is missing or jq is unavailable"

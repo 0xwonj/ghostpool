@@ -380,6 +380,7 @@ Allowed claim classes after the harness milestone:
 | Local e2e latency | E6 local-stream-e2e lifecycle and latency artifacts | Local prepare/submit/include/confirm timing | Not live-network latency |
 | Adversarial rejection behavior | E7 required rejection classes and pressure points | Implemented local adversarial controls | Not live mixed-rate adversarial network traffic |
 | Retention and reorg behavior | E8 batch x horizon x depth matrix | Local confirmed-nullifier retention and synthetic reorg rollback | Not live L1/L2 reorg economics |
+| Shared plaintext/encrypted nullifier namespace | E8 mixed namespace row with an encrypted candidate removed by a plaintext-DLEQ confirmed artifact for the same nullifier | Local evidence that plaintext transaction artifacts and encrypted GhostPool envelopes share the confirmed-nullifier namespace | The mixed row uses a deterministic local artifact stream; live Reth extraction still requires E10 operator evidence |
 | Reth canonical observation | E10 `reth-live` canonical new-block events | Canonical Reth header observation | Not tx submission or inclusion |
 | Reth exact-witness prepare and proof generation | E10 `reth-live-prepare` exact-block witness, prepared tx evidence, proof backend identity, and, for the paper-preferred path, SP1 compressed proof generation artifacts | Prepare-only client/witness/proof bridge bound to a real Reth anchor | Not txpool admission, inclusion, confirmation, latency, on-chain state mutation, or production-admission ZK completion |
 | Reth live submit/include/confirm | E10 validation-passing operator live-submit import with source attestation, raw transcript hash, lifecycle records, positive latency steps, confirmed-nullifier event artifacts, and contiguous capture range | Real operator/Reth sidecar evidence for live transport and confirmation path | Operator attestation plus deterministic source-to-record hash binding and raw transcript digest, not independently signed sidecar provenance |
@@ -931,7 +932,8 @@ Work:
 
 - implement E6 end-to-end latency;
 - implement E7 adversarial invalid-workload mixes and burst-pressure sweeps;
-- implement E8 nullifier retention, pruning, and synthetic reorg cost;
+- implement E8 nullifier retention, pruning, synthetic reorg cost, and a
+  mixed plaintext-DLEQ/encrypted namespace row;
 - keep unsupported live/Reth claims gated; executable Reth slices may claim
   only the concrete canonical-header artifacts and prepare-only exact-witness
   artifacts they record.
@@ -942,6 +944,7 @@ Verification:
 cargo run -p ghostpool-harness -- run adversarial --artifact-mode summary --users generated:3 --rounds 1
 cargo run -p ghostpool-harness -- run retention --artifact-mode summary
 cargo run -p ghostpool-harness -- run retention --artifact-mode full --confirmed-batch-size 2 --reorg-depth-blocks 2
+cargo run -p ghostpool-harness -- run retention --artifact-mode full --confirmation-kind plaintext-dleq
 cargo run -p ghostpool-harness -- run local-stream-e2e --artifact-mode summary
 ```
 
@@ -1019,7 +1022,9 @@ Implement and validate this package first:
    invalid-opening, duplicate-nullifier, malformed-ciphertext, invalid-proof,
    honest-underpriced, forged-underpriced, and stale-anchor executable slice
    plus the local 1/10/100-round burst-pressure preset rows.
-9. E8 confirmed-nullifier retention/reorg/readmission experiment.
+9. E8 confirmed-nullifier retention/reorg/readmission experiment, including a
+   mixed row where a plaintext-DLEQ confirmation removes an encrypted
+   GhostPool candidate with the same `NullifierIndex`.
 10. E10 Reth evidence package with canonical header observations,
     exact-witness prepare-only client evidence, real proof generation on the
     paper-preferred SP1 path, and live submit/include/confirm latency evidence
