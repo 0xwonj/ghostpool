@@ -209,6 +209,21 @@ else
     "one or more E10 preflight scripts do not call measure signing-scalar --check"
 fi
 
+if grep -q 'capture end block must be a confirmed-nullifier Reth event' "crates/harness/src/main.rs" \
+  && grep -q 'capture end block must be a confirmed-nullifier Reth event' "crates/harness/src/artifact.rs"; then
+  add_check "e10_live_submit_confirmed_capture_end_gate" \
+    "E10 live-submit source ranges must end at the confirmed-nullifier Reth event." \
+    "crates/harness/src/main.rs" \
+    "pass" \
+    "operator preflight and normalized bundle validation reject live-submit source ranges whose capture-end block is only a plain Reth header"
+else
+  add_check "e10_live_submit_confirmed_capture_end_gate" \
+    "E10 live-submit source ranges must end at the confirmed-nullifier Reth event." \
+    "crates/harness/src/main.rs" \
+    "fail" \
+    "confirmed capture-end validation is not visible in both the operator input preflight and normalized artifact validation"
+fi
+
 if [[ -d "${suite_root}/runs" ]]; then
   run_count="$(find "${suite_root}/runs" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
   add_check "suite_root" \

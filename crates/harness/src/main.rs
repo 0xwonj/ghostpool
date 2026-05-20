@@ -3582,6 +3582,12 @@ fn validate_reth_live_submit_source_event_range(
         )
         .into());
     }
+    if last.confirmed_nullifier_count == 0 || last.confirmed_artifacts.is_empty() {
+        return Err(
+            "reth live submit source capture end block must be a confirmed-nullifier Reth event with confirmed_artifacts"
+                .into(),
+        );
+    }
     for pair in reth_events.windows(2) {
         let current = pair[0];
         let next = pair[1];
@@ -10736,6 +10742,16 @@ mod tests {
         let payload_commitment = B256::repeat_byte(0x73);
         let ciphertext_commitment = B256::repeat_byte(0x74);
         let ciphertext_hash = B256::repeat_byte(0x75);
+        let run = aggregate_test_manifest("reth-live-submit-evidence-valid-records").run;
+        let confirmed_artifact =
+            ghostpool_primitives::ConfirmedNullifierArtifact::encrypted_envelope(
+                &ghostpool_primitives::DomainBinding::new(31337),
+                run.commitment_suite_id,
+                run.nullifier_h2c_suite_id,
+                ghostpool_primitives::NullifierIndex::from_raw(nullifier),
+                Some(B256::repeat_byte(0x77)),
+                Some(ghostpool_primitives::TxCommit::from_raw(tx_commit)),
+            );
         let anchor = serde_json::json!({
             "block_number": 1,
             "block_hash": block_hash,
@@ -10783,7 +10799,7 @@ mod tests {
                 serde_json::to_value(reth_live_event_record(
                     1,
                     block_hash,
-                    Vec::new(),
+                    vec![confirmed_artifact],
                 ))
                 .unwrap()
             ],
@@ -11009,6 +11025,28 @@ mod tests {
 
     #[cfg(feature = "reth")]
     #[test]
+    fn reth_live_submit_source_range_requires_confirmed_capture_end() {
+        let evidence = minimal_reth_live_submit_schema_value();
+        let mut source: RethLiveSubmitSourceRecord =
+            serde_json::from_value(evidence["source"].clone()).unwrap();
+        source.capture_start_block_hash = B256::with_last_byte(1);
+        source.capture_end_block_hash = B256::with_last_byte(1);
+
+        let err = validate_reth_live_submit_source_event_range(
+            &source,
+            &[reth_live_event_record(
+                1,
+                B256::with_last_byte(1),
+                Vec::new(),
+            )],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("capture end block must be a confirmed-nullifier Reth event"));
+    }
+
+    #[cfg(feature = "reth")]
+    #[test]
     fn reth_live_submit_input_schema_requires_positive_latency_steps() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("operator-evidence.json");
@@ -11217,6 +11255,24 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(err.contains("starts before the previous required step"));
+
+        let mut unconfirmed_end = evidence.clone();
+        unconfirmed_end["records"]["events"][0] = serde_json::to_value(reth_live_event_record(
+            1,
+            B256::repeat_byte(0x22),
+            Vec::new(),
+        ))
+        .unwrap();
+        write_json(&input, &unconfirmed_end).unwrap();
+        let err = measure_reth_live_submit_evidence_check(RethLiveSubmitEvidenceCheckArgs {
+            input: input.clone(),
+            chain_id: 31337,
+            tx_source: Some("operator-sidecar".into()),
+            allow_hash_patch: true,
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("capture end block must be a confirmed-nullifier Reth event"));
 
         write_json(&input, &evidence).unwrap();
         let err = measure_reth_live_submit_evidence_check(RethLiveSubmitEvidenceCheckArgs {

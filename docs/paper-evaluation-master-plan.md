@@ -149,6 +149,9 @@ paper-evaluation flow:
   live-submit/include/confirm evidence; those pieces must share a chain domain
   and canonical Reth anchor, and the prepare/live-submit pieces must share a
   prepared transaction lineage key (`anchor`, `nullifier`, and `tx_commit`).
+  The operator preflight and normalized bundle validation also require the
+  live-submit source capture-end block to be the confirmed-nullifier Reth event,
+  so a sidecar range that ends at a plain header cannot enter final admission.
   The suite summary now records the observed E10 evidence tiers (`reth-header`,
   `reth-exact-witness-prepare`, `reth-sp1-prepare`,
   `reth-live-submit-operator`) and the active admission mode;

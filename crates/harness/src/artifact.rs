@@ -6207,6 +6207,12 @@ fn validate_reth_live_submit_source_event_range(
             last.block_hash
         ));
     }
+    if last.confirmed_nullifier_count == 0 || last.confirmed_artifacts.is_empty() {
+        violations.push(
+            "reth-live-submit source capture end block must be a confirmed-nullifier Reth event with confirmed_artifacts"
+                .into(),
+        );
+    }
     for pair in reth_events.windows(2) {
         let current = pair[0];
         let next = pair[1];
@@ -11245,6 +11251,41 @@ mod tests {
             sparse_consistency
                 .details
                 .contains("capture range is not contiguous")
+        );
+
+        let mut unconfirmed_capture_end_records = records.clone();
+        unconfirmed_capture_end_records.events[0].confirmed_nullifier_count = 0;
+        unconfirmed_capture_end_records.events[0]
+            .confirmed_nullifiers
+            .clear();
+        unconfirmed_capture_end_records.events[0]
+            .confirmed_artifacts
+            .clear();
+        let unconfirmed_capture_end_metrics =
+            build_metrics(&manifest.run, &summary, &unconfirmed_capture_end_records);
+        let unconfirmed_capture_end_claims =
+            structured_claims(&manifest.run, &unconfirmed_capture_end_records);
+        let unconfirmed_capture_end_report = validate_bundle_with_summary(
+            &manifest,
+            Some(&summary),
+            &unconfirmed_capture_end_records,
+            &unconfirmed_capture_end_metrics,
+            &unconfirmed_capture_end_claims,
+            Vec::new(),
+        );
+        let unconfirmed_capture_end_consistency = unconfirmed_capture_end_report
+            .gates
+            .iter()
+            .find(|gate| gate.gate == "consistency")
+            .unwrap();
+        assert_eq!(
+            unconfirmed_capture_end_consistency.status,
+            ValidationStatus::Fail
+        );
+        assert!(
+            unconfirmed_capture_end_consistency
+                .details
+                .contains("capture end block must be a confirmed-nullifier Reth event")
         );
 
         let mut zero_hash_source_records = records.clone();

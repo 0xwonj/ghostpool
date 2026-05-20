@@ -572,7 +572,10 @@ that must stay outside final paper claims until the matching evidence exists.
   operator latency steps now carry positive elapsed time plus
   `started_at_unix_ms` and `ended_at_unix_ms` timestamps, and bundle validation
   rejects missing, nonpositive, inverted, or out-of-order timestamps for the E10
-  prepare, submit, inclusion, and confirmation steps. E10 and suite
+  prepare, submit, inclusion, and confirmation steps. The input preflight and
+  normalized bundle validation also require the source capture-end block to be
+  the confirmed-nullifier Reth event, not merely the last observed header in the
+  sidecar range. E10 and suite
   presets write
   `operator-input-schemas/reth-live-submit-evidence.schema.json`,
   `operator-input-schemas/schema-index.json`, the nested row schemas under
