@@ -601,6 +601,9 @@ struct PresetCommand {
     /// Preset scale. Smoke keeps commands cheap; paper emits target matrix sizes.
     #[arg(long, value_enum, default_value_t = PresetScaleArg::Smoke)]
     scale: PresetScaleArg,
+    /// Override sample count for sample-based E2/E3/E9 preset rows.
+    #[arg(long)]
+    samples: Option<usize>,
     /// Output directory for the preset matrix.
     #[arg(long)]
     out: Option<PathBuf>,
@@ -4096,6 +4099,9 @@ fn build_preset_rows(
     root: &Path,
     seeds: &[u64],
 ) -> Result<Vec<ExperimentMatrixRow>, Box<dyn std::error::Error>> {
+    if command.samples == Some(0) {
+        return Err("--samples must be positive".into());
+    }
     if command.experiment == PaperPresetArg::Suite {
         return build_suite_preset_rows(command, experiment_id, root, seeds);
     }
@@ -4348,6 +4354,7 @@ fn build_suite_preset_rows(
         let mut points = preset_points_for_experiment(
             *experiment,
             command.scale,
+            command.samples,
             calibration_source,
             preset_sp1_elf(command),
         )?;
@@ -4529,6 +4536,7 @@ fn preset_points(command: &PresetCommand) -> Result<Vec<PresetPoint>, Box<dyn st
     preset_points_for_experiment(
         command.experiment,
         command.scale,
+        command.samples,
         command.calibration_source.as_deref(),
         preset_sp1_elf(command),
     )
@@ -4537,10 +4545,11 @@ fn preset_points(command: &PresetCommand) -> Result<Vec<PresetPoint>, Box<dyn st
 fn preset_points_for_experiment(
     experiment: PaperPresetArg,
     scale: PresetScaleArg,
+    sample_override: Option<usize>,
     calibration_source: Option<&Path>,
     sp1_elf: Option<&Path>,
 ) -> Result<Vec<PresetPoint>, Box<dyn std::error::Error>> {
-    let samples = preset_samples(scale);
+    let samples = sample_override.unwrap_or_else(|| preset_samples(scale));
     let points = match experiment {
         PaperPresetArg::Suite => {
             return Err("suite preset expands E1-E10 through build_suite_preset_rows".into());
@@ -10411,6 +10420,21 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn cli_accepts_preset_sample_override() {
+        let parsed = cli(&["preset", "e3", "--scale", "paper", "--samples", "1000"]).unwrap();
+
+        assert!(matches!(
+            parsed.command,
+            Command::Preset(PresetCommand {
+                experiment: PaperPresetArg::E3VerifierCalibration,
+                scale: PresetScaleArg::Paper,
+                samples: Some(1000),
+                ..
+            })
+        ));
+    }
+
     #[cfg(feature = "sp1")]
     #[test]
     fn cli_accepts_sp1_elf_for_calibration_preset() {
@@ -11777,6 +11801,7 @@ mod tests {
         let command = PresetCommand {
             experiment: PaperPresetArg::E4FixtureMempoolScale,
             scale: PresetScaleArg::Smoke,
+            samples: None,
             out: None,
             run_id: Some("e4-smoke".into()),
             seeds: Some("1,2".into()),
@@ -11817,6 +11842,7 @@ mod tests {
         let command = PresetCommand {
             experiment: PaperPresetArg::Suite,
             scale: PresetScaleArg::Smoke,
+            samples: None,
             out: None,
             run_id: Some("suite-smoke".into()),
             seeds: None,
@@ -11916,6 +11942,7 @@ mod tests {
         let command = PresetCommand {
             experiment: PaperPresetArg::E2ProverCalibration,
             scale: PresetScaleArg::Smoke,
+            samples: None,
             out: None,
             run_id: Some("e2-sp1".into()),
             seeds: None,
@@ -11949,6 +11976,7 @@ mod tests {
         let command = PresetCommand {
             experiment: PaperPresetArg::E3VerifierCalibration,
             scale: PresetScaleArg::Paper,
+            samples: None,
             out: None,
             run_id: Some("e3-sp1".into()),
             seeds: None,
@@ -11978,6 +12006,7 @@ mod tests {
         let command = PresetCommand {
             experiment: PaperPresetArg::E3VerifierCalibration,
             scale: PresetScaleArg::Paper,
+            samples: None,
             out: None,
             run_id: Some("e3-paper".into()),
             seeds: None,
@@ -12019,10 +12048,42 @@ mod tests {
     }
 
     #[test]
+    fn preset_samples_override_updates_sample_based_commands() {
+        let command = PresetCommand {
+            experiment: PaperPresetArg::E3VerifierCalibration,
+            scale: PresetScaleArg::Paper,
+            samples: Some(1000),
+            out: None,
+            run_id: Some("e3-1k".into()),
+            seeds: None,
+            repetitions: 1,
+            warmup_runs: 0,
+            calibration_source: None,
+            #[cfg(feature = "sp1")]
+            sp1_elf: None,
+        };
+        let rows =
+            build_preset_rows(&command, "e3-1k", Path::new("target/eval/e3-1k"), &[0]).unwrap();
+
+        assert_eq!(rows.len(), 4);
+        assert!(
+            rows.iter()
+                .all(|row| row.command.contains("--samples 1000"))
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row.command.contains("--proof-corpus-source"))
+                .count(),
+            3
+        );
+    }
+
+    #[test]
     fn e4_paper_preset_expands_capacity_relative_arrival_sweep() {
         let command = PresetCommand {
             experiment: PaperPresetArg::E4FixtureMempoolScale,
             scale: PresetScaleArg::Paper,
+            samples: None,
             out: None,
             run_id: Some("e4-paper".into()),
             seeds: None,
@@ -12070,6 +12131,7 @@ mod tests {
         let command = PresetCommand {
             experiment: PaperPresetArg::E5CalibratedMempoolScale,
             scale: PresetScaleArg::Smoke,
+            samples: None,
             out: None,
             run_id: Some("e5-smoke".into()),
             seeds: None,
@@ -12129,6 +12191,7 @@ mod tests {
         let command = PresetCommand {
             experiment: PaperPresetArg::E5CalibratedMempoolScale,
             scale: PresetScaleArg::Smoke,
+            samples: None,
             out: None,
             run_id: Some("e5-smoke".into()),
             seeds: None,
@@ -12167,6 +12230,7 @@ mod tests {
         let command = PresetCommand {
             experiment: PaperPresetArg::E5CalibratedMempoolScale,
             scale: PresetScaleArg::Paper,
+            samples: None,
             out: None,
             run_id: Some("e5-paper".into()),
             seeds: None,
@@ -12197,6 +12261,7 @@ mod tests {
         let command = PresetCommand {
             experiment: PaperPresetArg::E5CalibratedMempoolScale,
             scale: PresetScaleArg::Paper,
+            samples: None,
             out: None,
             run_id: Some("e5-paper".into()),
             seeds: None,
@@ -12322,6 +12387,7 @@ mod tests {
         let command = PresetCommand {
             experiment: PaperPresetArg::E7Adversarial,
             scale: PresetScaleArg::Smoke,
+            samples: None,
             out: None,
             run_id: Some("e7-smoke".into()),
             seeds: None,
@@ -12351,6 +12417,7 @@ mod tests {
         let command = PresetCommand {
             experiment: PaperPresetArg::E7Adversarial,
             scale: PresetScaleArg::Paper,
+            samples: None,
             out: None,
             run_id: Some("e7-paper".into()),
             seeds: None,
@@ -12385,6 +12452,7 @@ mod tests {
         let command = PresetCommand {
             experiment: PaperPresetArg::E6E2eLatency,
             scale: PresetScaleArg::Smoke,
+            samples: None,
             out: None,
             run_id: Some("e6-smoke".into()),
             seeds: None,
@@ -12412,6 +12480,7 @@ mod tests {
         let command = PresetCommand {
             experiment: PaperPresetArg::E8RetentionReorg,
             scale: PresetScaleArg::Smoke,
+            samples: None,
             out: None,
             run_id: Some("e8-smoke".into()),
             seeds: None,
@@ -12442,6 +12511,7 @@ mod tests {
         let command = PresetCommand {
             experiment: PaperPresetArg::E10RethLive,
             scale: PresetScaleArg::Smoke,
+            samples: None,
             out: None,
             run_id: Some("e10-smoke".into()),
             seeds: None,
@@ -12472,6 +12542,7 @@ mod tests {
         let command = PresetCommand {
             experiment: PaperPresetArg::E10RethLive,
             scale: PresetScaleArg::Smoke,
+            samples: None,
             out: Some(dir.path().to_path_buf()),
             run_id: Some("e10-operator-contract".into()),
             seeds: Some("0".into()),

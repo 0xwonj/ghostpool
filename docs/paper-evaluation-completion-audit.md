@@ -198,20 +198,26 @@ The remaining work is experiment production, not harness architecture:
 1. Use the assembled suite root
    `target/eval/final-suite-ready-e10-9891326-20260521` or rebuild it with
    `scripts/assemble_final_suite.sh`.
-2. Provide E10 operator environment:
+2. For stronger paper figures, regenerate or add E3 verifier calibration with
+   `cargo run -p ghostpool-harness -- preset e3 --scale paper --samples 1000`
+   before refreshing the E5 proof-corpus-replay rows. The current admitted
+   E2/E3 calibration rows are 100-sample SP1 rows; the harness now exposes the
+   sample override so the next result campaign can target the 1k real-verifier
+   claim directly.
+3. Provide E10 operator environment:
    `GHOSTPOOL_RETH_DB`, `GHOSTPOOL_WITNESS_RPC`,
    `GHOSTPOOL_E10_SIGNING_SCALAR`, and `GHOSTPOOL_LIVE_SUBMIT_EVIDENCE` for
    final admission. `GHOSTPOOL_SP1_ELF` is optional when the default local ELF
    exists at `target/sp1/ghostpool-sp1-leaf`.
-3. Run `scripts/e10_readiness_report.sh --suite-root <suite-root>
+4. Run `scripts/e10_readiness_report.sh --suite-root <suite-root>
    --allow-missing-live-submit` before the first operator run to confirm local
    paths and the pre-E10 suite state without requiring a live-submit transcript
    that has not been produced yet.
-4. Run `scripts/e10_operator_run.sh` to produce canonical-header and SP1
+5. Run `scripts/e10_operator_run.sh` to produce canonical-header and SP1
    exact-witness prepare bundles. When targeting the final suite, set
    `GHOSTPOOL_E10_SUITE_ROOT=<suite-root>` so the wrapper writes the E10 bundles
    directly under the suite root that will be aggregated.
-5. Produce real operator files under `<suite-root>/operator`: `source.json`,
+6. Produce real operator files under `<suite-root>/operator`: `source.json`,
    `users.jsonl`, `steps.jsonl`, `events.jsonl`, `txs.jsonl`,
    `witnesses.jsonl`, `replay-inputs.jsonl`, `filtering.jsonl`,
    `inclusion-candidates.jsonl`, and `inclusions.jsonl`. The generated
@@ -227,12 +233,12 @@ The remaining work is experiment production, not harness architecture:
    which also runs normalized bundle semantic validation before long E10 work,
    and fills `source.evidence_records_hash` through
    `ghostpool-harness measure reth-live-submit-evidence-hash`.
-6. Run `scripts/final_paper_suite.sh --suite-root <suite-root>` with the E10
+7. Run `scripts/final_paper_suite.sh --suite-root <suite-root>` with the E10
    environment configured. Use `--rpc-timeout` or
    `GHOSTPOOL_E10_RPC_TIMEOUT` when the witness RPC needs a longer probe
    timeout. The launcher imports the live-submit JSON, runs the final strict
    aggregate, and renders figures only if the aggregate succeeds.
-7. If running the lower-level pieces manually, import the live-submit JSON
+8. If running the lower-level pieces manually, import the live-submit JSON
    through the harness and include the resulting bundle in the E1-E10 suite
    root, then run the final strict aggregate:
 

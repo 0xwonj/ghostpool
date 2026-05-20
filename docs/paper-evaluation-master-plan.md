@@ -1016,8 +1016,12 @@ cargo run -p ghostpool-harness -- aggregate target/eval/<experiment-id>
 Implement and validate this package first:
 
 1. E1 boundary-correctness stream with full artifacts.
-2. E2 prover calibration with 100 to 1000 samples when feasible.
-3. E3 verifier calibration with concurrency sweep.
+2. E2 prover calibration with 100 to 1000 samples when feasible. The preset
+   supports `--samples <N>` so a result campaign can raise this without editing
+   generated commands by hand.
+3. E3 verifier calibration with concurrency sweep. Use
+   `preset e3 --scale paper --samples 1000` for the preferred 1k real-verifier
+   figure campaign.
 4. E4 100k-scale mempool experiment with fixture verifier.
 5. E5 1k/10k/100k-scale mempool matrix with `modeled-queue` calibrated
    verifier evidence derived from real verifier calibration samples.
