@@ -476,11 +476,14 @@ Status: live implementation checklist for `ghostpool-harness` against
   source attestation that is preserved as
   `evidence/live_submission_source.json` and must bind the sidecar run to the
   manifest `chain_id`, `event_source`, `tx_source`, exact-witness support, live
-  transport, and confirmed-nullifier extraction. The import path validates the
-  operator JSON against the checked-in draft-2020-12
-  `reth-live-submit-evidence.schema.json` and validates supplied lifecycle
-  arrays against their corresponding checked-in artifact schemas before
-  normalization. E10 and suite presets write
+  transport, confirmed-nullifier extraction, and a deterministic
+  `evidence_records_hash` over the imported users, latency steps, and lifecycle
+  record arrays. The import path validates the operator JSON against the
+  checked-in draft-2020-12 `reth-live-submit-evidence.schema.json`, validates
+  supplied lifecycle arrays against their corresponding checked-in artifact
+  schemas, and recomputes the evidence-record hash before normalization; bundle
+  validation recomputes the same hash from normalized artifacts. E10 and suite
+  presets write
   `operator-input-schemas/reth-live-submit-evidence.schema.json`,
   `operator-input-schemas/schema-index.json`, and the nested row schemas under
   `operator-input-schemas/records/` alongside `run-matrix.json` so the

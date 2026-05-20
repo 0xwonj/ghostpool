@@ -458,8 +458,9 @@ Implement and validate this package first:
     operator JSON against the checked-in draft-2020-12 input schema and
     validates supplied lifecycle arrays against the checked-in artifact schemas.
     The live-submit source attestation must preserve operator provenance,
-    endpoint fingerprints, and a contiguous captured Reth block range, and suite
-    aggregation must count it only when the source, event, witness,
+    endpoint fingerprints, a deterministic hash over the imported users, latency
+    steps, and lifecycle record arrays, and a contiguous captured Reth block
+    range, and suite aggregation must count it only when the source, event, witness,
     replay-input, transaction, inclusion, filtering, and positive-latency
     artifacts all validate. E10 and suite preset artifacts include the
     operator schema under

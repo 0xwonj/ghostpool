@@ -50,6 +50,9 @@
           "const": true,
           "type": "boolean"
         },
+        "evidence_records_hash": {
+          "$ref": "#/$defs/hex"
+        },
         "event_source": {
           "const": "reth-live",
           "type": "string"
@@ -121,6 +124,7 @@
         "sidecar_run_id",
         "source_commit",
         "source_command_hash",
+        "evidence_records_hash",
         "reth_database_fingerprint",
         "witness_rpc_fingerprint",
         "submission_endpoint_fingerprint",

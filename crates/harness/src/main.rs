@@ -27,6 +27,8 @@ use ghostpool_commitments::{CommitmentSuite, resolve_commitment_suite};
 use ghostpool_crypto::SigningScalar;
 #[cfg(all(feature = "reth", feature = "json-rpc"))]
 use ghostpool_harness::SharedWitnessProvider;
+#[cfg(feature = "reth")]
+use ghostpool_harness::reth_live_submit_evidence_records_hash;
 use ghostpool_harness::{
     AccountStateRecord, AdversarialConfig, AdversarialScenario, AnchorPolicy, ArrivalModel,
     BackendCapabilities, CalibrationArtifact, CalibrationSampleRecord, ChainBackendKind,
@@ -2780,7 +2782,7 @@ struct RethLiveSubmitEvidenceInput {
 }
 
 #[cfg(feature = "reth")]
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RethLiveSubmitEvidenceRecords {
     #[serde(default)]
@@ -3082,11 +3084,12 @@ fn validate_reth_live_submit_source_input(
         .into());
     }
     if source.source_command_hash == B256::ZERO
+        || source.evidence_records_hash == B256::ZERO
         || source.capture_start_block_hash == B256::ZERO
         || source.capture_end_block_hash == B256::ZERO
     {
         return Err(
-            "reth live submit source command and capture block hashes must be nonzero".into(),
+            "reth live submit source command, evidence record, and capture block hashes must be nonzero".into(),
         );
     }
     if source.captured_at_unix_ms == 0 {
@@ -3316,6 +3319,16 @@ fn read_reth_live_submit_evidence_input(
         return Err("reth live submit evidence must include at least one manifest user".into());
     }
     validate_reth_live_submit_source_event_range(source, &evidence.records.events)?;
+    let records_for_hash: LifecycleRecords = evidence.records.clone().into();
+    let computed_hash =
+        reth_live_submit_evidence_records_hash(users, &evidence.steps, &records_for_hash);
+    if source.evidence_records_hash != computed_hash {
+        return Err(format!(
+            "reth live submit source evidence_records_hash {} does not match imported evidence hash {}",
+            source.evidence_records_hash, computed_hash
+        )
+        .into());
+    }
     Ok(evidence)
 }
 
@@ -9418,6 +9431,7 @@ mod tests {
                 "sidecar_run_id": "operator-sidecar-test",
                 "source_commit": "operator-sidecar-test-commit",
                 "source_command_hash": "0x1111111111111111111111111111111111111111111111111111111111111111",
+                "evidence_records_hash": "0x3333333333333333333333333333333333333333333333333333333333333333",
                 "reth_database_fingerprint": "reth-db:test-fingerprint",
                 "witness_rpc_fingerprint": "witness-rpc:test-fingerprint",
                 "submission_endpoint_fingerprint": "submission:test-fingerprint",
@@ -11245,6 +11259,7 @@ mod tests {
                 "sidecar_run_id": "operator-sidecar-test",
                 "source_commit": "operator-sidecar-test-commit",
                 "source_command_hash": B256::repeat_byte(0x11).to_string(),
+                "evidence_records_hash": B256::repeat_byte(0x33).to_string(),
                 "reth_database_fingerprint": "reth-db:test-fingerprint",
                 "witness_rpc_fingerprint": "witness-rpc:test-fingerprint",
                 "submission_endpoint_fingerprint": "submission:test-fingerprint",

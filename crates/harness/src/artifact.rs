@@ -905,6 +905,8 @@ pub struct RethLiveSubmitSourceRecord {
     pub source_commit: String,
     /// Hash of the operator-side command/config.
     pub source_command_hash: B256,
+    /// Hash over the imported users, latency steps, and lifecycle record arrays.
+    pub evidence_records_hash: B256,
     /// Operator-supplied Reth database/node fingerprint.
     pub reth_database_fingerprint: String,
     /// Operator-supplied witness RPC endpoint fingerprint.
@@ -3463,7 +3465,7 @@ fn artifact_consistency_violations(
         }
         if run.scenario == "reth-live-submit" {
             let counts = count_reconciliation(records);
-            validate_reth_live_submit_source(run, records, &mut violations);
+            validate_reth_live_submit_source(run, summary, records, &mut violations);
             if run.artifact_mode != "full" {
                 violations.push(
                     "reth-live-submit evidence must use artifact_mode=full so lifecycle files are retained"
@@ -5968,6 +5970,7 @@ fn exact_anchor_violations(run: &HarnessRunDescriptor, records: &LifecycleRecord
 
 fn validate_reth_live_submit_source(
     run: &HarnessRunDescriptor,
+    summary: Option<&HarnessSummary>,
     records: &LifecycleRecords,
     violations: &mut Vec<String>,
 ) {
@@ -6032,13 +6035,15 @@ fn validate_reth_live_submit_source(
         ));
     }
     if source.source_command_hash == B256::ZERO
+        || source.evidence_records_hash == B256::ZERO
         || source.capture_start_block_hash == B256::ZERO
         || source.capture_end_block_hash == B256::ZERO
     {
         violations.push(
-            "reth-live-submit source command and capture block hashes must be nonzero".into(),
+            "reth-live-submit source command, evidence record, and capture block hashes must be nonzero".into(),
         );
     }
+    validate_reth_live_submit_evidence_records_hash(source, run, summary, records, violations);
     validate_reth_live_submit_source_event_range(source, records, violations);
     if source.captured_at_unix_ms == 0 {
         violations.push("reth-live-submit source captured_at_unix_ms must be positive".into());
@@ -6090,6 +6095,40 @@ fn validate_reth_live_submit_source(
             "reth-live-submit source must attest confirmed_nullifier_events matching manifest capabilities"
                 .into(),
         );
+    }
+}
+
+fn validate_reth_live_submit_evidence_records_hash(
+    source: &RethLiveSubmitSourceRecord,
+    run: &HarnessRunDescriptor,
+    summary: Option<&HarnessSummary>,
+    records: &LifecycleRecords,
+    violations: &mut Vec<String>,
+) {
+    let Some(summary) = summary else {
+        violations
+            .push("reth-live-submit source evidence_records_hash requires summary steps".into());
+        return;
+    };
+    let reports = summary
+        .reports
+        .iter()
+        .filter(|report| report.scenario == run.scenario)
+        .collect::<Vec<_>>();
+    let [report] = reports.as_slice() else {
+        violations.push(format!(
+            "reth-live-submit source evidence_records_hash requires exactly one summary report for {}, found {}",
+            run.scenario,
+            reports.len()
+        ));
+        return;
+    };
+    let computed = reth_live_submit_evidence_records_hash(&run.users, &report.steps, records);
+    if source.evidence_records_hash != computed {
+        violations.push(format!(
+            "reth-live-submit source evidence_records_hash {} does not match imported evidence hash {}",
+            source.evidence_records_hash, computed
+        ));
     }
 }
 
@@ -6160,6 +6199,52 @@ fn deterministic_replay_hash(records: &LifecycleRecords) -> B256 {
     });
     let bytes = serde_json::to_vec(&value).unwrap_or_default();
     keccak256(bytes)
+}
+
+/// Hash the imported Reth live-submit evidence rows that the source attests.
+pub fn reth_live_submit_evidence_records_hash(
+    users: &[HarnessUserManifest],
+    steps: &[StepMeasurement],
+    records: &LifecycleRecords,
+) -> B256 {
+    let mut bytes = Vec::new();
+    append_hash_part(&mut bytes, "domain", "reth-live-submit-evidence-records-v1");
+    append_hash_part(&mut bytes, "users", users);
+    append_hash_part(&mut bytes, "steps", steps);
+    append_hash_part(&mut bytes, "events", &records.events);
+    append_hash_part(&mut bytes, "workload_events", &records.workload_events);
+    append_hash_part(&mut bytes, "txs", &records.txs);
+    append_hash_part(&mut bytes, "witnesses", &records.witnesses);
+    append_hash_part(&mut bytes, "replay_inputs", &records.replay_inputs);
+    append_hash_part(&mut bytes, "openings", &records.openings);
+    append_hash_part(
+        &mut bytes,
+        "opened_payload_diagnostics",
+        &records.opened_payload_diagnostics,
+    );
+    append_hash_part(&mut bytes, "errors", &records.errors);
+    append_hash_part(&mut bytes, "filtering", &records.filtering);
+    append_hash_part(&mut bytes, "blocks", &records.blocks);
+    append_hash_part(&mut bytes, "scheduler", &records.scheduler);
+    append_hash_part(
+        &mut bytes,
+        "inclusion_candidates",
+        &records.inclusion_candidates,
+    );
+    append_hash_part(&mut bytes, "inclusions", &records.inclusions);
+    append_hash_part(&mut bytes, "projection_links", &records.projection_links);
+    append_hash_part(&mut bytes, "account_state", &records.account_state);
+    append_hash_part(&mut bytes, "pool_metrics", &records.pool_metrics);
+    append_hash_part(&mut bytes, "verifier_queue", &records.verifier_queue);
+    keccak256(bytes)
+}
+
+fn append_hash_part<T: Serialize + ?Sized>(bytes: &mut Vec<u8>, label: &str, value: &T) {
+    let payload = serde_json::to_vec(value).expect("harness evidence hash input must serialize");
+    bytes.extend_from_slice(&(label.len() as u64).to_le_bytes());
+    bytes.extend_from_slice(label.as_bytes());
+    bytes.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+    bytes.extend_from_slice(&payload);
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -6415,6 +6500,7 @@ const RETH_LIVE_SUBMIT_SOURCE_REQUIRED: &[&str] = &[
     "sidecar_run_id",
     "source_commit",
     "source_command_hash",
+    "evidence_records_hash",
     "reth_database_fingerprint",
     "witness_rpc_fingerprint",
     "submission_endpoint_fingerprint",
@@ -8980,6 +9066,7 @@ fn schema_properties(path: &str) -> Option<serde_json::Value> {
             "sidecar_run_id": nonempty_string(),
             "source_command_hash": hex_string(),
             "source_commit": nonempty_string(),
+            "evidence_records_hash": hex_string(),
             "source_kind": { "const": "operator-reth-live-submit", "type": "string" },
             "submission_endpoint_fingerprint": nonempty_string(),
             "submission_transport": { "const": "live-sidecar", "type": "string" },
@@ -10951,6 +11038,7 @@ mod tests {
             sidecar_run_id: "operator-e10-live-submit-test".into(),
             source_commit: "test-sidecar-commit".into(),
             source_command_hash: B256::repeat_byte(0x60),
+            evidence_records_hash: B256::ZERO,
             reth_database_fingerprint: "reth-db:test-fingerprint".into(),
             witness_rpc_fingerprint: "witness-rpc:test-fingerprint".into(),
             submission_endpoint_fingerprint: "submission:test-fingerprint".into(),
@@ -10988,6 +11076,13 @@ mod tests {
                     .collect(),
             }],
         };
+        let evidence_records_hash =
+            reth_live_submit_evidence_records_hash(&run.users, &summary.reports[0].steps, &records);
+        records
+            .live_submission_source
+            .as_mut()
+            .unwrap()
+            .evidence_records_hash = evidence_records_hash;
         let manifest =
             HarnessManifest::from_descriptor(vec!["ghostpool-harness".into()], run, &records);
         let metrics = build_metrics(&manifest.run, &summary, &records);
@@ -11088,6 +11183,30 @@ mod tests {
             .unwrap();
         assert_eq!(consistency.status, ValidationStatus::Fail);
         assert!(consistency.details.contains("must be nonzero"));
+
+        let mut hash_drift_records = records.clone();
+        hash_drift_records
+            .live_submission_source
+            .as_mut()
+            .unwrap()
+            .evidence_records_hash = B256::repeat_byte(0x7e);
+        let hash_drift_metrics = build_metrics(&manifest.run, &summary, &hash_drift_records);
+        let hash_drift_claims = structured_claims(&manifest.run, &hash_drift_records);
+        let hash_drift_report = validate_bundle_with_summary(
+            &manifest,
+            Some(&summary),
+            &hash_drift_records,
+            &hash_drift_metrics,
+            &hash_drift_claims,
+            Vec::new(),
+        );
+        let consistency = hash_drift_report
+            .gates
+            .iter()
+            .find(|gate| gate.gate == "consistency")
+            .unwrap();
+        assert_eq!(consistency.status, ValidationStatus::Fail);
+        assert!(consistency.details.contains("evidence_records_hash"));
 
         let mut zero_latency_summary = summary.clone();
         zero_latency_summary.reports[0].steps[0].elapsed_ns = 0;
