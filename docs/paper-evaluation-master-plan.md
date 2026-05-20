@@ -1051,10 +1051,11 @@ Implement and validate this package first:
     nonzero when final E10 admission is blocked, and records exactly which
     checks pass, warn, or fail without fabricating operator evidence. The
     readiness and operator preflight paths actively probe the configured witness
-    RPC for `eth_chainId` and `eth_blockNumber`, so an E10 run cannot pass
-    readiness merely because a URL was supplied. Operators may run it with
-    `--allow-missing-live-submit` before the sidecar transcript has been
-    produced, but final suite admission must be checked without that flag.
+    RPC for `eth_chainId`, `eth_blockNumber`, and exact-block `eth_getProof`, so
+    an E10 run cannot pass readiness merely because a URL was supplied.
+    Operators may run it with `--allow-missing-live-submit` before the sidecar
+    transcript has been produced, but final suite admission must be checked
+    without that flag.
     `scripts/final_paper_suite.sh` is the top-level final production command:
     it gates readiness, runs `scripts/e10_operator_run.sh --preflight-only`,
     runs `scripts/e10_operator_run.sh`, writes the final strict aggregate, and

@@ -180,6 +180,7 @@ rpc_probe_status="not-run"
 rpc_probe_detail=""
 rpc_chain_id=""
 rpc_block_number=""
+rpc_get_proof_status="not-run"
 if [[ -n "${GHOSTPOOL_WITNESS_RPC:-}" ]]; then
   curl_path="$(tool_path curl)"
   if [[ -z "${curl_path}" ]]; then
@@ -193,12 +194,20 @@ if [[ -n "${GHOSTPOOL_WITNESS_RPC:-}" ]]; then
     if [[ -n "${chain_response}" && -n "${block_response}" ]] && command -v jq >/dev/null 2>&1; then
       rpc_chain_id="$(jq -r '.result // empty' <<<"${chain_response}" 2>/dev/null || true)"
       rpc_block_number="$(jq -r '.result // empty' <<<"${block_response}" 2>/dev/null || true)"
-      if [[ -n "${rpc_chain_id}" && -n "${rpc_block_number}" ]]; then
-        rpc_probe_status="pass"
-        rpc_probe_detail="eth_chainId and eth_blockNumber returned results"
+      if [[ "${rpc_chain_id}" =~ ^0x[0-9a-fA-F]+$ && "${rpc_block_number}" =~ ^0x[0-9a-fA-F]+$ ]]; then
+        proof_response="$(curl -sS --max-time "${rpc_timeout}" -H 'content-type: application/json' --data "{\"jsonrpc\":\"2.0\",\"method\":\"eth_getProof\",\"params\":[\"0x0000000000000000000000000000000000000000\",[],{\"blockNumber\":\"${rpc_block_number}\"}],\"id\":3}" "${GHOSTPOOL_WITNESS_RPC}" 2>/dev/null || true)"
+        if jq -e '(.result.accountProof | type) == "array"' <<<"${proof_response}" >/dev/null 2>&1; then
+          rpc_probe_status="pass"
+          rpc_probe_detail="eth_chainId, eth_blockNumber, and eth_getProof returned results"
+          rpc_get_proof_status="pass"
+        else
+          rpc_probe_status="fail"
+          rpc_probe_detail="eth_getProof did not return accountProof for exact block"
+          rpc_get_proof_status="fail"
+        fi
       else
         rpc_probe_status="fail"
-        rpc_probe_detail="RPC responded without expected result fields"
+        rpc_probe_detail="RPC responded without expected hex chainId/blockNumber result fields"
       fi
     elif [[ -n "${chain_response}" || -n "${block_response}" ]]; then
       rpc_probe_status="needs-review"
@@ -284,11 +293,12 @@ fi
     "$(json_escape "${live_submit_status}")" \
     "$(json_escape "$(fingerprint_path "${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE:-}")")"
   printf '  },\n'
-  printf '  "witness_rpc_probe": {"status": "%s", "detail": "%s", "chain_id": "%s", "block_number": "%s"},\n' \
+  printf '  "witness_rpc_probe": {"status": "%s", "detail": "%s", "chain_id": "%s", "block_number": "%s", "get_proof_status": "%s"},\n' \
     "$(json_escape "${rpc_probe_status}")" \
     "$(json_escape "${rpc_probe_detail}")" \
     "$(json_escape "${rpc_chain_id}")" \
-    "$(json_escape "${rpc_block_number}")"
+    "$(json_escape "${rpc_block_number}")" \
+    "$(json_escape "${rpc_get_proof_status}")"
   printf '  "reth_db_candidates": [\n'
   index=0
   while IFS= read -r candidate; do

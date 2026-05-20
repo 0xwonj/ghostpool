@@ -29,7 +29,8 @@ chain/range inputs are valid, the report also runs ghostpool-harness
 measure reth-db-check so marker-only or unreadable canonical-header databases
 remain blocked. If GHOSTPOOL_SP1_ELF is unset, the report uses
 target/sp1/ghostpool-sp1-leaf as the default SP1 leaf ELF path. A configured
-witness RPC endpoint is probed with eth_chainId and eth_blockNumber so a dead
+witness RPC endpoint is probed with eth_chainId, eth_blockNumber, and
+eth_getProof against an exact block identifier so a dead or non-witness
 endpoint cannot pass readiness by shape alone.
 USAGE
 }
@@ -171,8 +172,10 @@ probe_witness_rpc() {
   local timeout="$2"
   local chain_response
   local block_response
+  local proof_response
   local chain_id_result
   local block_number_result
+  local proof_result_type
 
   if ! tool_available curl; then
     printf 'fail|curl is unavailable'
@@ -188,12 +191,18 @@ probe_witness_rpc() {
   chain_id_result="$(jq -r '.result // empty' <<<"${chain_response}" 2>/dev/null || true)"
   block_number_result="$(jq -r '.result // empty' <<<"${block_response}" 2>/dev/null || true)"
 
-  if [[ "${chain_id_result}" =~ ^0x[0-9a-fA-F]+$ && "${block_number_result}" =~ ^0x[0-9a-fA-F]+$ ]]; then
-    printf 'pass|eth_chainId=%s eth_blockNumber=%s' "${chain_id_result}" "${block_number_result}"
-  elif [[ -z "${chain_response}" && -z "${block_response}" ]]; then
+  if [[ -z "${chain_response}" && -z "${block_response}" ]]; then
     printf 'fail|RPC probe returned no data'
+  elif [[ ! "${chain_id_result}" =~ ^0x[0-9a-fA-F]+$ || ! "${block_number_result}" =~ ^0x[0-9a-fA-F]+$ ]]; then
+    printf 'fail|RPC responded without hex chainId/blockNumber result fields'
   else
-    printf 'fail|RPC responded without hex result fields'
+    proof_response="$(curl -sS --max-time "${timeout}" -H 'content-type: application/json' --data "{\"jsonrpc\":\"2.0\",\"method\":\"eth_getProof\",\"params\":[\"0x0000000000000000000000000000000000000000\",[],{\"blockNumber\":\"${block_number_result}\"}],\"id\":3}" "${endpoint}" 2>/dev/null || true)"
+    proof_result_type="$(jq -r 'if (.result.accountProof | type) == "array" then "account-proof" else (.error.message // "missing-account-proof") end' <<<"${proof_response}" 2>/dev/null || true)"
+    if [[ "${proof_result_type}" == "account-proof" ]]; then
+      printf 'pass|eth_chainId=%s eth_blockNumber=%s eth_getProof=account-proof' "${chain_id_result}" "${block_number_result}"
+    else
+      printf 'fail|eth_getProof did not return accountProof for exact block %s: %s' "${block_number_result}" "${proof_result_type:-empty-response}"
+    fi
   fi
 }
 

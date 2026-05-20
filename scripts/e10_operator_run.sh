@@ -167,8 +167,10 @@ require_witness_rpc_probe() {
   local timeout="$2"
   local chain_response
   local block_response
+  local proof_response
   local chain_id_result
   local block_number_result
+  local proof_result_type
 
   if ! command -v curl >/dev/null 2>&1; then
     echo "curl is required to preflight GHOSTPOOL_WITNESS_RPC before long E10 commands." >&2
@@ -186,6 +188,12 @@ require_witness_rpc_probe() {
 
   if [[ ! "${chain_id_result}" =~ ^0x[0-9a-fA-F]+$ || ! "${block_number_result}" =~ ^0x[0-9a-fA-F]+$ ]]; then
     echo "GHOSTPOOL_WITNESS_RPC did not return eth_chainId and eth_blockNumber hex results." >&2
+    exit 2
+  fi
+  proof_response="$(curl -sS --max-time "${timeout}" -H 'content-type: application/json' --data "{\"jsonrpc\":\"2.0\",\"method\":\"eth_getProof\",\"params\":[\"0x0000000000000000000000000000000000000000\",[],{\"blockNumber\":\"${block_number_result}\"}],\"id\":3}" "${endpoint}" 2>/dev/null || true)"
+  proof_result_type="$(jq -r 'if (.result.accountProof | type) == "array" then "account-proof" else (.error.message // "missing-account-proof") end' <<<"${proof_response}" 2>/dev/null || true)"
+  if [[ "${proof_result_type}" != "account-proof" ]]; then
+    echo "GHOSTPOOL_WITNESS_RPC did not return eth_getProof accountProof for exact block ${block_number_result}: ${proof_result_type:-empty-response}" >&2
     exit 2
   fi
 }
