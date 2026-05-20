@@ -382,6 +382,8 @@ fn join_numbers(values: &[u64]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::artifact::validate_json_file_against_schema_text;
+
     use super::*;
 
     fn config() -> ExperimentOrchestratorConfig {
@@ -470,5 +472,11 @@ mod tests {
             schema["properties"]["rows"]["items"]["required"][0],
             "index"
         );
+        validate_json_file_against_schema_text(
+            "run-matrix.schema.json",
+            RUN_MATRIX_SCHEMA,
+            &dir.path().join("exp").join("run-matrix.json"),
+        )
+        .unwrap();
     }
 }

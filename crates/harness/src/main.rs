@@ -10055,6 +10055,12 @@ mod tests {
             preset_schema["properties"]["operator_input_schema_index"]["type"][1],
             "null"
         );
+        ghostpool_harness::validate_json_file_against_schema_text(
+            "preset.schema.json",
+            PRESET_METADATA_SCHEMA,
+            &dir.path().join("preset.json"),
+        )
+        .unwrap();
     }
 
     #[test]
