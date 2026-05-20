@@ -23,6 +23,7 @@ use ghostpool_client::{
     ClientConfig, ClientPrivacyReport, GhostPoolClient, InMemorySignerWitnessProvider,
     PreparationReport, PrepareEncryptedTransactionRequest, Secp256k1EciesEncryptionAdapter,
 };
+use ghostpool_commitments::{CommitmentSuite, resolve_commitment_suite};
 use ghostpool_crypto::SigningScalar;
 #[cfg(all(feature = "reth", feature = "json-rpc"))]
 use ghostpool_harness::SharedWitnessProvider;
@@ -7700,10 +7701,7 @@ fn suite_proof_corpus_metadata_matches_source(
     if entries.len() != recorded_size {
         return Ok(false);
     }
-    if !entries
-        .iter()
-        .all(|entry| entry.schema_version == 1 && entry.proof_size_bytes == entry.proof.data.len())
-    {
+    if !suite_proof_corpus_entries_match_manifest(manifest, &entries) {
         return Ok(false);
     }
     let computed_hash = proof_corpus_hash(&entries)?.to_string();
@@ -7714,6 +7712,25 @@ fn suite_proof_corpus_metadata_matches_source(
         return Ok(false);
     }
     Ok(recorded_hash == computed_hash)
+}
+
+fn suite_proof_corpus_entries_match_manifest(
+    manifest: &HarnessManifest,
+    entries: &[ProofCorpusEntry],
+) -> bool {
+    let Ok(suite) = resolve_commitment_suite(&manifest.run.commitment_suite_id) else {
+        return false;
+    };
+    let mut sample_indices = BTreeSet::new();
+    entries.iter().all(|entry| {
+        entry.schema_version == 1
+            && sample_indices.insert(entry.sample_index)
+            && entry.manifest_hash == manifest.run.proof_manifest_hash
+            && entry.public_inputs.chain_id == manifest.run.chain_id
+            && entry.public_inputs.protocol_version == manifest.run.protocol_version
+            && entry.public_input_hash == suite.leaf_public_inputs_hash(&entry.public_inputs)
+            && entry.proof_size_bytes == entry.proof.data.len()
+    })
 }
 
 fn suite_required_values(
@@ -10527,7 +10544,7 @@ mod tests {
                 B256::repeat_byte(byte + 6),
                 alloy_primitives::U256::from(sample as u64 + 7),
             ),
-            1,
+            31337,
             manifest.protocol_hash().unwrap(),
             1,
         )
@@ -11747,6 +11764,22 @@ mod tests {
             corpus_size,
         );
         assert!(suite_calibration_metadata_ready(
+            &replay,
+            "proof-corpus-replay"
+        ));
+        let drifted_corpus_source = dir.path().join("drifted-proof-corpus.jsonl");
+        let mut drifted_entries: Vec<ProofCorpusEntry> = read_jsonl(&corpus_source).unwrap();
+        drifted_entries[0].public_input_hash = B256::repeat_byte(0x5a);
+        write_jsonl(&drifted_corpus_source, &drifted_entries).unwrap();
+        let drifted_corpus_hash = proof_corpus_hash(&drifted_entries).unwrap().to_string();
+        attach_e5_calibration_source(
+            &mut replay,
+            &real_logical,
+            &drifted_corpus_source,
+            &drifted_corpus_hash,
+            drifted_entries.len(),
+        );
+        assert!(!suite_calibration_metadata_ready(
             &replay,
             "proof-corpus-replay"
         ));
