@@ -7458,7 +7458,14 @@ fn suite_coverage_e10_reth_live(rows: &[&AggregateRow]) -> Vec<PaperSuiteCoverag
         }
         if suite_e10_live_submission_ready(aggregate, new_block_events) {
             observed.insert("reth-live-submit-include-confirm-latency".to_owned());
-            submit_anchors.extend(anchors.iter().cloned());
+            if let Some((capture_start, _)) = suite_reth_live_source_capture_anchors(
+                &aggregate
+                    .0
+                    .join("evidence")
+                    .join("live_submission_source.json"),
+            ) {
+                submit_anchors.insert(capture_start);
+            }
         }
     }
 
@@ -7494,9 +7501,14 @@ fn suite_e10_prepare_only_ready(row: &AggregateRow, new_block_events: usize) -> 
 fn suite_e10_live_submission_ready(row: &AggregateRow, new_block_events: usize) -> bool {
     let manifest = &row.1;
     let evidence = row.0.join("evidence");
+    let events_path = evidence.join("events.jsonl");
+    let source_path = evidence.join("live_submission_source.json");
+    let Some((_, capture_end_anchor)) = suite_reth_live_source_capture_anchors(&source_path) else {
+        return false;
+    };
     manifest.run.scenario == "reth-live-submit"
         && new_block_events > 0
-        && suite_reth_live_confirmed_event_count(&evidence.join("events.jsonl")) > 0
+        && suite_reth_live_confirmed_event_anchors(&events_path).contains(&capture_end_anchor)
         && manifest.run.backend_capabilities.exact_block_witnesses
         && manifest.run.backend_capabilities.live_submission_transport
         && manifest.run.backend_capabilities.confirmed_nullifier_events
@@ -7602,9 +7614,9 @@ fn suite_reth_live_new_block_anchors(path: &Path) -> BTreeSet<String> {
         .collect()
 }
 
-fn suite_reth_live_confirmed_event_count(path: &Path) -> usize {
+fn suite_reth_live_confirmed_event_anchors(path: &Path) -> BTreeSet<String> {
     let Ok(events) = read_jsonl::<ChainEventRecord>(path) else {
-        return 0;
+        return BTreeSet::new();
     };
     events
         .into_iter()
@@ -7614,7 +7626,20 @@ fn suite_reth_live_confirmed_event_count(path: &Path) -> usize {
                 && event.confirmed_nullifier_count > 0
                 && !event.confirmed_artifacts.is_empty()
         })
-        .count()
+        .map(|event| format!("{}:{}", event.block_number, event.block_hash))
+        .collect()
+}
+
+fn suite_reth_live_source_capture_anchors(path: &Path) -> Option<(String, String)> {
+    let source: serde_json::Value = read_json(path).ok()?;
+    let start_block = source.get("capture_start_block")?.as_u64()?;
+    let start_hash = source.get("capture_start_block_hash")?.as_str()?;
+    let end_block = source.get("capture_end_block")?.as_u64()?;
+    let end_hash = source.get("capture_end_block_hash")?.as_str()?;
+    Some((
+        format!("{start_block}:{start_hash}"),
+        format!("{end_block}:{end_hash}"),
+    ))
 }
 
 fn suite_e10_shared_anchor_requirement(
@@ -11025,38 +11050,14 @@ mod tests {
                 reth_live_event_record(2, B256::with_last_byte(2), vec![confirmed_artifact]),
             ],
         );
-        write_json(
-            run_dir.join("evidence").join("live_submission_source.json"),
-            &serde_json::json!({
-                "privacy_class": "aggregate",
-                "source_kind": "operator-reth-live-submit",
-                "chain_id": row.1.run.chain_id,
-                "event_source": "reth-live",
-                "tx_source": row.1.run.tx_source.clone(),
-                "sidecar_run_id": "operator-sidecar-test",
-                "source_commit": "operator-sidecar-test-commit",
-                "source_command_hash": B256::repeat_byte(0x11).to_string(),
-                "reth_database_fingerprint": "reth-db:test-fingerprint",
-                "witness_rpc_fingerprint": "witness-rpc:test-fingerprint",
-                "submission_endpoint_fingerprint": "submission:test-fingerprint",
-                "capture_start_block": 1,
-                "capture_start_block_hash": B256::with_last_byte(1).to_string(),
-                "capture_end_block": 2,
-                "capture_end_block_hash": B256::with_last_byte(2).to_string(),
-                "captured_at_unix_ms": 1,
-                "capture_duration_ms": 1,
-                "reth_node_label": "reth-devnet",
-                "witness_provider_label": "json-rpc-exact-block",
-                "submission_transport": "live-sidecar",
-                "inclusion_observer": "reth-canonical-chain",
-                "confirmation_observer": "confirmed-nullifier-event",
-                "exact_block_witnesses": true,
-                "live_submission_transport": true,
-                "confirmed_nullifier_events": true,
-                "operator_notes": null
-            }),
-        )
-        .unwrap();
+        write_reth_live_source_attestation(
+            &run_dir,
+            &row.1.run,
+            1,
+            B256::with_last_byte(1),
+            2,
+            B256::with_last_byte(2),
+        );
         row.4["files"].as_array_mut().expect("files array").extend([
             serde_json::json!({
                 "path": "evidence/events.jsonl",
@@ -11156,6 +11157,48 @@ mod tests {
             Some(B256::repeat_byte(0x32)),
             None,
         )
+    }
+
+    fn write_reth_live_source_attestation(
+        run_dir: &Path,
+        run: &HarnessRunDescriptor,
+        start_block: u64,
+        start_hash: B256,
+        end_block: u64,
+        end_hash: B256,
+    ) {
+        write_json(
+            run_dir.join("evidence").join("live_submission_source.json"),
+            &serde_json::json!({
+                "privacy_class": "aggregate",
+                "source_kind": "operator-reth-live-submit",
+                "chain_id": run.chain_id,
+                "event_source": "reth-live",
+                "tx_source": run.tx_source.clone(),
+                "sidecar_run_id": "operator-sidecar-test",
+                "source_commit": "operator-sidecar-test-commit",
+                "source_command_hash": B256::repeat_byte(0x11).to_string(),
+                "reth_database_fingerprint": "reth-db:test-fingerprint",
+                "witness_rpc_fingerprint": "witness-rpc:test-fingerprint",
+                "submission_endpoint_fingerprint": "submission:test-fingerprint",
+                "capture_start_block": start_block,
+                "capture_start_block_hash": start_hash.to_string(),
+                "capture_end_block": end_block,
+                "capture_end_block_hash": end_hash.to_string(),
+                "captured_at_unix_ms": 1,
+                "capture_duration_ms": 1,
+                "reth_node_label": "reth-devnet",
+                "witness_provider_label": "json-rpc-exact-block",
+                "submission_transport": "live-sidecar",
+                "inclusion_observer": "reth-canonical-chain",
+                "confirmation_observer": "confirmed-nullifier-event",
+                "exact_block_witnesses": true,
+                "live_submission_transport": true,
+                "confirmed_nullifier_events": true,
+                "operator_notes": null
+            }),
+        )
+        .unwrap();
     }
 
     fn aggregate_envelope_size_row(run_id: &str, samples: usize) -> AggregateRow {
@@ -12370,6 +12413,14 @@ mod tests {
                     vec![reth_live_test_confirmed_artifact(&submit.1.run)],
                 ),
             ],
+        );
+        write_reth_live_source_attestation(
+            &submit.0,
+            &submit.1.run,
+            99,
+            B256::with_last_byte(99),
+            100,
+            B256::with_last_byte(100),
         );
 
         let summary = build_paper_suite_summary(&[header, prepare, submit]);
