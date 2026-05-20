@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<'USAGE'
+Assemble the current paper suite root from existing validated artifacts.
+
+Usage:
+  scripts/assemble_final_suite.sh [options]
+
+Options:
+  --base-root <dir>  Existing combined E1-E9 root with stale E5 rows.
+                    Default: target/eval/combined-e1-e9-plus-e5-28ee3c9-20260520
+  --e5-root <dir>   Refreshed E5 root to inject.
+                    Default: target/eval/e5-combined-refresh-85fb5a7-20260521
+  --out <dir>       Output suite root.
+                    Default: target/eval/final-suite-ready-e10-<utc>
+  --aggregate       Run a strict pre-E10 aggregate after assembly.
+  --physical-copy   Copy artifact files instead of hardlinking them.
+  -h, --help        Show this help.
+
+The script does not fabricate E10. It creates a suite root containing current
+E1-E9 local evidence plus refreshed E5 evidence, ready for:
+
+  GHOSTPOOL_E10_SUITE_ROOT=<out> scripts/e10_operator_run.sh
+
+After E10 is imported, run the final fail-closed aggregate with
+--paper-admission strict --require-complete-suite.
+USAGE
+}
+
+base_root="target/eval/combined-e1-e9-plus-e5-28ee3c9-20260520"
+e5_root="target/eval/e5-combined-refresh-85fb5a7-20260521"
+out_root=""
+aggregate=0
+copy_mode="hardlink"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --base-root)
+      base_root="${2:-}"
+      shift 2
+      ;;
+    --e5-root)
+      e5_root="${2:-}"
+      shift 2
+      ;;
+    --out)
+      out_root="${2:-}"
+      shift 2
+      ;;
+    --aggregate)
+      aggregate=1
+      shift
+      ;;
+    --physical-copy)
+      copy_mode="copy"
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "unknown argument: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ -z "${out_root}" ]]; then
+  out_root="target/eval/final-suite-ready-e10-$(date -u +%Y%m%dT%H%M%SZ)"
+fi
+
+require_runs_dir() {
+  local label="$1"
+  local root="$2"
+  if [[ -z "${root}" || ! -d "${root}/runs" ]]; then
+    echo "${label} must contain a runs/ directory: ${root}" >&2
+    exit 2
+  fi
+}
+
+require_runs_dir "--base-root" "${base_root}"
+require_runs_dir "--e5-root" "${e5_root}"
+
+if [[ -e "${out_root}" ]]; then
+  echo "--out already exists; choose a new suite root: ${out_root}" >&2
+  exit 2
+fi
+
+mkdir -p "${out_root}/runs"
+
+copy_run() {
+  local source="$1"
+  local dest="${out_root}/runs/$(basename "${source}")"
+  if [[ -e "${dest}" ]]; then
+    echo "duplicate run directory while assembling suite: ${dest}" >&2
+    exit 2
+  fi
+  if [[ "${copy_mode}" == "hardlink" ]]; then
+    cp -al "${source}" "${dest}" 2>/dev/null || cp -a "${source}" "${dest}"
+  else
+    cp -a "${source}" "${dest}"
+  fi
+}
+
+count_dirs() {
+  find "$1" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' '
+}
+
+non_e5_count=0
+stale_e5_skipped=0
+for run_dir in "${base_root}"/runs/*; do
+  [[ -d "${run_dir}" ]] || continue
+  run_name="$(basename "${run_dir}")"
+  if [[ "${run_name}" == e5-* ]]; then
+    stale_e5_skipped=$((stale_e5_skipped + 1))
+    continue
+  fi
+  copy_run "${run_dir}"
+  non_e5_count=$((non_e5_count + 1))
+done
+
+e5_count=0
+for run_dir in "${e5_root}"/runs/*; do
+  [[ -d "${run_dir}" ]] || continue
+  copy_run "${run_dir}"
+  e5_count=$((e5_count + 1))
+done
+
+total_count="$(count_dirs "${out_root}/runs")"
+generated_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+cat >"${out_root}/assembly-manifest.json" <<EOF
+{
+  "schema_version": 1,
+  "generated_at": "${generated_at}",
+  "base_root": "${base_root}",
+  "e5_root": "${e5_root}",
+  "out_root": "${out_root}",
+  "non_e5_runs_copied": ${non_e5_count},
+  "stale_e5_runs_skipped": ${stale_e5_skipped},
+  "refreshed_e5_runs_copied": ${e5_count},
+  "total_runs": ${total_count},
+  "copy_mode": "${copy_mode}",
+  "e10_status": "missing-operator-evidence",
+  "next_e10_command": "GHOSTPOOL_E10_SUITE_ROOT=${out_root} scripts/e10_operator_run.sh",
+  "final_aggregate_command": "cargo run -p ghostpool-harness -- aggregate ${out_root} --suite --paper-admission strict --require-complete-suite --out ${out_root}/aggregate-strict-final"
+}
+EOF
+
+cat >"${out_root}/README.md" <<EOF
+# Final Suite Root Ready For E10
+
+Generated at: ${generated_at}
+
+This suite root contains the currently available local paper evidence:
+
+- ${non_e5_count} non-E5 runs copied from \`${base_root}\`
+- ${stale_e5_skipped} stale E5 runs skipped from that root
+- ${e5_count} refreshed E5 runs copied from \`${e5_root}\`
+- ${total_count} total runs before E10
+- copy mode: ${copy_mode}
+
+E10 is intentionally not fabricated here. To complete the suite, run:
+
+\`\`\`text
+GHOSTPOOL_E10_SUITE_ROOT=${out_root} scripts/e10_operator_run.sh
+\`\`\`
+
+Then run the fail-closed final aggregate:
+
+\`\`\`text
+cargo run -p ghostpool-harness -- aggregate ${out_root} --suite --paper-admission strict --require-complete-suite --out ${out_root}/aggregate-strict-final
+\`\`\`
+EOF
+
+echo "assembled suite root: ${out_root}"
+echo "non-E5 copied: ${non_e5_count}"
+echo "stale E5 skipped: ${stale_e5_skipped}"
+echo "refreshed E5 copied: ${e5_count}"
+echo "total runs: ${total_count}"
+
+if [[ "${aggregate}" -eq 1 ]]; then
+  cargo run -p ghostpool-harness -- aggregate "${out_root}" \
+    --suite \
+    --paper-admission strict \
+    --out "${out_root}/aggregate-strict-pre-e10"
+fi

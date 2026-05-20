@@ -44,9 +44,10 @@ Concrete success criteria:
 | Bundle validation and paper admission | `validation.json` gates, schema contracts, `aggregate --suite`, `--paper-admission strict`, `--require-complete-suite`; harness test suite | Passed for harness structure. Dirty provenance, schema drift, lifecycle drift, unsupported labels, missing E5 metadata, and incomplete E10 evidence are fail-closed. |
 | Paper-facing claim labels | `claims.csv`, `figures.csv`, figure bundle metadata, `paper-package.json` | Passed for harness structure. Standalone CSV outputs preserve chain source, proof modes, proof backend, calibration model/source, proof-corpus hash/source-manifest-hash/size/sampling/binding, chain evidence, ZK evidence, unsupported claims, and limitations so fixture/calibrated/SP1/Reth rows are not flattened. |
 | E5 calibrated source integrity | `crates/harness/src/main.rs` requires E5 calibration/corpus sources to live in clean validation-passing verifier-calibration bundles; tests reject unbundled and validation-failed sources | Passed. Current code binds E5 modeled-queue and proof-corpus-replay admission to validation-passing source bundles, and proof-corpus replay entries must match the recorded proof-corpus source manifest hash plus public-input/proof-size bindings while the run `proof_manifest_hash` remains the generated-workload backend identity. |
-| E1-E9 local paper artifacts | `target/eval/combined-e1-e9-plus-e5-28ee3c9-20260520/aggregate-f07fcfc/paper-package.json`; refreshed E5 strict package at `target/eval/e5-combined-refresh-85fb5a7-20260521/aggregate-strict` | Mostly available, but not yet reassembled into a final strict E1-E10 package. E1-E4 and E6-E9 remain usable local evidence candidates, and the refreshed standalone E5 package passes the current strict E5 gate with 48/48 paper-usable runs. |
+| E1-E9 local paper artifacts | `target/eval/final-suite-ready-e10-9891326-20260521/aggregate-strict-pre-e10/paper-package.json` | Reassembled into a final-suite-ready root. The pre-E10 strict aggregate admits E1 through E9 as `present-paper-usable`, with 122/122 validation-passing paper-usable runs and no dirty runs. |
 | E5 matrix evidence | `target/eval/e5-combined-refresh-85fb5a7-20260521/aggregate-strict/paper-package.json` | Passed under the current gate. The 36-row modeled-queue matrix and 12-row 1k proof-corpus-replay anchor are both admitted; E5 reports `present-paper-usable`, `observed_run_count=48`, `paper_usable_run_count=48`, and `dirty_worktree_run_count=0`. |
-| Strict final suite | `target/eval/combined-e1-e9-plus-e5-28ee3c9-20260520/aggregate-strict-214ffd2/paper-package.json`; refreshed E5 standalone strict package | Not complete. The historical final-suite aggregate still exits nonzero at 8/10 because it does not include the refreshed E5 package and E10 is missing. The remaining final blocker is E10 real-Reth/operator evidence plus final re-aggregation and figures. |
+| Final-suite assembly | `scripts/assemble_final_suite.sh`; `target/eval/final-suite-ready-e10-9891326-20260521/assembly-manifest.json` | Passed. The assembly script skipped 48 stale E5 runs from the historical combined root, injected 48 refreshed E5 runs, and produced a 122-run suite root ready for `GHOSTPOOL_E10_SUITE_ROOT=<root> scripts/e10_operator_run.sh`. |
+| Strict final suite | `target/eval/final-suite-ready-e10-9891326-20260521/aggregate-strict-pre-e10/paper-package.json`; `target/eval/final-suite-ready-e10-9891326-20260521/aggregate-strict-require-complete-missing-e10/paper-package.json` | Not complete. The current final-suite-ready aggregate is 9/10: E1-E9 are paper-usable and E10 is the only missing experiment. The fail-closed `--require-complete-suite` gate writes diagnostics and exits nonzero with the same E10-only blocker. |
 | E10 canonical Reth header evidence | Strict aggregate E10 coverage requirements | Missing in current final suite. No E10 Reth-backed header run is present in the inspected strict aggregate. |
 | E10 exact-witness SP1 prepare evidence | Strict aggregate E10 `reth-sp1-prepare` requirement; `target/sp1/ghostpool-sp1-leaf` exists | Missing in current final suite. The SP1 ELF exists locally, but no Reth DB, witness RPC, signing scalar, or prepare bundle is present in the aggregate. |
 | E10 operator live-submit/include/confirm evidence | Operator import schema, source attestation hash checks, required step timestamps, strict aggregate E10 live-submit requirement | Missing. No validation-passing operator-produced live-submit bundle is present. The harness contract now requires required live-submit latency steps to include positive elapsed time plus ordered operator start/end timestamps. |
@@ -78,6 +79,8 @@ GHOSTPOOL_RETH_DB=/tmp GHOSTPOOL_WITNESS_RPC=http://127.0.0.1:8545 GHOSTPOOL_E10
 cargo test -p ghostpool-harness --features reth
 cargo test -p ghostpool-harness --features reth reth_live_submit_evidence_check_command_preflights_contract
 cargo test -p ghostpool-harness --features reth e10_preset_writes_operator_live_submit_input_schema
+cargo test -p ghostpool-harness --features reth e10
+cargo test -p ghostpool-harness --features reth reth_live_submit
 cargo test -p ghostpool-harness aggregate_suite_requires_e5_modeled_matrix_and_replay_anchor_metadata
 cargo test -p ghostpool-harness aggregate_suite_audits_e5_calibration_source_files
 cargo test -p ghostpool-harness aggregate_suite_rejects_e10_without_shared_chain_domain
@@ -87,6 +90,10 @@ cargo clippy -p ghostpool-harness --all-targets -- -D warnings
 cargo fmt --all -- --check
 git diff --check
 cargo run -p ghostpool-harness -- aggregate target/eval/combined-e1-e9-plus-e5-28ee3c9-20260520 --suite --paper-admission strict --require-complete-suite --out target/eval/combined-e1-e9-plus-e5-28ee3c9-20260520/aggregate-strict-214ffd2
+scripts/assemble_final_suite.sh --out target/eval/final-suite-ready-e10-9891326-20260521 --aggregate
+jq '{validation_summary, suite_summary}' target/eval/final-suite-ready-e10-9891326-20260521/aggregate-strict-pre-e10/paper-package.json
+cargo run -p ghostpool-harness -- aggregate target/eval/final-suite-ready-e10-9891326-20260521 --suite --paper-admission strict --require-complete-suite --out target/eval/final-suite-ready-e10-9891326-20260521/aggregate-strict-require-complete-missing-e10
+jq '{validation_summary, suite_summary:{present_experiment_count:.suite_summary.present_experiment_count,paper_usable_experiment_count:.suite_summary.paper_usable_experiment_count,all_required_present:.suite_summary.all_required_present,all_required_paper_usable:.suite_summary.all_required_paper_usable}}' target/eval/final-suite-ready-e10-9891326-20260521/aggregate-strict-require-complete-missing-e10/paper-package.json
 ```
 
 The invalid `GHOSTPOOL_E10_CHAIN_ID=abc` preflight is an expected-failure check
@@ -96,8 +103,15 @@ writes a diagnostic `paper-package.json` and exits nonzero because that aggregat
 still contains old E5 proof-corpus-replay artifacts and because E10 is absent.
 After the audit, E5 was refreshed separately at
 `target/eval/e5-combined-refresh-85fb5a7-20260521/aggregate-strict`; that
-standalone E5 package passes strict E5 admission. The E10 environment check
-found no relevant
+standalone E5 package passes strict E5 admission. A final-suite-ready local root
+was then assembled at `target/eval/final-suite-ready-e10-9891326-20260521`; its
+strict pre-E10 aggregate admits E1 through E9 and reports only E10 as missing.
+The fail-closed `--require-complete-suite` aggregate against the same root also
+writes a diagnostic package and exits nonzero with the E10-only blocker:
+missing canonical Reth headers, SP1 exact-witness prepare, live-submit/include/
+confirm latency, shared chain domain, shared canonical anchor, and shared
+prepared transaction lineage.
+The E10 environment check found no relevant
 configured environment variables in this session. A bounded local filesystem
 search found only Cargo Reth source checkouts and prior dry-run output
 directories, not a usable Reth MDBX database. The SP1 ELF exists at
@@ -109,33 +123,37 @@ cannot be produced honestly from the current local shell state.
 
 The remaining work is experiment production, not harness architecture:
 
-1. Provide E10 operator environment:
+1. Use the assembled suite root
+   `target/eval/final-suite-ready-e10-9891326-20260521` or rebuild it with
+   `scripts/assemble_final_suite.sh`.
+2. Provide E10 operator environment:
    `GHOSTPOOL_RETH_DB`, `GHOSTPOOL_WITNESS_RPC`,
    `GHOSTPOOL_E10_SIGNING_SCALAR`, and `GHOSTPOOL_SP1_ELF`.
-2. Run `scripts/e10_operator_run.sh` to produce canonical-header and SP1
+3. Run `scripts/e10_operator_run.sh` to produce canonical-header and SP1
    exact-witness prepare bundles. When targeting the final suite, set
    `GHOSTPOOL_E10_SUITE_ROOT=<suite-root>` so the wrapper writes the E10 bundles
    directly under the suite root that will be aggregated.
-3. Produce a real operator `reth-live-submit` JSON whose source attestation
+4. Produce a real operator `reth-live-submit` JSON whose source attestation
    includes nonzero `operator_transcript_hash`, endpoint fingerprints, and a
    contiguous Reth capture range. Preflight it with
    `ghostpool-harness measure reth-live-submit-evidence-check --allow-hash-patch`,
    then fill the source `evidence_records_hash` with
    `ghostpool-harness measure reth-live-submit-evidence-hash`.
-4. Import the live-submit JSON through the harness and include the resulting
+5. Import the live-submit JSON through the harness and include the resulting
    bundle in the E1-E10 suite root.
-5. Run the final strict aggregate:
+6. Run the final strict aggregate:
 
 ```text
 cargo run -p ghostpool-harness -- aggregate <suite-root> --suite --paper-admission strict --require-complete-suite --out <strict-out>
 ```
 
-6. Render and review paper figures from the admitted final aggregate outputs.
+7. Render and review paper figures from the admitted final aggregate outputs.
 
 ## Completion Decision
 
 Do not mark the active full objective complete yet. The harness-structure
 milestone is complete and committed, but the full objective requires the final
-strict paper suite and figures. E5 is now refreshed as a standalone strict
-package, but the full suite remains blocked by missing E10 real-Reth/operator
-evidence and final E1-E10 re-aggregation.
+strict paper suite and figures. E1 through E9 are now assembled into a
+final-suite-ready root with refreshed E5, but the full suite remains blocked by
+missing E10 real-Reth/operator evidence and final E1-E10 fail-closed
+re-aggregation.

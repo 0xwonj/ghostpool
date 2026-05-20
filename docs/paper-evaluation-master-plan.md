@@ -131,6 +131,12 @@ paper-evaluation flow:
   `target/eval/e5-combined-refresh-85fb5a7-20260521/aggregate-strict` with 48
   validation-passing, paper-usable runs: the 36-row `modeled-queue` matrix plus
   the 12-row 1k `proof-corpus-replay` verifier-cost anchor matrix;
+- the local E1-E9 evidence plus refreshed E5 has been assembled into
+  `target/eval/final-suite-ready-e10-9891326-20260521` by
+  `scripts/assemble_final_suite.sh`; its strict pre-E10 aggregate admits E1
+  through E9 and reports only E10 as missing, while the fail-closed
+  `aggregate-strict-require-complete-missing-e10` diagnostic exits nonzero with
+  the same E10-only blocker;
 - aggregate figure bundling separates incompatible CSV headers instead of
   merging heterogeneous sources;
 - E10 suite admission already requires three distinct evidence pieces:

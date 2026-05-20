@@ -736,11 +736,19 @@ that must stay outside final paper claims until the matching evidence exists.
   previously reached 9/10 paper-usable experiments, but a refreshed strict gate
   at
   `target/eval/combined-e1-e9-plus-e5-28ee3c9-20260520/aggregate-strict-214ffd2`
-  now reports 8/10 because it still contains the old E5 proof-corpus-replay rows
+  reports 8/10 because it still contains the old E5 proof-corpus-replay rows
   and E10 is absent. A standalone refreshed E5 strict package at
   `target/eval/e5-combined-refresh-85fb5a7-20260521/aggregate-strict` reports
-  E5 `present-paper-usable`. The top-level `preset suite` command now plans the
-  full suite and final aggregate command, but it still
+  E5 `present-paper-usable`. `scripts/assemble_final_suite.sh` now materializes
+  a final-suite-ready root by skipping the stale E5 runs and injecting the
+  refreshed E5 package; the verified root at
+  `target/eval/final-suite-ready-e10-9891326-20260521/aggregate-strict-pre-e10`
+  reports 9/10, with E1 through E9 `present-paper-usable` and E10 missing. The
+  fail-closed diagnostic at
+  `target/eval/final-suite-ready-e10-9891326-20260521/aggregate-strict-require-complete-missing-e10`
+  exits nonzero and writes the same E10-only blocker package. The
+  top-level `preset suite` command now plans the full suite and final aggregate
+  command, but it still
   only produces a runnable plan; paper-ready completeness requires executing or
   replacing the claim-gated rows with real artifacts. Real E2/E3 SP1 compressed
   calibration artifacts are now available in this workspace and satisfy the
