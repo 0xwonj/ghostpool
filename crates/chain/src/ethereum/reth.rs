@@ -164,3 +164,72 @@ impl StateProvider for RethChainProvider {
 
 // Reth DB access is anchor-only until a canonical `ChainEventSource` can be
 // backed by a chain-specific confirmed-nullifier extractor and reorg metadata.
+
+#[cfg(all(test, feature = "reth"))]
+mod tests {
+    use super::*;
+
+    use reth_alloy_consensus::Header;
+    use reth_db::mdbx::DatabaseArguments;
+    use reth_db_api::transaction::{DbTx, DbTxMut};
+
+    #[test]
+    fn opens_minimal_reth_canonical_header_db() {
+        let temp = tempfile::tempdir().expect("create reth db tempdir");
+        let db_path = temp.path();
+        let header = Header {
+            number: 7,
+            parent_hash: B256::repeat_byte(0x11),
+            state_root: B256::repeat_byte(0x22),
+            timestamp: 1_714_000_007,
+            base_fee_per_gas: Some(42),
+            ..Default::default()
+        };
+        let header_hash = header.hash_slow();
+
+        {
+            let db =
+                reth_db::init_db(db_path, DatabaseArguments::test()).expect("initialize reth db");
+            let tx = db.tx_mut().expect("open write tx");
+            tx.put::<tables::CanonicalHeaders>(header.number, header_hash)
+                .expect("write canonical header");
+            tx.put::<tables::HeaderNumbers>(header_hash, header.number)
+                .expect("write header number index");
+            tx.put::<tables::Headers>(header.number, header.clone())
+                .expect("write header body");
+            tx.commit().expect("commit reth fixture");
+        }
+
+        let provider = RethChainProvider::open(db_path).expect("open reth db provider");
+
+        assert_eq!(provider.current_height(), header.number);
+
+        let by_number = provider
+            .block_info(BlockId::Number(header.number))
+            .expect("read block by number")
+            .expect("header exists by number");
+        assert_eq!(by_number.number, header.number);
+        assert_eq!(by_number.hash, header_hash);
+        assert_eq!(by_number.state_root, header.state_root);
+        assert_eq!(by_number.parent_hash, header.parent_hash);
+        assert_eq!(by_number.timestamp, header.timestamp);
+        assert_eq!(by_number.base_fee_per_gas, U256::from(42));
+
+        let by_hash = provider
+            .block_info(BlockId::Hash(header_hash))
+            .expect("read block by hash")
+            .expect("header exists by hash");
+        assert_eq!(by_hash, by_number);
+
+        assert!(
+            provider
+                .has_state(BlockId::Hash(header_hash))
+                .expect("hash resolves as canonical")
+        );
+        assert!(
+            !provider
+                .has_state(BlockId::Hash(B256::repeat_byte(0xFF)))
+                .expect("unknown hash does not resolve")
+        );
+    }
+}

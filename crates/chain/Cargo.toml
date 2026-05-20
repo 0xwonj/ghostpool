@@ -70,3 +70,5 @@ reth-db-api = { workspace = true, optional = true }
 ghostpool-crypto = { workspace = true, features = ["test-utils"] }
 tokio = { workspace = true, features = ["test-util", "macros"] }
 parking_lot.workspace = true
+reth-alloy-consensus = { package = "alloy-consensus", version = "1.8.3" }
+tempfile.workspace = true
