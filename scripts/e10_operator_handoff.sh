@@ -119,6 +119,10 @@ json_escape() {
   printf '%s' "${value}"
 }
 
+shell_quote() {
+  printf '%q' "$1"
+}
+
 mkdir -p "${out}"
 
 env_template="${out}/env.template"
@@ -133,25 +137,33 @@ raw_evidence="${suite_root}/operator/reth-live-submit-evidence.raw.json"
 patched_evidence="${suite_root}/operator/reth-live-submit-evidence.patched.json"
 generated_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 template_tx_source="${tx_source:-<operator-tx-source-label>}"
+suite_root_shell="$(shell_quote "${suite_root}")"
+chain_id_shell="$(shell_quote "${chain_id}")"
+block_count_shell="$(shell_quote "${block_count}")"
+sp1_elf_shell="$(shell_quote "${sp1_elf}")"
+patched_evidence_shell="$(shell_quote "${patched_evidence}")"
+raw_evidence_shell="$(shell_quote "${raw_evidence}")"
+operator_input_dir_shell="$(shell_quote "${suite_root}/operator")"
 
 mkdir -p "${templates_dir}"
 
 cat >"${env_template}" <<EOF
 # Source this file after replacing every placeholder.
-export GHOSTPOOL_E10_SUITE_ROOT="${suite_root}"
-export GHOSTPOOL_E10_CHAIN_ID="${chain_id}"
-export GHOSTPOOL_E10_BLOCK_COUNT="${block_count}"
-export GHOSTPOOL_RETH_DB="<reth-mdbx-db-path>"
-export GHOSTPOOL_WITNESS_RPC="<eip-1898-witness-rpc-url>"
-export GHOSTPOOL_E10_SIGNING_SCALAR="<32-byte-disposable-hex-scalar>"
-export GHOSTPOOL_SP1_ELF="${sp1_elf}"
-export GHOSTPOOL_LIVE_SUBMIT_EVIDENCE="${patched_evidence}"
-export GHOSTPOOL_E10_OPERATOR_INPUT_DIR="${suite_root}/operator"
+export GHOSTPOOL_E10_SUITE_ROOT=${suite_root_shell}
+export GHOSTPOOL_E10_CHAIN_ID=${chain_id_shell}
+export GHOSTPOOL_E10_BLOCK_COUNT=${block_count_shell}
+export GHOSTPOOL_RETH_DB=$(shell_quote "<reth-mdbx-db-path>")
+export GHOSTPOOL_WITNESS_RPC=$(shell_quote "<eip-1898-witness-rpc-url>")
+export GHOSTPOOL_E10_SIGNING_SCALAR=$(shell_quote "<32-byte-disposable-hex-scalar>")
+export GHOSTPOOL_SP1_ELF=${sp1_elf_shell}
+export GHOSTPOOL_LIVE_SUBMIT_EVIDENCE=${patched_evidence_shell}
+export GHOSTPOOL_E10_OPERATOR_INPUT_DIR=${operator_input_dir_shell}
 EOF
 
 if [[ -n "${tx_source}" ]]; then
+  tx_source_shell="$(shell_quote "${tx_source}")"
   cat >>"${env_template}" <<EOF
-export GHOSTPOOL_E10_TX_SOURCE="${tx_source}"
+export GHOSTPOOL_E10_TX_SOURCE=${tx_source_shell}
 EOF
 fi
 
@@ -237,8 +249,8 @@ scripts/e10_live_submit_pack.sh \\
   --filtering "\${input_dir}/filtering.jsonl" \\
   --inclusion-candidates "\${input_dir}/inclusion-candidates.jsonl" \\
   --inclusions "\${input_dir}/inclusions.jsonl" \\
-  --out "${raw_evidence}" \\
-  --patched-out "${patched_evidence}" \\
+  --out ${raw_evidence_shell} \\
+  --patched-out ${patched_evidence_shell} \\
   --chain-id "\${GHOSTPOOL_E10_CHAIN_ID}" \\
   "\${tx_source_args[@]}"
 EOF
@@ -408,11 +420,11 @@ placeholder has been replaced with real operator output.
 ## Sequence
 
 \`\`\`text
-source ${env_template}
-${commands_sh}
-${pack_sh}
-scripts/final_paper_suite.sh --suite-root ${suite_root}
-scripts/audit_paper_goal_completion.sh --suite-root ${suite_root}
+source $(shell_quote "${env_template}")
+$(shell_quote "${commands_sh}")
+$(shell_quote "${pack_sh}")
+scripts/final_paper_suite.sh --suite-root ${suite_root_shell}
+scripts/audit_paper_goal_completion.sh --suite-root ${suite_root_shell}
 \`\`\`
 
 The final audit must report \`status=complete\` before the paper can cite the
@@ -452,11 +464,11 @@ cat >"${manifest}" <<EOF
     "inclusions.jsonl"
   ],
   "final_commands": [
-    "$(json_escape "source ${env_template}")",
-    "$(json_escape "${commands_sh}")",
-    "$(json_escape "${pack_sh}")",
-    "$(json_escape "scripts/final_paper_suite.sh --suite-root ${suite_root}")",
-    "$(json_escape "scripts/audit_paper_goal_completion.sh --suite-root ${suite_root}")"
+    "$(json_escape "source $(shell_quote "${env_template}")")",
+    "$(json_escape "$(shell_quote "${commands_sh}")")",
+    "$(json_escape "$(shell_quote "${pack_sh}")")",
+    "$(json_escape "scripts/final_paper_suite.sh --suite-root ${suite_root_shell}")",
+    "$(json_escape "scripts/audit_paper_goal_completion.sh --suite-root ${suite_root_shell}")"
   ],
   "claim_boundary": "handoff metadata only; paper E10 claims require real operator evidence, strict final aggregate, and complete audit"
 }
