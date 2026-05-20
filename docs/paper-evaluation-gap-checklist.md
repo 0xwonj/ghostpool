@@ -612,7 +612,10 @@ that must stay outside final paper claims until the matching evidence exists.
   DB marker candidates. The final suite launcher runs this probe before the
   readiness gate and writes `operator/e10-environment-probe-final.json`, so a
   blocked E10 run has reproducible local-environment evidence instead of an ad
-  hoc shell search. A
+  hoc shell search. `scripts/e10_operator_handoff.sh` writes the concrete
+  operator bundle for a suite root: `env.template`, ordered commands, the
+  live-submit packaging command, README, and a machine-readable handoff
+  manifest. A
   machine-readable companion gate,
   `scripts/e10_readiness_report.sh`, writes an E10 readiness JSON report for a
   supplied suite root and exits nonzero when final E10 admission is blocked. The
@@ -843,6 +846,7 @@ GHOSTPOOL_WITNESS_RPC=<rpc> \
 GHOSTPOOL_E10_SIGNING_SCALAR=<hex> \
 GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf \
 scripts/e10_env_probe.sh --suite-root target/eval/<suite-root>
+scripts/e10_operator_handoff.sh --suite-root target/eval/<suite-root>
 GHOSTPOOL_RETH_DB=<reth-db> \
 GHOSTPOOL_WITNESS_RPC=<rpc> \
 GHOSTPOOL_E10_SIGNING_SCALAR=<hex> \

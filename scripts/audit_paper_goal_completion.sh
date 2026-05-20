@@ -162,6 +162,9 @@ check_executable "e10_readiness_gate" \
 check_executable "e10_environment_probe" \
   "The harness must record sanitized Reth/operator environment discovery before real E10 execution." \
   "scripts/e10_env_probe.sh"
+check_executable "e10_operator_handoff" \
+  "The harness must generate a concrete operator handoff bundle for the final suite root." \
+  "scripts/e10_operator_handoff.sh"
 check_executable "e10_live_submit_packer" \
   "The harness must package operator live-submit component records without manual JSON assembly." \
   "scripts/e10_live_submit_pack.sh"

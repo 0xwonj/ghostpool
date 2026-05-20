@@ -148,6 +148,7 @@ cat >"${out_root}/assembly-manifest.json" <<EOF
   "e10_status": "missing-operator-evidence",
   "next_e10_command": "GHOSTPOOL_E10_SUITE_ROOT=${out_root} scripts/e10_operator_run.sh",
   "next_final_suite_command": "scripts/final_paper_suite.sh --suite-root ${out_root}",
+  "operator_handoff_command": "scripts/e10_operator_handoff.sh --suite-root ${out_root}",
   "completion_audit_command": "scripts/audit_paper_goal_completion.sh --suite-root ${out_root}",
   "final_aggregate_command": "cargo run -p ghostpool-harness -- aggregate ${out_root} --suite --paper-admission strict --require-complete-suite --out ${out_root}/aggregate-strict-final"
 }
@@ -167,6 +168,10 @@ This suite root contains the currently available local paper evidence:
 - copy mode: ${copy_mode}
 
 E10 is intentionally not fabricated here. To complete the suite, run:
+
+\`\`\`text
+scripts/e10_operator_handoff.sh --suite-root ${out_root}
+\`\`\`
 
 \`\`\`text
 scripts/final_paper_suite.sh --suite-root ${out_root}

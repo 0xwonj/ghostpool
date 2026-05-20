@@ -189,6 +189,11 @@ paper-evaluation flow:
   Reth DB marker candidates. Against this shell it records no `reth` binary, no
   candidate Reth DB markers under `/home/wonjae` at depth 6, and missing E10
   environment variables, matching the readiness blocker.
+- `scripts/e10_operator_handoff.sh` writes a concrete operator handoff bundle
+  for a suite root: `env.template`, ordered commands, a live-submit packaging
+  command, README, and `handoff-manifest.json`. The bundle is metadata only and
+  explicitly says that E10 claims still require real operator evidence, strict
+  final aggregation, and a complete audit.
 
 The remaining gap after the harness milestone is therefore experiment
 production, not an unresolved harness-design question: an operator must produce
@@ -992,6 +997,10 @@ Implement and validate this package first:
     `scripts/e10_env_probe.sh` runs before the final launcher readiness gate and
     leaves `operator/e10-environment-probe-final.json`, making Reth DB/RPC/tool
     discovery and missing environment variables reproducible.
+    `scripts/e10_operator_handoff.sh` is the concrete suite-root handoff for
+    the operator: it writes the exact environment template and command sequence
+    to produce Reth header, SP1 prepare, live-submit packaging, final aggregate,
+    and completion-audit artifacts.
     After rendering figures, it runs
     `scripts/audit_paper_goal_completion.sh` so a successful final run leaves a
     machine-readable prompt-to-artifact completion checklist under
