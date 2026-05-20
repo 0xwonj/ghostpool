@@ -188,6 +188,11 @@ paper-evaluation flow:
   path, may write Reth header and SP1 prepare bundles into the suite root, and
   skips live-submit import plus final aggregation until live-submit evidence is
   available.
+- `scripts/render_paper_figures.py` is fail-closed by default: it refuses to
+  render paper figures unless `paper-package.json` reports passing validation,
+  paper-usable rows, all required experiments present, and all required
+  experiments paper-usable. The explicit `--allow-incomplete` flag is reserved
+  for diagnostic smoke figures and is not used by `scripts/final_paper_suite.sh`.
 - `scripts/audit_paper_goal_completion.sh` is the machine-readable full-goal
   completion audit. It maps the objective to concrete artifacts and fails
   unless the master plan, harness-structure audit script, harness scripts,
@@ -919,7 +924,8 @@ Work:
   per-figure plot-ready CSV bundles;
 - render admitted figure bundles into deterministic SVG review figures with
   `scripts/render_paper_figures.py`, keeping the validated CSVs as the source
-  of truth;
+  of truth and requiring an explicit `--allow-incomplete` flag for diagnostic
+  smoke figures from incomplete suites;
 - generate minimal paper evaluation package index and suite coverage summary;
 - ensure every figure can be traced to run IDs and validation status.
 

@@ -178,6 +178,21 @@ fi
 check_file "figure_renderer" \
   "Harness must include the final figure renderer." \
   "scripts/render_paper_figures.py"
+if grep -q -- '--allow-incomplete' "scripts/render_paper_figures.py" \
+  && grep -q 'all_required_paper_usable' "scripts/render_paper_figures.py" \
+  && ! grep -q -- '--allow-incomplete' "scripts/final_paper_suite.sh"; then
+  add_check "figure_renderer_completion_gate" \
+    "The figure renderer must fail closed on incomplete suites unless explicitly used for diagnostics." \
+    "scripts/render_paper_figures.py" \
+    "pass" \
+    "render_paper_figures requires a complete suite by default and final_paper_suite does not pass --allow-incomplete"
+else
+  add_check "figure_renderer_completion_gate" \
+    "The figure renderer must fail closed on incomplete suites unless explicitly used for diagnostics." \
+    "scripts/render_paper_figures.py" \
+    "fail" \
+    "figure rendering can still accept incomplete packages on the final-suite path"
+fi
 
 if grep -q 'GHOSTPOOL_LIVE_SUBMIT_EVIDENCE=""' "scripts/final_paper_suite.sh" \
   && grep -q 'not readable yet' "scripts/e10_readiness_report.sh"; then

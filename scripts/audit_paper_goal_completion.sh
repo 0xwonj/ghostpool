@@ -192,6 +192,21 @@ fi
 check_file "figure_renderer" \
   "The harness must render paper figures from admitted aggregate inputs." \
   "scripts/render_paper_figures.py"
+if grep -q -- '--allow-incomplete' "scripts/render_paper_figures.py" \
+  && grep -q 'all_required_paper_usable' "scripts/render_paper_figures.py" \
+  && ! grep -q -- '--allow-incomplete' "scripts/final_paper_suite.sh"; then
+  add_check "figure_renderer_completion_gate" \
+    "The figure renderer must fail closed on incomplete suites unless explicitly used for diagnostics." \
+    "scripts/render_paper_figures.py" \
+    "pass" \
+    "render_paper_figures requires a complete suite by default and final_paper_suite does not pass --allow-incomplete"
+else
+  add_check "figure_renderer_completion_gate" \
+    "The figure renderer must fail closed on incomplete suites unless explicitly used for diagnostics." \
+    "scripts/render_paper_figures.py" \
+    "fail" \
+    "figure rendering can still accept incomplete packages on the final-suite path"
+fi
 
 if grep -q 'GHOSTPOOL_LIVE_SUBMIT_EVIDENCE=""' "scripts/final_paper_suite.sh" \
   && grep -q 'not readable yet' "scripts/e10_readiness_report.sh"; then
@@ -449,6 +464,7 @@ figures_manifest="${figures_dir}/manifest.json"
 if [[ -f "${figures_manifest}" ]] && jq_available; then
   figure_count="$(jq -r '(.outputs // []) | length' "${figures_manifest}")"
   figure_package="$(jq -r '.paper_package // ""' "${figures_manifest}")"
+  figure_allow_incomplete="$(jq -r '.allow_incomplete // false | tostring' "${figures_manifest}")"
   figure_file_failures=0
   figure_file_problem=""
   while IFS= read -r manifest_figure_path; do
@@ -480,7 +496,7 @@ if [[ -f "${figures_manifest}" ]] && jq_available; then
       fi
     fi
   done < <(jq -r '(.outputs // [])[] | .path // ""' "${figures_manifest}")
-  if [[ "${figure_count}" -gt 0 && "${figure_package}" == "${expected_figure_package:-${final_package}}" && "${figure_file_failures}" -eq 0 ]]; then
+  if [[ "${figure_count}" -gt 0 && "${figure_package}" == "${expected_figure_package:-${final_package}}" && "${figure_allow_incomplete}" == "false" && "${figure_file_failures}" -eq 0 ]]; then
     add_check "paper_figures" \
       "Paper figures must be rendered from the admitted final strict aggregate." \
       "${figures_manifest}" \
@@ -491,7 +507,7 @@ if [[ -f "${figures_manifest}" ]] && jq_available; then
       "Paper figures must be rendered from the admitted final strict aggregate." \
       "${figures_manifest}" \
       "fail" \
-      "unexpected figure manifest: outputs=${figure_count}, paper_package=${figure_package:-missing}, figure_file_failures=${figure_file_failures}${figure_file_problem:+, first_problem=${figure_file_problem}}"
+      "unexpected figure manifest: outputs=${figure_count}, paper_package=${figure_package:-missing}, allow_incomplete=${figure_allow_incomplete}, figure_file_failures=${figure_file_failures}${figure_file_problem:+, first_problem=${figure_file_problem}}"
   fi
 else
   add_check "paper_figures" \

@@ -678,7 +678,10 @@ that must stay outside final paper claims until the matching evidence exists.
   launcher also runs
   `scripts/audit_paper_goal_completion.sh` after figure rendering. That audit
   writes a prompt-to-artifact checklist and fails unless E10 readiness, final
-  strict E1-E10 admission, and figure rendering are all satisfied.
+  strict E1-E10 admission, and figure rendering are all satisfied. The figure
+  renderer itself now refuses incomplete suite packages by default and requires
+  `--allow-incomplete` for diagnostic smoke figures; the final-suite launcher
+  does not pass that relaxation.
 - Full event-driven scenario execution for every event kind. The current
   `mempool-scale` execution consumes generated `TxArrival`, `ProofReady`,
   `VerifyReady`, `BlockSlot`, `ChainEventReady`, and trace-local `ReplayInput`

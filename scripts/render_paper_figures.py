@@ -58,6 +58,11 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="Output directory. Defaults to <aggregate_dir>/paper-figures.",
     )
+    parser.add_argument(
+        "--allow-incomplete",
+        action="store_true",
+        help="Render diagnostic figures from an incomplete suite package.",
+    )
     return parser.parse_args()
 
 
@@ -71,6 +76,27 @@ def read_csv(path: Path) -> list[dict[str, str]]:
 def read_json(path: Path) -> dict:
     with path.open(encoding="utf-8") as handle:
         return json.load(handle)
+
+
+def require_complete_package(package: dict, package_path: Path, allow_incomplete: bool) -> None:
+    validation_summary = package.get("validation_summary") or {}
+    suite_summary = package.get("suite_summary") or {}
+    validation_passed = validation_summary.get("all_validation_passed") is True
+    paper_usable = validation_summary.get("all_paper_usable") is True
+    required_present = suite_summary.get("all_required_present") is True
+    required_paper = suite_summary.get("all_required_paper_usable") is True
+    if validation_passed and paper_usable and required_present and required_paper:
+        return
+    if allow_incomplete:
+        return
+    raise SystemExit(
+        "paper figures require a complete strict suite package; "
+        f"{package_path} is incomplete "
+        f"(validation={validation_passed}, paper={paper_usable}, "
+        f"all_required_present={required_present}, "
+        f"all_required_paper_usable={required_paper}). "
+        "Use --allow-incomplete only for diagnostic smoke figures."
+    )
 
 
 def esc(value: object) -> str:
@@ -457,7 +483,7 @@ def latency_p95(path: Path, rows: list[dict[str, str]]) -> dict | None:
     )
 
 
-def render_all(aggregate_dir: Path, out_dir: Path) -> dict:
+def render_all(aggregate_dir: Path, out_dir: Path, allow_incomplete: bool) -> dict:
     package_path = aggregate_dir / "paper-package.json"
     figures_dir = aggregate_dir / "figures"
     if not package_path.exists():
@@ -467,6 +493,7 @@ def render_all(aggregate_dir: Path, out_dir: Path) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     package = read_json(package_path)
+    require_complete_package(package, package_path, allow_incomplete)
     counts_rows = read_csv(figures_dir / "counts.csv")
     rejection_rows = read_csv(figures_dir / "rejection-reasons.csv")
     latency_rows = read_csv(figures_dir / "latency-summary.csv")
@@ -487,6 +514,7 @@ def render_all(aggregate_dir: Path, out_dir: Path) -> dict:
 
     manifest = {
         "aggregate_dir": str(aggregate_dir),
+        "allow_incomplete": allow_incomplete,
         "figure_source_dir": str(figures_dir),
         "paper_package": str(package_path),
         "suite_summary": package.get("suite_summary"),
@@ -509,7 +537,7 @@ def main() -> None:
     args = parse_args()
     aggregate_dir = args.aggregate_dir.resolve()
     out_dir = (args.out or aggregate_dir / "paper-figures").resolve()
-    manifest = render_all(aggregate_dir, out_dir)
+    manifest = render_all(aggregate_dir, out_dir, args.allow_incomplete)
     print(f"rendered {len(manifest['outputs'])} figures to {out_dir}")
 
 
