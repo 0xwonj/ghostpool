@@ -7457,6 +7457,9 @@ fn suite_real_calibration_artifact(
     {
         return None;
     }
+    if artifact.artifact_hash != calibration_artifact_content_hash(&artifact) {
+        return None;
+    }
     Some(artifact)
 }
 
@@ -7672,7 +7675,23 @@ fn suite_real_verifier_calibration_source(source: &Path) -> Option<CalibrationAr
     {
         return None;
     }
+    if artifact.artifact_hash != calibration_artifact_content_hash(&artifact) {
+        return None;
+    }
     Some(artifact)
+}
+
+fn calibration_artifact_content_hash(artifact: &CalibrationArtifact) -> B256 {
+    let hash_input = serde_json::to_vec(&(
+        artifact.kind.as_str(),
+        artifact.backend.as_str(),
+        artifact.samples,
+        artifact.concurrency,
+        &artifact.latency_ns,
+        &artifact.size_bytes,
+    ))
+    .unwrap_or_default();
+    keccak256(hash_input)
 }
 
 fn suite_proof_corpus_metadata_matches_source(
@@ -11484,6 +11503,26 @@ mod tests {
                 .is_some_and(|blocker| blocker.contains("missing 1 of 1 required values"))
         );
 
+        let bad_hash = aggregate_calibration_row(
+            dir.path(),
+            "e2-bad-hash",
+            "prover",
+            "sp1-compressed",
+            SUITE_MIN_REAL_CALIBRATION_SAMPLES,
+            1,
+            None,
+        );
+        let bad_hash_path = bad_hash
+            .0
+            .join("calibration")
+            .join("proof-calibration.json");
+        let mut bad_hash_artifact: CalibrationArtifact = read_json(&bad_hash_path).unwrap();
+        bad_hash_artifact.artifact_hash = B256::repeat_byte(0x77);
+        write_json(&bad_hash_path, &bad_hash_artifact).unwrap();
+        let bad_hash_summary = build_paper_suite_summary(&[bad_hash]);
+        let bad_hash_e2 = suite_experiment(&bad_hash_summary, "E2");
+        assert_eq!(bad_hash_e2.status.as_str(), "present-incomplete");
+
         let real = aggregate_calibration_row(
             dir.path(),
             "e2-real",
@@ -11700,6 +11739,10 @@ mod tests {
             "sp1-compressed",
             SUITE_MIN_REAL_CALIBRATION_SAMPLES - 1,
         );
+        let bad_hash_logical = dir.path().join("bad-hash-verifier-calibration.json");
+        let mut bad_hash_artifact: CalibrationArtifact = read_json(&real_logical).unwrap();
+        bad_hash_artifact.artifact_hash = B256::repeat_byte(0x66);
+        write_json(&bad_hash_logical, &bad_hash_artifact).unwrap();
         let (corpus_source, corpus_hash, corpus_size) = write_valid_proof_corpus_source(
             dir.path(),
             "valid-proof-corpus.jsonl",
@@ -11726,6 +11769,8 @@ mod tests {
         logical.1.run.calibration_source = Some(fixture_logical.display().to_string());
         assert!(!suite_calibration_metadata_ready(&logical, "logical-delay"));
         logical.1.run.calibration_source = Some(undersampled_logical.display().to_string());
+        assert!(!suite_calibration_metadata_ready(&logical, "logical-delay"));
+        logical.1.run.calibration_source = Some(bad_hash_logical.display().to_string());
         assert!(!suite_calibration_metadata_ready(&logical, "logical-delay"));
         logical.1.run.calibration_source =
             Some(dir.path().join("missing.json").display().to_string());
