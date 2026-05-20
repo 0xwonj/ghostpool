@@ -133,6 +133,21 @@ def as_int(value: str | None, default: int = 0) -> int:
     return int(as_float(value, float(default)))
 
 
+def percentile(values: list[float], quantile: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return ordered[0]
+    rank = (len(ordered) - 1) * quantile
+    lower = math.floor(rank)
+    upper = math.ceil(rank)
+    if lower == upper:
+        return ordered[lower]
+    weight = rank - lower
+    return ordered[lower] * (1.0 - weight) + ordered[upper] * weight
+
+
 def paper_rows(rows: Iterable[dict[str, str]]) -> list[dict[str, str]]:
     return [
         row
@@ -141,6 +156,48 @@ def paper_rows(rows: Iterable[dict[str, str]]) -> list[dict[str, str]]:
         and row.get("validation_status") == "pass"
         and row.get("artifact_status") == "pass"
     ]
+
+
+def suite_experiment(package: dict, experiment_id: str) -> dict:
+    experiments = package.get("suite_summary", {}).get("experiments", [])
+    return next((item for item in experiments if item.get("experiment") == experiment_id), {})
+
+
+def suite_input_root(package: dict, aggregate_dir: Path) -> Path:
+    raw = package.get("input_root") or ""
+    candidates: list[Path] = []
+    if raw:
+        raw_path = Path(raw)
+        if raw_path.is_absolute():
+            candidates.append(raw_path)
+        else:
+            candidates.extend(
+                [
+                    Path.cwd() / raw_path,
+                    aggregate_dir / raw_path,
+                    aggregate_dir.parent / raw_path,
+                ]
+            )
+    candidates.append(aggregate_dir.parent)
+    for candidate in candidates:
+        resolved = candidate.resolve()
+        if resolved.exists():
+            return resolved
+    return aggregate_dir.parent.resolve()
+
+
+def admitted_run_ids(package: dict, experiment_id: str) -> list[str]:
+    experiment = suite_experiment(package, experiment_id)
+    if experiment.get("status") != "present-paper-usable":
+        return []
+    return [str(run_id) for run_id in experiment.get("observed_run_ids") or []]
+
+
+def read_calibration(input_root: Path, run_id: str, file_name: str) -> dict | None:
+    path = input_root / "runs" / run_id / "calibration" / file_name
+    if not path.exists():
+        return None
+    return read_json(path)
 
 
 def extract_matrix_point(run_id: str) -> tuple[int | None, int | None, str | None]:
@@ -322,6 +379,86 @@ def grouped_bar_chart(
     return {"path": str(path), "kind": "grouped_bar", "title": title}
 
 
+def cdf_chart(
+    path: Path,
+    title: str,
+    subtitle: str,
+    values: list[float],
+    x_label: str,
+    note: str,
+    color: str,
+) -> dict | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    width = 1120
+    height = 660
+    left = 92
+    right = 44
+    top = 96
+    bottom = 112
+    plot_w = width - left - right
+    plot_h = height - top - bottom
+    x_min = min(ordered)
+    x_max = max(ordered)
+    if x_min == x_max:
+        x_min = 0.0
+    padding = (x_max - x_min) * 0.04 if x_max > x_min else max(x_max * 0.04, 1.0)
+    x_min = max(0.0, x_min - padding)
+    x_max = x_max + padding
+    ticks = nice_ticks(x_max - x_min)
+    x_ticks = [x_min + tick for tick in ticks]
+    y_ticks = [0, 25, 50, 75, 100]
+
+    def x_pos(value: float) -> float:
+        return left + ((value - x_min) / max(x_max - x_min, 1.0)) * plot_w
+
+    def y_pos(percent: float) -> float:
+        return top + plot_h - (percent / 100.0) * plot_h
+
+    points = []
+    for index, value in enumerate(ordered):
+        percent = ((index + 1) / len(ordered)) * 100.0
+        points.append(f"{x_pos(value):.2f},{y_pos(percent):.2f}")
+
+    body = [
+        f'<rect x="0" y="0" width="{width}" height="{height}" fill="white"/>',
+        text(32, 44, title, 24, weight="700"),
+        text(32, 70, subtitle, 13, COLORS["muted"]),
+        text(28, top + plot_h / 2, "cumulative %", 13, COLORS["muted"]),
+        text(left + plot_w / 2, height - 42, x_label, 13, COLORS["muted"], "middle"),
+    ]
+    for tick in y_ticks:
+        y = y_pos(tick)
+        body.append(
+            f'<line x1="{left}" y1="{y:.2f}" x2="{width - right}" y2="{y:.2f}" '
+            f'stroke="{COLORS["grid"]}" stroke-width="1"/>'
+        )
+        body.append(text(left - 10, y + 4, f"{tick}%", 12, COLORS["muted"], "end"))
+    for tick in x_ticks:
+        x = x_pos(tick)
+        body.append(
+            f'<line x1="{x:.2f}" y1="{top}" x2="{x:.2f}" y2="{top + plot_h}" '
+            f'stroke="{COLORS["grid"]}" stroke-width="1"/>'
+        )
+        body.append(text(x, top + plot_h + 26, fmt_value(tick), 12, COLORS["muted"], "middle"))
+    body.append(
+        f'<polyline points="{" ".join(points)}" fill="none" stroke="{color}" '
+        f'stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>'
+    )
+    body.append(
+        f'<line x1="{left}" y1="{top + plot_h}" x2="{width - right}" y2="{top + plot_h}" '
+        f'stroke="{COLORS["axis"]}" stroke-width="1.2"/>'
+    )
+    p50 = percentile(ordered, 0.50)
+    p95 = percentile(ordered, 0.95)
+    p99 = percentile(ordered, 0.99)
+    body.append(text(left, height - 78, f"n={len(ordered)}  p50={fmt_value(p50)}  p95={fmt_value(p95)}  p99={fmt_value(p99)}", 12, COLORS["ink"], weight="700"))
+    body.append(text(left, height - 22, note, 12, COLORS["muted"]))
+    write_svg(path, width, height, body)
+    return {"path": str(path), "kind": "cdf", "title": title}
+
+
 def suite_coverage(path: Path, package: dict) -> dict:
     experiments = package.get("suite_summary", {}).get("experiments", [])
     width = 1120
@@ -491,6 +628,146 @@ def e8_retention_namespace(path: Path, package: dict) -> dict | None:
     }
 
 
+def e2_prover_latency_cdf(path: Path, package: dict, input_root: Path) -> dict | None:
+    latencies_s: list[float] = []
+    proof_sizes: list[float] = []
+    backends = set()
+    for run_id in admitted_run_ids(package, "E2"):
+        calibration = read_calibration(input_root, run_id, "proof-calibration.json")
+        if not calibration or calibration.get("kind") != "prover":
+            continue
+        backends.add(str(calibration.get("backend") or "unknown"))
+        latencies_s.extend(value / 1_000_000_000.0 for value in calibration.get("latency_ns") or [])
+        proof_sizes.extend(float(value) for value in calibration.get("size_bytes") or [])
+    if not latencies_s:
+        return None
+    proof_size = percentile(proof_sizes, 0.50) if proof_sizes else 0.0
+    backend_label = ",".join(sorted(backends)) or "unknown"
+    rendered = cdf_chart(
+        path,
+        "E2 Proof Generation Latency CDF",
+        f"backend={backend_label}; median proof size={fmt_value(proof_size)} bytes.",
+        latencies_s,
+        "seconds",
+        "Scope: real SP1 compressed prover micro-cost evidence; not a 100k-proof throughput claim.",
+        COLORS["blue"],
+    )
+    if rendered is not None:
+        rendered["kind"] = "e2_prover_latency_cdf"
+    return rendered
+
+
+def e3_verifier_latency(path: Path, package: dict, input_root: Path) -> dict | None:
+    rows: dict[int, dict[str, float]] = {}
+    for run_id in admitted_run_ids(package, "E3"):
+        calibration = read_calibration(input_root, run_id, "verifier-calibration.json")
+        if not calibration or calibration.get("kind") != "verifier":
+            continue
+        concurrency = int(calibration.get("concurrency") or 1)
+        latencies_ms = [
+            value / 1_000_000.0 for value in calibration.get("latency_ns") or []
+        ]
+        if not latencies_ms:
+            continue
+        rows[concurrency] = {
+            "p50": percentile(latencies_ms, 0.50),
+            "p95": percentile(latencies_ms, 0.95),
+            "p99": percentile(latencies_ms, 0.99),
+        }
+    if not rows:
+        return None
+    concurrencies = sorted(rows)
+    rendered = grouped_bar_chart(
+        path,
+        "E3 Verification Latency By Concurrency",
+        "Real SP1 compressed verifier samples; latency percentiles are per proof.",
+        [str(concurrency) for concurrency in concurrencies],
+        [
+            ("p50", [rows[concurrency]["p50"] for concurrency in concurrencies], COLORS["teal"]),
+            ("p95", [rows[concurrency]["p95"] for concurrency in concurrencies], COLORS["violet"]),
+            ("p99", [rows[concurrency]["p99"] for concurrency in concurrencies], COLORS["orange"]),
+        ],
+        "milliseconds",
+        "Scope: verifier micro-cost distribution; system queueing appears in E5.",
+    )
+    rendered["kind"] = "e3_verifier_latency"
+    return rendered
+
+
+def e3_verifier_throughput(path: Path, package: dict, input_root: Path) -> dict | None:
+    throughput: dict[int, float] = {}
+    for run_id in admitted_run_ids(package, "E3"):
+        calibration = read_calibration(input_root, run_id, "verifier-calibration.json")
+        if not calibration or calibration.get("kind") != "verifier":
+            continue
+        concurrency = int(calibration.get("concurrency") or 1)
+        latencies_s = [
+            value / 1_000_000_000.0 for value in calibration.get("latency_ns") or []
+        ]
+        if not latencies_s:
+            continue
+        throughput[concurrency] = concurrency / mean(latencies_s)
+    if not throughput:
+        return None
+    concurrencies = sorted(throughput)
+    rendered = grouped_bar_chart(
+        path,
+        "E3 Verification Throughput Vs Concurrency",
+        "Throughput is concurrency divided by mean real verifier latency.",
+        [str(concurrency) for concurrency in concurrencies],
+        [
+            (
+                "SP1 compressed verifier",
+                [throughput[concurrency] for concurrency in concurrencies],
+                COLORS["green"],
+            )
+        ],
+        "proofs / second",
+        "Scope: verifier micro-cost capacity estimate; not live txpool throughput.",
+    )
+    rendered["kind"] = "e3_verifier_throughput"
+    return rendered
+
+
+def e9_envelope_size_breakdown(path: Path, rows: list[dict[str, str]]) -> dict | None:
+    resources: dict[str, float] = {}
+    prepared_count = 0.0
+    for row in paper_rows(rows):
+        if row.get("scenario") != "envelope-size-analysis":
+            continue
+        name = row.get("name") or ""
+        value = as_float(row.get("value"))
+        resources[name] = max(resources.get(name, 0.0), value)
+    if not resources:
+        return None
+    observed_total = resources.get("observed_payload_bytes_total", 0.0)
+    observed_mean = resources.get("observed_payload_bytes_mean", 0.0)
+    if observed_total > 0 and observed_mean > 0:
+        prepared_count = observed_total / observed_mean
+    sample_count = prepared_count or 1.0
+    labels = ["signed tx", "ciphertext", "proof", "observed payload"]
+    metric_names = [
+        "prepared_signed_tx_bytes_total",
+        "prepared_ciphertext_bytes_total",
+        "proof_bytes_total",
+        "observed_payload_bytes_total",
+    ]
+    values = [resources.get(name, 0.0) / sample_count for name in metric_names]
+    if not any(values):
+        return None
+    rendered = grouped_bar_chart(
+        path,
+        "E9 Per-Transaction Artifact Size",
+        f"Envelope-size analysis normalized over approximately {fmt_value(sample_count)} samples.",
+        labels,
+        [("bytes/tx", values, COLORS["amber"])],
+        "bytes",
+        "Scope: local artifact-size overhead; network propagation overhead is excluded.",
+    )
+    rendered["kind"] = "e9_envelope_size_breakdown"
+    return rendered
+
+
 def mempool_scale_counts(path: Path, rows: list[dict[str, str]]) -> dict | None:
     selected: dict[tuple[str, int], float] = {}
     for row in paper_rows(rows):
@@ -635,7 +912,9 @@ def render_all(aggregate_dir: Path, out_dir: Path, allow_incomplete: bool) -> di
 
     package = read_json(package_path)
     require_complete_package(package, package_path, allow_incomplete)
+    input_root = suite_input_root(package, aggregate_dir)
     counts_rows = read_csv(figures_dir / "counts.csv")
+    resource_rows = read_csv(figures_dir / "resource-summary.csv")
     rejection_rows = read_csv(figures_dir / "rejection-reasons.csv")
     latency_rows = read_csv(figures_dir / "latency-summary.csv")
     queue_rows: list[dict[str, str]] = []
@@ -645,7 +924,11 @@ def render_all(aggregate_dir: Path, out_dir: Path, allow_incomplete: bool) -> di
     outputs: list[dict] = []
     outputs.append(suite_coverage(out_dir / "suite-coverage.svg", package))
     for rendered in [
+        e2_prover_latency_cdf(out_dir / "e2-prover-latency-cdf.svg", package, input_root),
+        e3_verifier_latency(out_dir / "e3-verifier-latency.svg", package, input_root),
+        e3_verifier_throughput(out_dir / "e3-verifier-throughput.svg", package, input_root),
         e8_retention_namespace(out_dir / "e8-retention-namespace.svg", package),
+        e9_envelope_size_breakdown(out_dir / "e9-envelope-size-breakdown.svg", resource_rows),
         mempool_scale_counts(out_dir / "mempool-scale-prepared.svg", counts_rows),
         e5_queue_heatmap(out_dir / "e5-modeled-queue-depth.svg", queue_rows),
         rejection_coverage(out_dir / "e7-rejection-coverage.svg", rejection_rows),
@@ -658,6 +941,7 @@ def render_all(aggregate_dir: Path, out_dir: Path, allow_incomplete: bool) -> di
         "aggregate_dir": str(aggregate_dir),
         "allow_incomplete": allow_incomplete,
         "figure_source_dir": str(figures_dir),
+        "input_root": str(input_root),
         "paper_package": str(package_path),
         "suite_summary": package.get("suite_summary"),
         "input_rows": {
@@ -665,6 +949,7 @@ def render_all(aggregate_dir: Path, out_dir: Path, allow_incomplete: bool) -> di
             "latency_summary": len(latency_rows),
             "queue_timeseries": len(queue_rows),
             "rejection_reasons": len(rejection_rows),
+            "resource_summary": len(resource_rows),
         },
         "outputs": outputs,
     }
