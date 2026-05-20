@@ -575,8 +575,11 @@ that must stay outside final paper claims until the matching evidence exists.
   evidence JSON for the import path. `scripts/e10_operator_run.sh` is the
   executable operator handoff for that workflow: it checks the required
   environment, runs canonical-header observation, runs SP1 prepare-only
-  evidence, optionally hashes/imports live-submit evidence, and optionally runs
-  the final strict suite aggregate. A fixture/native prepare smoke remains a
+  evidence with explicit real prover/verifier modes, optionally hashes/imports
+  live-submit evidence, and optionally runs the final strict suite aggregate. If
+  `GHOSTPOOL_E10_SUITE_ROOT` is set, the wrapper writes E10 bundles into that
+  suite root and rejects split output/suite roots so final aggregation cannot
+  accidentally miss the new E10 bundles. A fixture/native prepare smoke remains a
   control-plane check only and must not be cited as ZK proof-generation
   evidence.
 - Full event-driven scenario execution for every event kind. The current

@@ -896,7 +896,12 @@ Implement and validate this package first:
     `scripts/e10_operator_run.sh` is the checked-in operator workflow wrapper
     for the real-environment path: it runs the header observation, SP1
     prepare-only evidence, optional live-submit evidence patch/import, and
-    optional final strict suite aggregate from environment-supplied paths.
+    optional final strict suite aggregate from environment-supplied paths. When
+    `GHOSTPOOL_E10_SUITE_ROOT` is supplied, the wrapper writes E10 bundles into
+    that same suite root before aggregation, rejects split output/suite roots,
+    and runs the SP1 prepare step with explicit real prover/verifier modes so
+    it can satisfy strict E10 admission when the external Reth and operator
+    inputs are present.
 11. Minimal artifact-mode, verifier-mode, and calibration-model ablations.
 
 This supports the paper claim that GhostPool preserves the required
