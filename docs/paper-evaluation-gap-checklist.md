@@ -4,6 +4,8 @@ Date: 2026-05-20
 
 Status: live implementation checklist for `ghostpool-harness` against
 [`paper-evaluation-master-plan.md`](./paper-evaluation-master-plan.md).
+The current full-objective audit is
+[`paper-evaluation-completion-audit.md`](./paper-evaluation-completion-audit.md).
 
 ## Harness Completion Milestone Status
 

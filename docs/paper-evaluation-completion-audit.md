@@ -1,0 +1,108 @@
+# GhostPool Paper Evaluation Completion Audit
+
+Date: 2026-05-20
+
+Audited code revision before writing this document: `144d4dc`
+
+Status: full paper-result objective is not complete. The harness-structure
+milestone is complete, but the full active objective still requires real E10
+operator/Reth evidence, a final strict E1-E10 aggregate, and paper-grade figure
+rendering from that final aggregate.
+
+## Objective Restatement
+
+The active objective is to implement the full GhostPool paper evaluation
+harness described by [`paper-evaluation-master-plan.md`](./paper-evaluation-master-plan.md)
+with no quality compromise, following the ideal architecture, and with
+experiments clear and strong enough to support top-tier security-conference
+claims.
+
+Concrete success criteria:
+
+1. The harness architecture is fair, reproducible, and claim-disciplined.
+2. Every paper claim has a concrete evidence family and an explicit limitation.
+3. Presets, run matrices, schemas, validation, aggregation, and figure inputs
+   are aligned with the claim/evidence contract.
+4. E1 through E10 are admitted by a final strict suite aggregate.
+5. E10 includes real Reth canonical-header evidence, exact-witness SP1 prepare
+   evidence, and validation-passing operator live-submit/include/confirm
+   evidence.
+6. The final aggregate produces admitted figure inputs, and paper figures are
+   rendered and reviewed from those inputs.
+
+## Prompt-To-Artifact Checklist
+
+| Requirement | Evidence inspected | Current status |
+| --- | --- | --- |
+| Use `docs/paper-evaluation-master-plan.md` as source of truth | Master plan source-of-truth order and completion milestone | Passed for harness structure. The document now marks the harness-structure milestone complete and separates it from the final paper-result milestone. |
+| Follow ideal architecture | Master plan architecture summary; evidence contract; claim-to-evidence map | Passed for harness structure. The pipeline is `preset` -> single-run bundle -> validation -> suite aggregate -> figure inputs. |
+| Fair experiments | Master plan fairness contract; E4/E5/E10 gate descriptions | Passed for harness structure. E4/E5 share scale axes, E5 separates modeled-queue scale from 1k proof-corpus replay, and E10 live claims require real operator evidence. |
+| Explicit claim limitations | Master plan claim-to-evidence map; `docs/evidence-contract.md` ledger | Passed for harness structure. Local, calibrated, real proof, and Reth/operator claims are separated. |
+| Reproducible planning surface | `preset`, `run-matrix.json`, `reproduce.sh`, planning schemas, E10 operator schema export documented and tested by harness tests | Passed for harness structure. E10 operator steps are emitted as operator actions rather than fake executable rows. |
+| Bundle validation and paper admission | `validation.json` gates, schema contracts, `aggregate --suite`, `--paper-admission strict`, `--require-complete-suite`; harness test suite | Passed for harness structure. Dirty provenance, schema drift, lifecycle drift, unsupported labels, missing E5 metadata, and incomplete E10 evidence are fail-closed. |
+| E5 calibrated source integrity | `crates/harness/src/main.rs` requires E5 calibration/corpus sources to live in clean validation-passing verifier-calibration bundles; tests reject unbundled and validation-failed sources | Passed. Current code binds E5 modeled-queue and proof-corpus-replay admission to validation-passing source bundles. |
+| E1-E9 local paper artifacts | `target/eval/combined-e1-e9-plus-e5-28ee3c9-20260520/aggregate-f07fcfc/paper-package.json` | Passed for current local evidence. Aggregate reports 122 validation-passing, paper-usable runs and E1-E9 `present-paper-usable`. |
+| E5 matrix evidence | `target/eval/e5-sp1-modeled-paper-seed0-55d0169-20260520/aggregate-28ee3c9/paper-package.json` | Passed for E5. It contains 48 validation-passing, paper-usable runs: 36 modeled-queue scale rows and 12 proof-corpus-replay 1k anchor rows. |
+| Strict final suite | `target/eval/combined-e1-e9-plus-e5-28ee3c9-20260520/aggregate-strict-6a7f367/paper-package.json` | Not complete. Strict aggregate reports 9/10 paper-usable experiments and E10 missing. |
+| E10 canonical Reth header evidence | Strict aggregate E10 coverage requirements | Missing in current final suite. No E10 Reth-backed header run is present in the inspected strict aggregate. |
+| E10 exact-witness SP1 prepare evidence | Strict aggregate E10 `reth-sp1-prepare` requirement; `target/sp1/ghostpool-sp1-leaf` exists | Missing in current final suite. The SP1 ELF exists locally, but no Reth DB, witness RPC, signing scalar, or prepare bundle is present in the aggregate. |
+| E10 operator live-submit/include/confirm evidence | Operator import schema, source attestation hash checks, strict aggregate E10 live-submit requirement | Missing. No validation-passing operator-produced live-submit bundle is present. |
+| E10 source provenance | `operator_transcript_hash`, `evidence_records_hash`, shared anchor, shared transaction lineage gates | Implemented but not satisfied by current artifacts because the live-submit bundle is absent. |
+| Final paper figures | Figure input generation and renderer exist; final strict aggregate absent | Not complete. Rendering paper figures before a complete strict aggregate would produce incomplete paper evidence. |
+
+## Evidence Commands Run
+
+The audit inspected the worktree, master plan, gap checklist, evidence contract,
+E10 operator script, checked-in schemas, SP1 ELF presence, and existing
+aggregate packages.
+
+Representative commands:
+
+```text
+git status --short --branch
+git rev-parse --short HEAD
+jq '{suite:.suite_summary, validation:.validation_summary}' target/eval/combined-e1-e9-plus-e5-28ee3c9-20260520/aggregate-f07fcfc/paper-package.json
+jq '{suite:.suite_summary, validation:.validation_summary}' target/eval/combined-e1-e9-plus-e5-28ee3c9-20260520/aggregate-strict-6a7f367/paper-package.json
+jq '{suite:.suite_summary, validation:.validation_summary}' target/eval/e5-sp1-modeled-paper-seed0-55d0169-20260520/aggregate-28ee3c9/paper-package.json
+test -x target/sp1/ghostpool-sp1-leaf
+env | rg '^(GHOSTPOOL|RETH|SP1|RPC|ETH|DATABASE|DB)_'
+find /home/wonjae -maxdepth 6 -type f '(' -name mdbx.dat -o -name CURRENT -o -name LOCK ')' 2>/dev/null | rg -i 'reth|mdbx|ethereum|mainnet|sepolia|holesky|chain'
+```
+
+The E10 environment check found no relevant configured environment variables in
+this session. A bounded local filesystem search found only Cargo Reth source
+checkouts and prior dry-run output directories, not a usable Reth MDBX database.
+The SP1 ELF exists at `target/sp1/ghostpool-sp1-leaf`, but the Reth database,
+witness RPC, signing scalar, and operator live-submit evidence are absent.
+Therefore a real E10 run cannot be produced honestly from the current local
+shell state.
+
+## Missing Work
+
+The remaining work is experiment production, not harness architecture:
+
+1. Provide E10 operator environment:
+   `GHOSTPOOL_RETH_DB`, `GHOSTPOOL_WITNESS_RPC`,
+   `GHOSTPOOL_E10_SIGNING_SCALAR`, and `GHOSTPOOL_SP1_ELF`.
+2. Run `scripts/e10_operator_run.sh` to produce canonical-header and SP1
+   exact-witness prepare bundles.
+3. Produce a real operator `reth-live-submit` JSON whose source attestation
+   includes nonzero `operator_transcript_hash`, endpoint fingerprints,
+   contiguous Reth capture range, and an `evidence_records_hash` computed by
+   `ghostpool-harness measure reth-live-submit-evidence-hash`.
+4. Import the live-submit JSON through the harness and include the resulting
+   bundle in the E1-E10 suite root.
+5. Run the final strict aggregate:
+
+```text
+cargo run -p ghostpool-harness -- aggregate <suite-root> --suite --paper-admission strict --require-complete-suite --out <strict-out>
+```
+
+6. Render and review paper figures from the admitted final aggregate outputs.
+
+## Completion Decision
+
+Do not mark the active full objective complete yet. The harness-structure
+milestone is complete and committed, but the full objective requires the final
+strict paper suite and figures. The current strict aggregate remains blocked by
+missing E10 real-Reth/operator evidence.

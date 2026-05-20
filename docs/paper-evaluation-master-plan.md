@@ -54,6 +54,10 @@ Implementation status is tracked in
 [`paper-evaluation-gap-checklist.md`](./paper-evaluation-gap-checklist.md).
 That checklist records which parts of this plan are implemented by the current
 `ghostpool-harness` and which parts remain claim-gated.
+The current full-objective completion audit is
+[`paper-evaluation-completion-audit.md`](./paper-evaluation-completion-audit.md).
+It maps the active objective to concrete artifacts and records why the final
+paper-result milestone is still blocked on E10 operator/Reth evidence.
 
 ## Harness Completion Milestone
 
