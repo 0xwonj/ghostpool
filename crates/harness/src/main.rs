@@ -7422,6 +7422,9 @@ const SUITE_REQUIRED_E5_VERIFY_WORKERS: [usize; 4] = [1, 2, 4, 8];
 const SUITE_E5_MODELED_QUEUE_MODEL: &str = "modeled-queue";
 const SUITE_E5_PROOF_CORPUS_REPLAY_MODEL: &str = "proof-corpus-replay";
 const SUITE_E5_PROOF_CORPUS_ANCHOR_POOL_SIZE: usize = 1_000;
+const SUITE_VERIFIER_CALIBRATION_BUNDLE_SCENARIO: &str = "verifier-calibration";
+const SUITE_VERIFIER_CALIBRATION_FILE: &str = "calibration/verifier-calibration.json";
+const SUITE_PROOF_CORPUS_FILE: &str = "calibration/proof-corpus.jsonl";
 const SUITE_REQUIRED_E8_CONFIRMED_BATCH_SIZES: [usize; 3] = [1, 100, 1_000];
 const SUITE_REQUIRED_E8_REORG_HORIZON_BLOCKS: [u64; 2] = [64, 256];
 const SUITE_REQUIRED_E8_REORG_DEPTH_BLOCKS: [u64; 3] = [1, 2, 8];
@@ -7619,7 +7622,7 @@ fn suite_coverage_e5_calibrated_scale(
             observed_modeled_queue,
         ),
         suite_required_values(
-            "proof-corpus-replay 1k verifier-cost anchor matrix with proof-corpus metadata",
+            "proof-corpus-replay 1k verifier-cost anchor matrix with validation-passing proof-corpus metadata",
             expected_proof_corpus_anchor,
             observed_proof_corpus_replay_anchor,
         ),
@@ -8009,6 +8012,55 @@ fn suite_real_calibration_artifact(
     Some(artifact)
 }
 
+fn suite_verifier_calibration_source_bundle_ready(source: &Path, required_file: &str) -> bool {
+    let Some(bundle_root) = suite_calibration_bundle_root(source) else {
+        return false;
+    };
+    let manifest: HarnessManifest = match read_json(bundle_root.join("manifest.json")) {
+        Ok(manifest) => manifest,
+        Err(_) => return false,
+    };
+    if manifest.run.scenario != SUITE_VERIFIER_CALIBRATION_BUNDLE_SCENARIO
+        || manifest.dirty_worktree
+        || manifest.code_revision == "unknown"
+    {
+        return false;
+    }
+    let validation: serde_json::Value = match read_json(bundle_root.join("validation.json")) {
+        Ok(validation) => validation,
+        Err(_) => return false,
+    };
+    if validation.get("status").and_then(|value| value.as_str()) != Some("pass")
+        || validation
+            .get("paper_usable")
+            .and_then(|value| value.as_bool())
+            != Some(true)
+        || validation
+            .get("dirty_worktree")
+            .and_then(|value| value.as_bool())
+            != Some(false)
+    {
+        return false;
+    }
+    validation
+        .get("files")
+        .and_then(|value| value.as_array())
+        .is_some_and(|files| {
+            files.iter().any(|file| {
+                file.get("path").and_then(|value| value.as_str()) == Some(required_file)
+                    && file.get("status").and_then(|value| value.as_str()) == Some("pass")
+            })
+        })
+}
+
+fn suite_calibration_bundle_root(source: &Path) -> Option<PathBuf> {
+    let parent = source.parent()?;
+    if parent.file_name().and_then(|name| name.to_str()) == Some("calibration") {
+        return parent.parent().map(Path::to_path_buf);
+    }
+    None
+}
+
 fn suite_jsonl_row_count(path: &Path) -> Option<usize> {
     let text = fs::read_to_string(path).ok()?;
     let mut count = 0usize;
@@ -8329,6 +8381,9 @@ fn suite_real_verifier_calibration_source(source: &Path) -> Option<CalibrationAr
     if artifact.artifact_hash != calibration_artifact_content_hash(&artifact) {
         return None;
     }
+    if !suite_verifier_calibration_source_bundle_ready(source, SUITE_VERIFIER_CALIBRATION_FILE) {
+        return None;
+    }
     Some(artifact)
 }
 
@@ -8387,7 +8442,8 @@ fn suite_proof_corpus_metadata_matches_source(
     if recorded_hash.parse::<B256>().is_err() {
         return Ok(false);
     }
-    Ok(recorded_hash == computed_hash)
+    Ok(recorded_hash == computed_hash
+        && suite_verifier_calibration_source_bundle_ready(&corpus_path, SUITE_PROOF_CORPUS_FILE))
 }
 
 fn suite_proof_corpus_entries_have_internal_binding(
@@ -11539,7 +11595,11 @@ mod tests {
         backend: &str,
         samples: usize,
     ) -> PathBuf {
-        let path = root.join(filename);
+        let bundle = root.join(test_calibration_bundle_name(filename));
+        write_verifier_calibration_bundle_metadata(&bundle, &[SUITE_VERIFIER_CALIBRATION_FILE]);
+        let calibration_dir = bundle.join("calibration");
+        fs::create_dir_all(&calibration_dir).unwrap();
+        let path = calibration_dir.join("verifier-calibration.json");
         write_json(
             &path,
             &calibration_artifact(
@@ -11553,6 +11613,44 @@ mod tests {
         )
         .unwrap();
         path
+    }
+
+    fn test_calibration_bundle_name(filename: &str) -> String {
+        Path::new(filename)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("calibration-source")
+            .to_owned()
+    }
+
+    fn write_verifier_calibration_bundle_metadata(bundle: &Path, files: &[&str]) {
+        fs::create_dir_all(bundle).unwrap();
+        let mut manifest = aggregate_test_manifest(
+            bundle
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("verifier-calibration-source"),
+        );
+        manifest.run.scenario = SUITE_VERIFIER_CALIBRATION_BUNDLE_SCENARIO.into();
+        manifest.code_revision = "0123456789abcdef".into();
+        manifest.dirty_worktree = false;
+        write_json(bundle.join("manifest.json"), &manifest).unwrap();
+        write_json(
+            bundle.join("validation.json"),
+            &serde_json::json!({
+                "status": "pass",
+                "paper_usable": true,
+                "dirty_worktree": false,
+                "files": files
+                    .iter()
+                    .map(|path| serde_json::json!({
+                        "path": path,
+                        "status": "pass"
+                    }))
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .unwrap();
     }
 
     fn test_leaf_inputs(
@@ -11598,7 +11696,11 @@ mod tests {
                 ProofCorpusEntry::new(sample, manifest, proof, inputs).unwrap()
             })
             .collect::<Vec<_>>();
-        let path = root.join(filename);
+        let bundle = root.join(test_calibration_bundle_name(filename));
+        write_verifier_calibration_bundle_metadata(&bundle, &[SUITE_PROOF_CORPUS_FILE]);
+        let calibration_dir = bundle.join("calibration");
+        fs::create_dir_all(&calibration_dir).unwrap();
+        let path = calibration_dir.join("proof-corpus.jsonl");
         write_jsonl(&path, &entries).unwrap();
         let hash = proof_corpus_hash(&entries).unwrap().to_string();
         (path, hash, entries.len())
@@ -13036,10 +13138,48 @@ mod tests {
             "sp1-compressed",
             SUITE_MIN_REAL_CALIBRATION_SAMPLES - 1,
         );
-        let bad_hash_logical = dir.path().join("bad-hash-verifier-calibration.json");
+        let bad_hash_logical = write_verifier_calibration_source(
+            dir.path(),
+            "bad-hash-verifier-calibration.json",
+            "sp1-compressed",
+            SUITE_MIN_REAL_CALIBRATION_SAMPLES,
+        );
         let mut bad_hash_artifact: CalibrationArtifact = read_json(&real_logical).unwrap();
         bad_hash_artifact.artifact_hash = B256::repeat_byte(0x66);
         write_json(&bad_hash_logical, &bad_hash_artifact).unwrap();
+        let unbundled_logical = dir.path().join("unbundled-verifier-calibration.json");
+        write_json(
+            &unbundled_logical,
+            &calibration_artifact(
+                "verifier",
+                "sp1-compressed",
+                SUITE_MIN_REAL_CALIBRATION_SAMPLES,
+                1,
+                vec![1_000; SUITE_MIN_REAL_CALIBRATION_SAMPLES],
+                vec![256; SUITE_MIN_REAL_CALIBRATION_SAMPLES],
+            ),
+        )
+        .unwrap();
+        let failed_bundle_logical = write_verifier_calibration_source(
+            dir.path(),
+            "failed-bundle-verifier-calibration.json",
+            "sp1-compressed",
+            SUITE_MIN_REAL_CALIBRATION_SAMPLES,
+        );
+        let failed_bundle_root = failed_bundle_logical
+            .parent()
+            .and_then(Path::parent)
+            .unwrap()
+            .to_path_buf();
+        let mut failed_validation: serde_json::Value =
+            read_json(failed_bundle_root.join("validation.json")).unwrap();
+        failed_validation["status"] = serde_json::json!("fail");
+        failed_validation["paper_usable"] = serde_json::json!(false);
+        write_json(
+            failed_bundle_root.join("validation.json"),
+            &failed_validation,
+        )
+        .unwrap();
         let (corpus_source, corpus_hash, corpus_size) = write_valid_proof_corpus_source(
             dir.path(),
             "valid-proof-corpus.jsonl",
@@ -13068,6 +13208,10 @@ mod tests {
         logical.1.run.calibration_source = Some(undersampled_logical.display().to_string());
         assert!(!suite_calibration_metadata_ready(&logical, "logical-delay"));
         logical.1.run.calibration_source = Some(bad_hash_logical.display().to_string());
+        assert!(!suite_calibration_metadata_ready(&logical, "logical-delay"));
+        logical.1.run.calibration_source = Some(unbundled_logical.display().to_string());
+        assert!(!suite_calibration_metadata_ready(&logical, "logical-delay"));
+        logical.1.run.calibration_source = Some(failed_bundle_logical.display().to_string());
         assert!(!suite_calibration_metadata_ready(&logical, "logical-delay"));
         logical.1.run.calibration_source =
             Some(dir.path().join("missing.json").display().to_string());
@@ -13168,6 +13312,28 @@ mod tests {
             Some(dir.path().join("missing.jsonl").display().to_string());
         replay.1.run.proof_corpus_hash = Some(corpus_hash);
         replay.1.run.proof_corpus_size = Some(corpus_size);
+        assert!(!suite_calibration_metadata_ready(
+            &replay,
+            "proof-corpus-replay"
+        ));
+        let replay_hash = replay.1.run.proof_corpus_hash.clone().unwrap();
+        let replay_size = replay.1.run.proof_corpus_size.unwrap();
+        attach_e5_calibration_source(
+            &mut replay,
+            &real_logical,
+            &corpus_source,
+            &replay_hash,
+            replay_size,
+        );
+        let corpus_bundle_root = corpus_source.parent().and_then(Path::parent).unwrap();
+        let mut corpus_validation: serde_json::Value =
+            read_json(corpus_bundle_root.join("validation.json")).unwrap();
+        corpus_validation["files"][0]["status"] = serde_json::json!("fail");
+        write_json(
+            corpus_bundle_root.join("validation.json"),
+            &corpus_validation,
+        )
+        .unwrap();
         assert!(!suite_calibration_metadata_ready(
             &replay,
             "proof-corpus-replay"

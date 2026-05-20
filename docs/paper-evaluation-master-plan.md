@@ -204,6 +204,9 @@ contract:
 - E5 modeled-queue rows are the primary 10k/100k scale evidence, and the 1k
   proof-corpus-replay rows are a verifier-cost anchor, not proof that every
   10k/100k synthetic envelope carried a matching real proof;
+- E5 calibrated rows count only when their referenced verifier calibration or
+  proof corpus source belongs to a clean, validation-passing
+  `verifier-calibration` artifact bundle;
 - E10 live submission, inclusion, confirmation, and latency claims require a
   real operator-produced Reth live-submit bundle, not a header-only or
   prepare-only run.
@@ -223,8 +226,8 @@ Allowed claim classes after the harness milestone:
 | Encrypted builder surface | Builder-visible candidate records and boundary audit | Builder policy sees public encrypted-candidate metadata only | Not opened-payload builder handoff |
 | Fixture mempool scale | E4 full pool-size x arrival matrix | Non-cryptographic scaling and artifact-contract stress | Not ZK proof-cost evidence |
 | Real prover/verifier micro-cost | E2/E3 real calibration artifacts with sample floors and clean provenance | Backend micro-cost distributions | Not system-level 100k proof-bound admission by itself |
-| Calibrated large-scale verifier pressure | E5 modeled-queue matrix sourced from real verifier calibration | Deterministic queue-scale behavior at 1k/10k/100k | Not wall-clock real verification for every transaction |
-| 1k verifier-cost anchor | E5 1k proof-corpus-replay matrix with manifest/public-input/proof-size binding | Real proof verification replay anchor for verifier pressure | Not proof-envelope matching for generated workload unless separately proven |
+| Calibrated large-scale verifier pressure | E5 modeled-queue matrix sourced from a clean, validation-passing real verifier-calibration bundle | Deterministic queue-scale behavior at 1k/10k/100k | Not wall-clock real verification for every transaction |
+| 1k verifier-cost anchor | E5 1k proof-corpus-replay matrix with validation-passing corpus source and manifest/public-input/proof-size binding | Real proof verification replay anchor for verifier pressure | Not proof-envelope matching for generated workload unless separately proven |
 | Local e2e latency | E6 local-stream-e2e lifecycle and latency artifacts | Local prepare/submit/include/confirm timing | Not live-network latency |
 | Adversarial rejection behavior | E7 required rejection classes and pressure points | Implemented local adversarial controls | Not live mixed-rate adversarial network traffic |
 | Retention and reorg behavior | E8 batch x horizon x depth matrix | Local confirmed-nullifier retention and synthetic reorg rollback | Not live L1/L2 reorg economics |
@@ -486,6 +489,9 @@ artifact contract and passes validation.
 - `modeled-queue` is the primary E5 scale model: it uses real verifier
   calibration samples to generate deterministic queue evidence without
   injecting wall-clock verifier sleeps.
+- E5 suite admission resolves calibration and corpus sources back to their
+  source artifact bundle and requires clean provenance, `validation.status=pass`,
+  `paper_usable=true`, and a passing validation entry for the referenced file.
 - A `proof-corpus-replay` run remains `calibrated` unless every replayed proof
   is generated for and bound to the matching synthetic envelope.
 - Proof-corpus replay metadata must be canonical: the sampling label is
@@ -615,7 +621,8 @@ Work:
   prover-calibration corpus when both experiments are planned together;
 - record corpus hash, size, sampling policy, backend labels, and binding status;
 - aggregate E5 calibrated rows by resolving the referenced calibration/corpus
-  source files and rejecting missing, fixture, undersampled, or hash-mismatched
+  source files back to clean, validation-passing verifier-calibration bundles
+  and rejecting missing, fixture, undersampled, hash-mismatched, or unbundled
   sources;
 - keep corpus replay labeled `calibrated` unless proof-envelope binding is real.
 

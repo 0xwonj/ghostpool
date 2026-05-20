@@ -402,10 +402,15 @@ support stronger claims than its label allows.
 - E5 suite coverage now audits calibration source files instead of trusting
   manifest metadata alone. Logical-delay rows count only when the referenced
   verifier calibration JSON exists, is `kind=verifier`, is `mode=real`, and
-  meets the 100-sample paper floor. Proof-corpus-replay rows count only when
-  the referenced corpus JSONL exists, has at least 100 schema-valid rows, has
-  zero-based contiguous sample indices bound to the manifest/public-input/proof
-  size fields, and hashes exactly to the `manifest.json` proof-corpus hash.
+  meets the 100-sample paper floor, and belongs to a clean,
+  validation-passing `verifier-calibration` bundle whose
+  `calibration/verifier-calibration.json` file validation passed.
+  Proof-corpus-replay rows count only when the referenced corpus JSONL exists,
+  belongs to a clean validation-passing verifier-calibration bundle whose
+  `calibration/proof-corpus.jsonl` file validation passed, has at least 100
+  schema-valid rows, has zero-based contiguous sample indices bound to the
+  manifest/public-input/proof size fields, and hashes exactly to the
+  `manifest.json` proof-corpus hash.
 - Metrics now include pool/candidate/submission/inclusion summaries across
   blocks, configured verifier queue-depth estimates, measured harness
   verifier-worker queue depth/active-worker/saturation snapshots,
@@ -618,10 +623,12 @@ that must stay outside final paper claims until the matching evidence exists.
   arrival-rate matrices. E5 emits the full 1k/10k/100k `modeled-queue`
   pool/arrival/1/2/4/8-worker matrix plus a 1k-only `proof-corpus-replay`
   anchor matrix. Suite aggregation refuses to count E5 as paper-usable unless
-  the modeled matrix is complete with a real verifier-calibration source, each
-  row has raw prepared/submitted/candidate counts meeting its derived
-  arrival-rate transaction count, and the 1k proof-corpus anchor has
-  hash-matching, manifest-bound proof-corpus metadata. The clean E5 package
+  the modeled matrix is complete with a real verifier-calibration source from a
+  clean validation-passing bundle, each row has raw
+  prepared/submitted/candidate counts meeting its derived arrival-rate
+  transaction count, and the 1k proof-corpus anchor has a validation-passing
+  bundle source plus hash-matching, manifest-bound proof-corpus metadata. The
+  clean E5 package
   recorded above satisfies the current suite-level E5 gate; a later final paper
   session should rerun or re-aggregate it only to align the result bundle with
   the final code revision and figure-production package. Broader
