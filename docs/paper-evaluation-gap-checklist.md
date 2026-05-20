@@ -521,7 +521,12 @@ support stronger claims than its label allows.
   Consumed `ProofReady` and `VerifyReady` workload events are cross-checked
   against prepared and submitted transaction lifecycle records.
 
-## Still Missing
+## Remaining After The Harness Milestone
+
+The items below are not blockers for the harness-structure milestone unless
+they are explicitly promoted to a new claim-admission requirement. They are the
+remaining experiment-production, deployment-scope, or future-hardening work
+that must stay outside final paper claims until the matching evidence exists.
 
 - Executable preset replay without operator-supplied environment values. Named
   presets now exist, E6 has an executable local e2e-latency slice, E7 has an
@@ -599,30 +604,20 @@ support stronger claims than its label allows.
   analysis beyond the current harness-level measured verifier queue wrapper,
   configured estimates, measured saturation ratios, process RSS samples,
   resource summaries, throughput windows, and per-stage latency histograms.
-- Full E5 calibrated mempool-scale evidence with arrival-rate matrices and a
-  proof-corpus verifier-cost anchor. The current E4/E5 presets now emit 1k/10k/100k
-  below/near/above arrival-rate matrices. E5 emits the full 1k/10k/100k
-  `modeled-queue` pool/arrival/1/2/4/8-worker matrix plus a 1k-only
-  `proof-corpus-replay` anchor matrix. Suite aggregation now refuses to count
-  E5 as paper-usable unless the modeled matrix is complete with a real
-  verifier-calibration source, each row has raw prepared/submitted/candidate
-  counts meeting its derived arrival-rate transaction count, and the 1k
-  proof-corpus anchor has hash-matching, manifest-bound proof-corpus metadata.
-  The local
-  `target/eval/e4-fixture-paper-precheck` aggregate satisfies the E4 fixture
-  matrix gate with 9 paper-usable runs. The previous clean E5 partial aggregate
-  at
-  `target/eval/e5-sp1-calibrated-paper-clean-0360158-20260519/aggregate-aligned-partial`
-  contains 37 validation-passing rows under the old logical-delay/stress gate
-  and must be regenerated under the new modeled-queue plus 1k-anchor contract.
-  Broader production-grade queue/scheduler evidence is still outside the
-  current local harness artifact set.
-  The mempool-scale runner now derives or records an explicit generated
-  `--tx-count` from arrival rate and logical duration, capped by the pool-size
-  sweep point unless overridden, so below/near/above capacity rows no longer
-  create a fixed pool-size worth of arrivals and clamp excess arrivals into the
-  final slot. Regenerate clean E4/E5 artifacts after this fix before using the
-  arrival-rate matrix as final paper evidence.
+- E5 calibrated mempool-scale production refresh when the final paper package
+  is rebuilt. The current E4/E5 presets emit 1k/10k/100k below/near/above
+  arrival-rate matrices. E5 emits the full 1k/10k/100k `modeled-queue`
+  pool/arrival/1/2/4/8-worker matrix plus a 1k-only `proof-corpus-replay`
+  anchor matrix. Suite aggregation refuses to count E5 as paper-usable unless
+  the modeled matrix is complete with a real verifier-calibration source, each
+  row has raw prepared/submitted/candidate counts meeting its derived
+  arrival-rate transaction count, and the 1k proof-corpus anchor has
+  hash-matching, manifest-bound proof-corpus metadata. The clean E5 package
+  recorded above satisfies the current suite-level E5 gate; a later final paper
+  session should rerun or re-aggregate it only to align the result bundle with
+  the final code revision and figure-production package. Broader
+  production-grade queue/scheduler evidence remains outside the current local
+  harness artifact set.
 - P8 system scenarios: E8 now executes confirmed-nullifier batch,
   retention-horizon, and synthetic reorg-depth sweeps; E7 executes
   rejection-class controls plus a local 1/10/100-round burst-pressure sweep;
