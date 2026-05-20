@@ -613,9 +613,12 @@ that must stay outside final paper claims until the matching evidence exists.
   readiness gate and writes `operator/e10-environment-probe-final.json`, so a
   blocked E10 run has reproducible local-environment evidence instead of an ad
   hoc shell search. `scripts/e10_operator_handoff.sh` writes the concrete
-  operator bundle for a suite root: `env.template`, ordered commands, the
-  live-submit packaging command, README, and a machine-readable handoff
-  manifest. A
+  operator bundle for a suite root: `env.template`, shell-safe ordered
+  commands, the live-submit packaging command, `required-inputs.json`, operator
+  templates, README, claim-boundary checklist, and a machine-readable handoff
+  manifest. Its generated pack script reports missing operator files with their
+  matching templates and rejects placeholder-bearing copied templates before
+  packaging evidence. A
   machine-readable companion gate,
   `scripts/e10_readiness_report.sh`, writes an E10 readiness JSON report for a
   supplied suite root and exits nonzero when final E10 admission is blocked. The

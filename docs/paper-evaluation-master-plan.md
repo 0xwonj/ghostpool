@@ -205,11 +205,12 @@ paper-evaluation flow:
 - `scripts/e10_operator_handoff.sh` writes a concrete operator handoff bundle
   for a suite root: `env.template`, ordered commands, a live-submit packaging
   command, `required-inputs.json`, operator JSON/JSONL templates, a
-  claim-boundary checklist, README, and `handoff-manifest.json`. The generated
-  pack script fails with file-by-file template guidance when operator inputs
-  are absent. The bundle is metadata only and explicitly says that E10 claims
-  still require real operator evidence, strict final aggregation, and a
-  complete audit.
+  claim-boundary checklist, README, and `handoff-manifest.json`. Generated
+  commands use shell-safe quoted paths. The generated pack script fails with
+  file-by-file template guidance when operator inputs are absent and rejects
+  placeholder-bearing copied templates before packaging evidence. The bundle is
+  metadata only and explicitly says that E10 claims still require real operator
+  evidence, strict final aggregation, and a complete audit.
 
 The remaining gap after the harness milestone is therefore experiment
 production, not an unresolved harness-design question: an operator must produce
@@ -1017,9 +1018,9 @@ Implement and validate this package first:
     `scripts/e10_operator_handoff.sh` is the concrete suite-root handoff for
     the operator: it writes the exact environment template, command sequence,
     required-input manifest, operator input templates, claim-boundary checklist,
-    and pack-time missing-input diagnostics needed to produce Reth header, SP1
-    prepare, live-submit packaging, final aggregate, and completion-audit
-    artifacts.
+    shell-safe command strings, pack-time missing-input diagnostics, and
+    placeholder rejection needed to produce Reth header, SP1 prepare,
+    live-submit packaging, final aggregate, and completion-audit artifacts.
     `scripts/audit_harness_structure_completion.sh` is the explicit
     harness-milestone gate. It returns complete only when the harness,
     final-suite-ready E1-E9 artifacts, E10 handoff bundle, readiness boundary,
