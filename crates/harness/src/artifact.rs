@@ -432,6 +432,7 @@ pub fn validate_json_value_against_schema_text(
 
 /// One timed scenario step.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StepMeasurement {
     /// Stable step identifier.
     pub step_id: String,
@@ -875,6 +876,7 @@ pub struct LifecycleRecords {
 
 /// Operator provenance for a Reth live submit/include/confirm evidence import.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RethLiveSubmitSourceRecord {
     /// Artifact privacy class.
     pub privacy_class: String,
@@ -8059,12 +8061,16 @@ fn artifact_contract_schemas() -> Vec<&'static str> {
 fn schema_document(contract: &ArtifactContract) -> serde_json::Value {
     match contract.format {
         ArtifactFormat::Json { required } | ArtifactFormat::Jsonl { required, .. } => {
+            let additional_properties = !matches!(
+                contract.path,
+                "evidence/live_submission_source.json" | "steps.jsonl" | "evidence/users.jsonl"
+            );
             let mut document = serde_json::json!({
                 "$schema": "https://json-schema.org/draft/2020-12/schema",
                 "title": format!("GhostPool harness {}", contract.path),
                 "type": "object",
                 "required": required,
-                "additionalProperties": true
+                "additionalProperties": additional_properties
             });
             if let Some(properties) = schema_properties(contract.path) {
                 document["properties"] = properties;

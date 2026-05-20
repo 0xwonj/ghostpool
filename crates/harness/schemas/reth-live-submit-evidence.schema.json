@@ -14,7 +14,7 @@
       "type": "string"
     },
     "source": {
-      "additionalProperties": true,
+      "additionalProperties": false,
       "properties": {
         "capture_duration_ms": {
           "minimum": 0,
@@ -142,7 +142,7 @@
       "type": "object"
     },
     "step": {
-      "additionalProperties": true,
+      "additionalProperties": false,
       "properties": {
         "elapsed_ns": {
           "minimum": 1,
@@ -174,7 +174,7 @@
       "type": "object"
     },
     "manifestUser": {
-      "additionalProperties": true,
+      "additionalProperties": false,
       "properties": {
         "address": {
           "$ref": "#/$defs/address"

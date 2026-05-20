@@ -2780,6 +2780,7 @@ struct RethLiveSubmitEvidenceInput {
 
 #[cfg(feature = "reth")]
 #[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RethLiveSubmitEvidenceRecords {
     #[serde(default)]
     events: Vec<ChainEventRecord>,
@@ -9495,6 +9496,25 @@ mod tests {
         .unwrap_err();
         assert!(err.contains("external draft-2020-12 schema validation failed"));
         assert!(err.contains("source_commit"));
+    }
+
+    #[cfg(feature = "reth")]
+    #[test]
+    fn reth_live_submit_input_schema_rejects_unknown_source_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("operator-evidence.json");
+        let mut evidence = minimal_reth_live_submit_schema_value();
+        evidence["source"]["operator_secret"] = serde_json::json!("must-not-be-accepted");
+        write_json(&path, &evidence).unwrap();
+
+        let err = validate_json_file_against_schema_text(
+            "reth-live-submit-evidence.schema.json",
+            RETH_LIVE_SUBMIT_EVIDENCE_INPUT_SCHEMA,
+            &path,
+        )
+        .unwrap_err();
+        assert!(err.contains("external draft-2020-12 schema validation failed"));
+        assert!(err.contains("operator_secret"));
     }
 
     #[cfg(feature = "reth")]

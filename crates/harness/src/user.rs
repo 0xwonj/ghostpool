@@ -11,6 +11,7 @@ use crate::{
 
 /// Serializable user metadata for artifacts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HarnessUserManifest {
     /// Artifact privacy class.
     pub privacy_class: String,
