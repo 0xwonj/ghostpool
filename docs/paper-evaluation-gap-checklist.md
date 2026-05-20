@@ -618,7 +618,10 @@ that must stay outside final paper claims until the matching evidence exists.
   templates, README, claim-boundary checklist, and a machine-readable handoff
   manifest. Its generated pack script reports missing operator files with their
   matching templates and rejects placeholder-bearing copied templates before
-  packaging evidence. A
+  packaging evidence. The generated README, env template, command script, and
+  claim checklist explicitly require the Reth canonical DB-open readiness gate,
+  and both completion audits check that the generated handoff has not regressed
+  to a marker-only `mdbx.dat` instruction. A
   machine-readable companion gate,
   `scripts/e10_readiness_report.sh`, writes an E10 readiness JSON report for a
   supplied suite root and exits nonzero when final E10 admission is blocked. The
@@ -630,9 +633,12 @@ that must stay outside final paper claims until the matching evidence exists.
   real Reth MDBX database directory containing `mdbx.dat`, witness RPC, signing
   scalar, and operator live-submit evidence. With
   `GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf`, the SP1 ELF check also
-  passes. The operator preflight rejects arbitrary existing directories before
-  cargo execution and then runs `ghostpool-harness measure reth-db-check` to
-  open the Reth DB and verify canonical-header access before SP1 prepare work.
+  passes. When a candidate Reth DB marker exists, the readiness report opens
+  the database through `ghostpool-harness measure reth-db-check` and records a
+  `reth_db_canonical_access` result, so a readable `mdbx.dat` marker is not
+  enough for final readiness. The operator preflight rejects arbitrary existing
+  directories before cargo execution and then runs the same `reth-db-check` path
+  before SP1 prepare work.
   Operators may use `--allow-missing-live-submit` before the live-submit
   transcript exists, but the final E1-E10 admission check must run without that
   relaxation. A fixture/native prepare smoke remains a
