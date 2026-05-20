@@ -487,8 +487,11 @@ Status: live implementation checklist for `ghostpool-harness` against
   `operator-input-schemas/reth-live-submit-evidence.schema.json`,
   `operator-input-schemas/schema-index.json`, and the nested row schemas under
   `operator-input-schemas/records/` alongside `run-matrix.json` so the
-  operator-side JSON contract is part of the planned artifact set. E10 preset
-  rows intentionally remain
+  operator-side JSON contract is part of the planned artifact set. Operators can
+  run `ghostpool-harness measure reth-live-submit-evidence-hash --input <json>
+  --out <patched-json>` to compute and fill the same source
+  `evidence_records_hash` that import and bundle validation recompute. E10
+  preset rows intentionally remain
   dry-run until an operator supplies `--reth-db` and, for the prepare-only
   path, `--witness-rpc` plus a signing scalar while building with
   `--features "reth json-rpc"`, or supplies a validation-passing live-submit

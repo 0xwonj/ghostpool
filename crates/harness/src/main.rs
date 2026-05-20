@@ -437,6 +437,10 @@ enum MeasureKind {
     /// Measure envelope serialization component sizes.
     #[command(name = "envelope-size")]
     EnvelopeSize(MeasureEnvelopeArgs),
+    /// Compute the source evidence_records_hash for operator Reth live-submit evidence.
+    #[cfg(feature = "reth")]
+    #[command(name = "reth-live-submit-evidence-hash")]
+    RethLiveSubmitEvidenceHash(RethLiveSubmitEvidenceHashArgs),
 }
 
 #[derive(Debug, ClapArgs)]
@@ -453,6 +457,17 @@ struct MeasureEnvelopeArgs {
     /// EVM chain ID.
     #[arg(long, default_value_t = 31337)]
     chain_id: u64,
+}
+
+#[cfg(feature = "reth")]
+#[derive(Debug, ClapArgs)]
+struct RethLiveSubmitEvidenceHashArgs {
+    /// Operator live-submit evidence JSON to hash.
+    #[arg(long)]
+    input: PathBuf,
+    /// Optional output JSON with source.evidence_records_hash filled.
+    #[arg(long)]
+    out: Option<PathBuf>,
 }
 
 #[derive(Debug, ClapArgs)]
@@ -2771,6 +2786,23 @@ const RETH_LIVE_PREPARE_PRIORITY_FEE_WEI: u128 = 2_000_000_000;
 struct RethLiveSubmitEvidenceInput {
     schema_version: u32,
     source: RethLiveSubmitSourceRecord,
+    #[serde(default)]
+    workload: Option<String>,
+    #[serde(default)]
+    users: Vec<HarnessUserManifest>,
+    #[serde(default)]
+    steps: Vec<StepMeasurement>,
+    #[serde(default)]
+    records: RethLiveSubmitEvidenceRecords,
+}
+
+#[cfg(feature = "reth")]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RethLiveSubmitEvidenceHashInput {
+    schema_version: u32,
+    #[serde(default)]
+    source: Option<serde_json::Value>,
     #[serde(default)]
     workload: Option<String>,
     #[serde(default)]
@@ -5471,7 +5503,63 @@ async fn verify_calibration_corpus(
 async fn measure_command(command: MeasureCommand) -> Result<(), Box<dyn std::error::Error>> {
     match command.kind {
         MeasureKind::EnvelopeSize(args) => measure_envelope_size(args).await,
+        #[cfg(feature = "reth")]
+        MeasureKind::RethLiveSubmitEvidenceHash(args) => {
+            measure_reth_live_submit_evidence_hash(args)
+        }
     }
+}
+
+#[cfg(feature = "reth")]
+fn measure_reth_live_submit_evidence_hash(
+    args: RethLiveSubmitEvidenceHashArgs,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut evidence_value: serde_json::Value = read_json(&args.input)?;
+    validate_reth_live_submit_record_arrays_against_artifact_schemas(
+        &args.input.display().to_string(),
+        &evidence_value,
+    )?;
+    let evidence: RethLiveSubmitEvidenceHashInput = serde_json::from_value(evidence_value.clone())?;
+    let RethLiveSubmitEvidenceHashInput {
+        schema_version,
+        source,
+        workload: _workload,
+        users,
+        steps,
+        records,
+    } = evidence;
+    if schema_version != 1 {
+        return Err(format!(
+            "reth live submit evidence schema_version must be 1, got {schema_version}"
+        )
+        .into());
+    }
+    if users.is_empty() {
+        return Err("reth live submit evidence hash requires at least one manifest user".into());
+    }
+    let records: LifecycleRecords = records.into();
+    let evidence_records_hash = reth_live_submit_evidence_records_hash(&users, &steps, &records);
+    if let Some(out) = args.out {
+        if source.is_none() {
+            return Err(
+                "reth live submit evidence hash --out requires a source object to patch".into(),
+            );
+        }
+        let source = evidence_value
+            .get_mut("source")
+            .and_then(serde_json::Value::as_object_mut)
+            .ok_or("reth live submit evidence source must be a JSON object")?;
+        source.insert(
+            "evidence_records_hash".into(),
+            serde_json::Value::String(evidence_records_hash.to_string()),
+        );
+        if let Some(parent) = out.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+            fs::create_dir_all(parent)?;
+        }
+        write_json(out, &evidence_value)?;
+    }
+    println!("{evidence_records_hash}");
+    Ok(())
 }
 
 async fn measure_envelope_size(
@@ -9609,6 +9697,60 @@ mod tests {
         .to_string();
         assert!(err.contains("records.events"));
         assert!(err.contains("event_kind"));
+    }
+
+    #[cfg(feature = "reth")]
+    #[test]
+    fn reth_live_submit_evidence_hash_command_patches_source_hash() {
+        let parsed = cli(&[
+            "measure",
+            "reth-live-submit-evidence-hash",
+            "--input",
+            "operator-evidence.json",
+            "--out",
+            "operator-evidence-patched.json",
+        ])
+        .unwrap();
+        match parsed.command {
+            Command::Measure(MeasureCommand {
+                kind: MeasureKind::RethLiveSubmitEvidenceHash(args),
+            }) => {
+                assert_eq!(args.input, PathBuf::from("operator-evidence.json"));
+                assert_eq!(
+                    args.out,
+                    Some(PathBuf::from("operator-evidence-patched.json"))
+                );
+            }
+            _ => panic!("expected reth live-submit evidence hash command"),
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("operator-evidence.json");
+        let output = dir.path().join("patched").join("operator-evidence.json");
+        let mut evidence = minimal_reth_live_submit_schema_value();
+        evidence["source"]["evidence_records_hash"] = B256::ZERO.to_string().into();
+        evidence["records"] = serde_json::json!({});
+        write_json(&input, &evidence).unwrap();
+
+        measure_reth_live_submit_evidence_hash(RethLiveSubmitEvidenceHashArgs {
+            input,
+            out: Some(output.clone()),
+        })
+        .unwrap();
+
+        let patched: serde_json::Value = read_json(&output).unwrap();
+        let patched_hash = patched["source"]["evidence_records_hash"]
+            .as_str()
+            .unwrap()
+            .parse::<B256>()
+            .unwrap();
+        assert_ne!(patched_hash, B256::ZERO);
+        let patched: RethLiveSubmitEvidenceInput = serde_json::from_value(patched).unwrap();
+        let records: LifecycleRecords = patched.records.into();
+        assert_eq!(
+            patched_hash,
+            reth_live_submit_evidence_records_hash(&patched.users, &patched.steps, &records)
+        );
     }
 
     #[cfg(feature = "reth")]

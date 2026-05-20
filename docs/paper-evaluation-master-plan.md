@@ -465,7 +465,10 @@ Implement and validate this package first:
     artifacts all validate. E10 and suite preset artifacts include the
     operator schema under
     `operator-input-schemas/`, an operator schema index, and the nested record
-    schemas required for preflight validation before execution.
+    schemas required for preflight validation before execution. The harness also
+    exposes `ghostpool-harness measure reth-live-submit-evidence-hash --input
+    <json> --out <patched-json>` so operators can compute the exact source
+    `evidence_records_hash` without reimplementing the artifact hash framing.
 11. Minimal artifact-mode, verifier-mode, and calibration-model ablations.
 
 This supports the paper claim that GhostPool preserves the required
