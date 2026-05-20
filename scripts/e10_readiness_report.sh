@@ -22,7 +22,10 @@ Options:
 The report does not fabricate evidence. It only checks local readiness for the
 real E10 workflow and points to scripts/e10_operator_run.sh for execution. The
 Reth DB value must be the MDBX database directory containing mdbx.dat, not the
-datadir root or the mdbx.dat file itself.
+datadir root or the mdbx.dat file itself. When that marker exists and the
+chain/range inputs are valid, the report also runs ghostpool-harness
+measure reth-db-check so marker-only or unreadable canonical-header databases
+remain blocked.
 USAGE
 }
 

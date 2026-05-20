@@ -41,7 +41,9 @@ requires the same real-environment variables as scripts/e10_operator_run.sh:
 Use --preflight-only --allow-missing-live-submit before the live-submit sidecar
 JSON exists. Use --prepare-only only when the Reth DB, witness RPC, signing
 scalar, and SP1 ELF are available and the operator intentionally wants to
-produce the header/prepare bundles before the live-submit import.
+produce the header/prepare bundles before the live-submit import. The readiness
+gate opens the configured Reth MDBX directory through the harness provider and
+requires canonical-header access; a readable mdbx.dat marker is not sufficient.
 Before long E10 execution, the script runs scripts/e10_operator_run.sh
 --preflight-only so malformed operator live-submit evidence fails before the
 header/prepare/proof path starts. After a complete run renders figures, the

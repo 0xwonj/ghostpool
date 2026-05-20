@@ -10,6 +10,7 @@ Usage:
 
 Required environment:
   GHOSTPOOL_RETH_DB                  Read-only Reth MDBX database directory containing mdbx.dat.
+                                      --preflight-only also opens it and checks canonical headers.
   GHOSTPOOL_WITNESS_RPC             JSON-RPC endpoint serving EIP-1898 eth_getProof.
   GHOSTPOOL_E10_SIGNING_SCALAR      Disposable secp256k1 scalar for prepare-only tx.
   GHOSTPOOL_SP1_ELF                 SP1 leaf ELF path, usually target/sp1/ghostpool-sp1-leaf.
