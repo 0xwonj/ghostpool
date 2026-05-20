@@ -233,6 +233,25 @@ if [[ "\${missing_inputs}" -ne 0 ]]; then
   exit 2
 fi
 
+placeholder_inputs=0
+placeholder_scan="\$(mktemp)"
+trap 'rm -f "\${placeholder_scan}"' EXIT
+for rel in source.json users.jsonl steps.jsonl events.jsonl txs.jsonl witnesses.jsonl replay-inputs.jsonl filtering.jsonl inclusion-candidates.jsonl inclusions.jsonl; do
+  if grep -n -E '<[^[:space:]>]+[^>]*>' "\${input_dir}/\${rel}" >"\${placeholder_scan}" 2>/dev/null; then
+    echo "placeholder values remain in E10 operator input: \${input_dir}/\${rel}" >&2
+    sed 's/^/  /' "\${placeholder_scan}" >&2
+    echo "  replace every template placeholder before packaging evidence" >&2
+    placeholder_inputs=1
+  fi
+done
+rm -f "\${placeholder_scan}"
+trap - EXIT
+
+if [[ "\${placeholder_inputs}" -ne 0 ]]; then
+  echo "templates are not evidence; see \${handoff_dir}/claim-boundary-checklist.md" >&2
+  exit 2
+fi
+
 tx_source_args=()
 if [[ -n "\${GHOSTPOOL_E10_TX_SOURCE:-}" ]]; then
   tx_source_args=(--tx-source "\${GHOSTPOOL_E10_TX_SOURCE}")
