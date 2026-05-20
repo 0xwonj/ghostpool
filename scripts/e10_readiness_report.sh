@@ -295,7 +295,11 @@ if [[ -z "${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE:-}" ]]; then
     add_check "GHOSTPOOL_LIVE_SUBMIT_EVIDENCE" "fail" "missing operator live-submit JSON required for final E10 admission"
   fi
 elif [[ ! -f "${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE}" || ! -r "${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE}" ]]; then
-  add_check "GHOSTPOOL_LIVE_SUBMIT_EVIDENCE" "fail" "operator live-submit JSON is not readable: ${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE}"
+  if [[ "${allow_missing_live_submit}" -eq 1 ]]; then
+    add_check "GHOSTPOOL_LIVE_SUBMIT_EVIDENCE" "warn" "operator live-submit JSON is not readable yet: ${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE}; header and prepare can run, but final suite cannot complete"
+  else
+    add_check "GHOSTPOOL_LIVE_SUBMIT_EVIDENCE" "fail" "operator live-submit JSON is not readable: ${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE}"
+  fi
 else
   add_check "GHOSTPOOL_LIVE_SUBMIT_EVIDENCE" "pass" "operator live-submit JSON is readable: ${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE}"
 fi

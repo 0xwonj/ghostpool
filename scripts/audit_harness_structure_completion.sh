@@ -164,6 +164,21 @@ check_file "figure_renderer" \
   "Harness must include the final figure renderer." \
   "scripts/render_paper_figures.py"
 
+if grep -q 'GHOSTPOOL_LIVE_SUBMIT_EVIDENCE=""' "scripts/final_paper_suite.sh" \
+  && grep -q 'not readable yet' "scripts/e10_readiness_report.sh"; then
+  add_check "e10_prepare_only_live_submit_boundary" \
+    "Prepare-only E10 execution must ignore future live-submit evidence paths instead of importing or failing on them." \
+    "scripts/final_paper_suite.sh" \
+    "pass" \
+    "prepare-only clears GHOSTPOOL_LIVE_SUBMIT_EVIDENCE and readiness allows future evidence paths only under --allow-missing-live-submit"
+else
+  add_check "e10_prepare_only_live_submit_boundary" \
+    "Prepare-only E10 execution must ignore future live-submit evidence paths instead of importing or failing on them." \
+    "scripts/final_paper_suite.sh" \
+    "fail" \
+    "prepare-only live-submit boundary is not visible in final_paper_suite.sh and e10_readiness_report.sh"
+fi
+
 if grep -q 'measure signing-scalar --check' "scripts/e10_readiness_report.sh" \
   && grep -q 'measure signing-scalar --check' "scripts/e10_operator_run.sh" \
   && grep -q 'measure signing-scalar --check' "scripts/e10_env_probe.sh"; then

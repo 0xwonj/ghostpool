@@ -225,20 +225,30 @@ scripts/e10_readiness_report.sh "${readiness_args[@]}"
 
 if [[ "${preflight_only}" -eq 1 ]]; then
   echo "running E10 operator preflight..."
-  GHOSTPOOL_E10_SUITE_ROOT="${suite_root}" \
-    scripts/e10_operator_run.sh --preflight-only
+  if [[ "${allow_missing_live_submit}" -eq 1 && ( -z "${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE:-}" || ! -r "${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE}" ) ]]; then
+    GHOSTPOOL_LIVE_SUBMIT_EVIDENCE="" \
+      GHOSTPOOL_E10_SUITE_ROOT="${suite_root}" \
+      scripts/e10_operator_run.sh --preflight-only
+  else
+    GHOSTPOOL_E10_SUITE_ROOT="${suite_root}" \
+      scripts/e10_operator_run.sh --preflight-only
+  fi
   echo "final suite preflight report: ${readiness_out}"
   exit 0
 fi
 
 if [[ "${prepare_only}" -eq 1 ]]; then
   echo "running E10 operator preflight..."
+  # Prepare-only deliberately skips live-submit import even if env.template
+  # predeclares the future patched evidence path.
   GHOSTPOOL_E10_ROOT="${suite_root}" \
     GHOSTPOOL_E10_SUITE_ROOT="" \
+    GHOSTPOOL_LIVE_SUBMIT_EVIDENCE="" \
     scripts/e10_operator_run.sh --preflight-only
   echo "running E10 header/SP1 prepare path without final aggregation..."
   GHOSTPOOL_E10_ROOT="${suite_root}" \
     GHOSTPOOL_E10_SUITE_ROOT="" \
+    GHOSTPOOL_LIVE_SUBMIT_EVIDENCE="" \
     scripts/e10_operator_run.sh
   echo "E10 prepare-only outputs written under: ${suite_root}"
   echo "Final aggregation is intentionally skipped until live-submit evidence exists."

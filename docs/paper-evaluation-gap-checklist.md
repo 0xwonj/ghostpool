@@ -661,7 +661,11 @@ that must stay outside final paper claims until the matching evidence exists.
   inputs exist, runs the fail-closed strict aggregate, and renders paper figures
   only after the complete E1-E10 aggregate passes. Its `--preflight-only` and
   `--prepare-only` modes are partial workflow aids; neither mode completes the
-  paper result suite. The final launcher also runs
+  paper result suite. `--prepare-only` clears any predeclared future
+  `GHOSTPOOL_LIVE_SUBMIT_EVIDENCE` path so it can write canonical-header and
+  SP1 prepare evidence without importing live-submit records or failing only
+  because the patched live-submit file has not been produced yet. The final
+  launcher also runs
   `scripts/audit_paper_goal_completion.sh` after figure rendering. That audit
   writes a prompt-to-artifact checklist and fails unless E10 readiness, final
   strict E1-E10 admission, and figure rendering are all satisfied.

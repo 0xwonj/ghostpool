@@ -181,8 +181,10 @@ paper-evaluation flow:
   rejects non-MDBX paths such as `/tmp`, then opens the Reth DB through
   `ghostpool-harness measure reth-db-check` to verify canonical-header access
   before SP1 prepare work starts. Its `--prepare-only` mode is explicitly
-  partial: it may write Reth header and SP1 prepare bundles into the suite root,
-  but it skips final aggregation until live-submit evidence is available.
+  partial: it clears any predeclared future `GHOSTPOOL_LIVE_SUBMIT_EVIDENCE`
+  path, may write Reth header and SP1 prepare bundles into the suite root, and
+  skips live-submit import plus final aggregation until live-submit evidence is
+  available.
 - `scripts/audit_paper_goal_completion.sh` is the machine-readable full-goal
   completion audit. It maps the objective to concrete artifacts and fails
   unless the master plan, harness-structure audit script, harness scripts,
