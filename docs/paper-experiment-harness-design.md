@@ -398,12 +398,14 @@ Supported calibrated verifier models:
 | --- | --- | --- |
 | `logical-delay` | Draw latency samples from a real verifier calibration artifact and inject wall-clock verifier delay. | Optional wall-clock sanity check. |
 | `modeled-queue` | Draw latency samples from a real verifier calibration artifact and emit deterministic queue snapshots without sleeping. | Primary queueing and backlog model for large 10k/100k runs. |
-| `proof-corpus-replay` | For each synthetic admission, verify one proof from a fixed real proof corpus using round-robin or seeded-random sampling. | 1k real-verification anchor using real verifier work. |
+| `proof-corpus-replay` | For each synthetic admission, verify one sampled proof from a fixed real proof corpus using round-robin or seeded-random sampling. | 1k verifier-cost anchor using real verifier work; not a claim that each generated workload envelope has a matching real proof. |
 
 `proof-corpus-replay` must still be labeled `calibrated` unless every replayed
 proof is generated for, and cryptographically bound to, the corresponding
 synthetic envelope. The manifest must record corpus size, corpus hash, sampling
-policy, verifier backend, proof backend, and binding status.
+policy, verifier backend, proof backend, and binding status. Queue artifacts
+must also label whether queue timings are `measured-wall-clock` or
+`modeled-queue`.
 
 The measured output must keep real, calibrated, and fixture numbers separate.
 No headline result should mix them without a decomposition.

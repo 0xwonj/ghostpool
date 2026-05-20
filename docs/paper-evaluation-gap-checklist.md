@@ -504,7 +504,7 @@ Status: live implementation checklist for `ghostpool-harness` against
   configured estimates, measured saturation ratios, process RSS samples,
   resource summaries, throughput windows, and per-stage latency histograms.
 - Full E5 calibrated mempool-scale evidence with arrival-rate matrices and a
-  real-verification anchor. The current E4/E5 presets now emit 1k/10k/100k
+  proof-corpus verifier-cost anchor. The current E4/E5 presets now emit 1k/10k/100k
   below/near/above arrival-rate matrices. E5 emits the full 1k/10k/100k
   `modeled-queue` pool/arrival/1/2/4/8-worker matrix plus a 1k-only
   `proof-corpus-replay` anchor matrix. Suite aggregation now refuses to count

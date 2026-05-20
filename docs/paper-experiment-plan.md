@@ -133,7 +133,7 @@ The default large-scale mempool experiment should use `verifier_mode =
 calibrated` with a `modeled-queue` calibration model first. It models queueing
 and backpressure from real verifier latency samples without requiring 100k real
 proofs or injecting wall-clock sleeps. Proof-corpus replay is a smaller
-real-verification anchor, not a separate top-level paper mode.
+verifier-cost anchor, not a separate top-level paper mode.
 
 Recommended calibrated verifier models:
 
@@ -141,7 +141,7 @@ Recommended calibrated verifier models:
 | --- | --- | --- |
 | `logical-delay` | Draws from measured verifier latency distribution and injects wall-clock verifier delay. | Optional sanity check for wall-clock harness behavior. |
 | `modeled-queue` | Draws from measured verifier latency distribution and emits deterministic queue snapshots without sleeping. | Primary queueing and backlog model under measured verifier latency. |
-| `proof-corpus-replay` | Replays real verification work over a fixed corpus of 100 to 1000 real proofs while admitting synthetic unique envelopes. | 1k real-verification anchor, not 10k/100k real-bound proof admission. |
+| `proof-corpus-replay` | Replays real verification work over a fixed corpus of 100 to 1000 real proofs while admitting synthetic unique envelopes. | 1k verifier-cost anchor, not a claim that every generated workload envelope has a matching real proof. |
 
 `proof-corpus-replay` is useful when CPU contention and verifier worker
 saturation matter. It must record corpus size, corpus hash, sampling policy,

@@ -10,6 +10,13 @@
       "minimum": 0,
       "type": "integer"
     },
+    "evidence_kind": {
+      "enum": [
+        "measured-wall-clock",
+        "modeled-queue"
+      ],
+      "type": "string"
+    },
     "privacy_class": {
       "const": "stream-metrics",
       "type": "string"
@@ -37,6 +44,7 @@
   },
   "required": [
     "privacy_class",
+    "evidence_kind",
     "block_number",
     "sequence",
     "workers",

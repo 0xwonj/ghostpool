@@ -159,6 +159,8 @@ impl ProofCorpusReplayController {
 /// Cumulative measured verifier-worker queue state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VerifierQueueSnapshot {
+    /// Queue evidence kind: measured wall-clock evidence or deterministic model.
+    pub evidence_kind: String,
     /// Configured verifier worker permits.
     pub workers: usize,
     /// Verification requests submitted to the queue.
@@ -268,6 +270,7 @@ impl VerifierQueueMonitor {
     /// Snapshot cumulative queue state.
     pub fn snapshot(&self) -> VerifierQueueSnapshot {
         VerifierQueueSnapshot {
+            evidence_kind: "measured-wall-clock".into(),
             workers: self.inner.workers,
             submitted: self.inner.submitted.load(Ordering::Acquire),
             completed: self.inner.completed.load(Ordering::Acquire),

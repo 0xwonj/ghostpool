@@ -157,7 +157,10 @@
     "zk_evidence_label": {
       "enum": [
         "fixture-or-reference-only",
-        "calibrated-from-real-artifact",
+        "calibrated-verifier-logical-delay",
+        "calibrated-verifier-modeled-queue",
+        "calibrated-verifier-proof-corpus-replay",
+        "calibrated-prover-from-real-artifact",
         "insecure-native",
         "sp1-compressed"
       ],

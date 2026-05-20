@@ -45,6 +45,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "evidence_kind": {
+          "enum": [
+            "measured-wall-clock",
+            "modeled-queue"
+          ],
+          "type": "string"
+        },
         "last_queue_wait_ns": {
           "minimum": 0,
           "type": "integer"
@@ -83,6 +90,7 @@
         }
       },
       "required": [
+        "evidence_kind",
         "workers",
         "submitted",
         "completed",

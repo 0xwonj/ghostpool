@@ -2,5 +2,5 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GhostPool harness plots/queue-timeseries.csv",
   "type": "string",
-  "x-csv-header": "block_number,scheduled_count,prepared_count,submitted_count,included_count,verified_pool_size,candidate_count,verify_workers,configured_verifier_queue_depth_estimate,configured_worker_saturation_estimate,measured_verifier_submitted,measured_verifier_completed,measured_verifier_queued_current,measured_verifier_active_current,measured_verifier_queue_depth_max,measured_verifier_active_workers_max,measured_verifier_worker_saturation_max,measured_verifier_queue_wait_ns_total,measured_verifier_service_ns_total"
+  "x-csv-header": "block_number,scheduled_count,prepared_count,submitted_count,included_count,verified_pool_size,candidate_count,verify_workers,verifier_queue_evidence_kind,configured_verifier_queue_depth_estimate,configured_worker_saturation_estimate,verifier_queue_submitted,verifier_queue_completed,verifier_queue_queued_current,verifier_queue_active_current,verifier_queue_depth_max,verifier_active_workers_max,verifier_worker_saturation_max,verifier_queue_wait_ns_total,verifier_service_ns_total"
 }

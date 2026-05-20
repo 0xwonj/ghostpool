@@ -465,8 +465,9 @@ Allowed claims, if validation passes:
 - real prover and verifier micro-cost distributions for measured backends;
 - calibrated large-scale mempool behavior using `modeled-queue` evidence
   derived from real verifier calibration samples;
-- 1k real-verification anchor behavior using `proof-corpus-replay`, with
-  explicit corpus size, sampling, and binding metadata;
+- 1k verifier-cost anchor behavior using `proof-corpus-replay`, with explicit
+  corpus size, sampling, and binding metadata, without claiming that each
+  generated workload envelope has a matching real proof;
 - local synthetic end-to-end prepare, submit, include, and confirmation timing;
 - adversarial workload rejection behavior under the implemented local stream;
 - confirmed-nullifier retention and synthetic reorg rollback behavior under the

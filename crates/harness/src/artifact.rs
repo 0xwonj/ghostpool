@@ -132,6 +132,7 @@ const CALIBRATION_MODES: &[&str] = &["fixture", "real"];
 #[cfg(test)]
 const CALIBRATION_BACKENDS: &[&str] = &["insecure-native", "sp1-compressed"];
 const CALIBRATION_MODELS: &[&str] = &["logical-delay", "modeled-queue", "proof-corpus-replay"];
+const VERIFIER_QUEUE_EVIDENCE_KINDS: &[&str] = &["measured-wall-clock", "modeled-queue"];
 const PROOF_CORPUS_BINDINGS: &[&str] = &["manifest-hash+public-input-hash"];
 const CHAIN_BACKEND_LABELS: &[&str] = &["local-synthetic", "recorded", "json-rpc", "reth"];
 const PROOF_BACKEND_LABELS: &[&str] = &["insecure-native", "sp1-compressed"];
@@ -197,7 +198,10 @@ const LOCAL_SYNTHETIC_PROJECTION_LABELS: &[&str] = &[
 #[cfg(test)]
 const ZK_EVIDENCE_LABELS: &[&str] = &[
     "fixture-or-reference-only",
-    "calibrated-from-real-artifact",
+    "calibrated-verifier-logical-delay",
+    "calibrated-verifier-modeled-queue",
+    "calibrated-verifier-proof-corpus-replay",
+    "calibrated-prover-from-real-artifact",
     "insecure-native",
     "sp1-compressed",
 ];
@@ -1556,16 +1560,18 @@ pub struct PoolMetricsRecord {
     pub expired_count: usize,
     /// Replacement count in this slot.
     pub replacement_count: usize,
-    /// Measured verifier-worker queue snapshot after this block.
+    /// Verifier-worker queue snapshot after this block.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verifier_queue: Option<VerifierQueueSnapshot>,
 }
 
-/// Per-verification measured queue record.
+/// Per-verification queue evidence record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VerifierQueueRecord {
     /// Artifact privacy class.
     pub privacy_class: String,
+    /// Queue evidence kind: measured wall-clock evidence or deterministic model.
+    pub evidence_kind: String,
     /// Synthetic block number attributed by the harness scenario.
     pub block_number: u64,
     /// Monotonic verification sequence number within this run.
@@ -1586,6 +1592,7 @@ impl VerifierQueueRecord {
     fn from_measurement(block_number: u64, measurement: VerifierQueueMeasurement) -> Self {
         Self {
             privacy_class: "stream-metrics".into(),
+            evidence_kind: "measured-wall-clock".into(),
             block_number,
             sequence: measurement.sequence,
             workers: measurement.workers,
@@ -2390,40 +2397,49 @@ pub fn build_metrics(
         .filter_map(|record| record.verifier_queue.as_ref())
         .collect::<Vec<_>>();
     if !verifier_queue_snapshots.is_empty() {
-        push_numeric_summary(
+        let queue_dimensions = verifier_queue_metric_dimensions(
+            verifier_queue_snapshots
+                .first()
+                .map(|snapshot| snapshot.evidence_kind.as_str())
+                .unwrap_or("unknown"),
+        );
+        push_numeric_summary_with_dimensions(
             &mut metrics,
             &run.run_id,
-            "measured_verifier_queue_depth",
+            "verifier_queue_depth",
             "tx",
             verifier_queue_snapshots
                 .iter()
                 .map(|snapshot| snapshot.max_queued as f64)
                 .collect(),
+            queue_dimensions.clone(),
         );
-        push_numeric_summary(
+        push_numeric_summary_with_dimensions(
             &mut metrics,
             &run.run_id,
-            "measured_verifier_active_workers",
+            "verifier_active_workers",
             "workers",
             verifier_queue_snapshots
                 .iter()
                 .map(|snapshot| snapshot.max_active as f64)
                 .collect(),
+            queue_dimensions.clone(),
         );
-        push_numeric_summary(
+        push_numeric_summary_with_dimensions(
             &mut metrics,
             &run.run_id,
-            "measured_verifier_worker_saturation",
+            "verifier_worker_saturation",
             "ratio",
             verifier_queue_snapshots
                 .iter()
                 .map(|snapshot| verifier_worker_saturation(snapshot))
                 .collect(),
+            queue_dimensions.clone(),
         );
-        push_numeric_summary(
+        push_numeric_summary_with_dimensions(
             &mut metrics,
             &run.run_id,
-            "measured_verifier_queue_wait",
+            "verifier_queue_wait",
             "ns",
             if records.verifier_queue.is_empty() {
                 verifier_queue_snapshots
@@ -2437,11 +2453,12 @@ pub fn build_metrics(
                     .map(|record| record.queue_wait_ns as f64)
                     .collect()
             },
+            queue_dimensions.clone(),
         );
-        push_numeric_summary(
+        push_numeric_summary_with_dimensions(
             &mut metrics,
             &run.run_id,
-            "measured_verifier_service_time",
+            "verifier_service_time",
             "ns",
             if records.verifier_queue.is_empty() {
                 verifier_queue_snapshots
@@ -2455,26 +2472,33 @@ pub fn build_metrics(
                     .map(|record| record.service_ns as f64)
                     .collect()
             },
+            queue_dimensions.clone(),
         );
-        push_count_metric(
-            &mut metrics,
-            &run.run_id,
-            "measured_verifier_queue_measurements",
-            records.verifier_queue.len(),
-        );
+        metrics.push(MetricRecord {
+            privacy_class: "aggregate".into(),
+            run_id: run.run_id.clone(),
+            name: "verifier_queue_measurements".into(),
+            unit: "count".into(),
+            value: records.verifier_queue.len() as f64,
+            dimensions: BTreeMap::new(),
+        });
         if let Some(last) = verifier_queue_snapshots.last() {
-            push_count_metric(
-                &mut metrics,
-                &run.run_id,
-                "measured_verifier_submitted_final",
-                last.submitted as usize,
-            );
-            push_count_metric(
-                &mut metrics,
-                &run.run_id,
-                "measured_verifier_completed_final",
-                last.completed as usize,
-            );
+            metrics.push(MetricRecord {
+                privacy_class: "aggregate".into(),
+                run_id: run.run_id.clone(),
+                name: "verifier_submitted_final".into(),
+                unit: "count".into(),
+                value: last.submitted as f64,
+                dimensions: BTreeMap::new(),
+            });
+            metrics.push(MetricRecord {
+                privacy_class: "aggregate".into(),
+                run_id: run.run_id.clone(),
+                name: "verifier_completed_final".into(),
+                unit: "count".into(),
+                value: last.completed as f64,
+                dimensions: BTreeMap::new(),
+            });
         }
     }
     push_numeric_summary(
@@ -2647,6 +2671,10 @@ fn push_numeric_summary_with_dimensions(
     }
 }
 
+fn verifier_queue_metric_dimensions(evidence_kind: &str) -> BTreeMap<String, String> {
+    BTreeMap::from([("queue_evidence_kind".into(), evidence_kind.into())])
+}
+
 /// Build structured paper claims from normalized run labels and records.
 pub fn structured_claims(run: &HarnessRunDescriptor, records: &LifecycleRecords) -> PaperClaims {
     let prepared = prepared_ok_count(records) > 0;
@@ -2704,6 +2732,14 @@ pub fn structured_claims(run: &HarnessRunDescriptor, records: &LifecycleRecords)
                 .into(),
         );
     }
+    if run.calibration_model.as_deref() == Some("proof-corpus-replay") {
+        unsupported_claims
+            .push("per-transaction matching proof verification for generated workload".into());
+        limitations.push(
+            "proof-corpus-replay verifies sampled manifest-bound corpus proofs to anchor verifier cost; generated workload envelopes are not claimed to carry matching real proofs"
+                .into(),
+        );
+    }
     if local_projection == "nonce-only" {
         limitations
             .push("nonce-only projection is not full EVM execution or gas accounting".into());
@@ -2744,13 +2780,27 @@ pub fn structured_claims(run: &HarnessRunDescriptor, records: &LifecycleRecords)
             }
             ChainBackendKind::Reth => "reth-anchor".into(),
         },
-        zk_evidence_label: match run.prover_mode.as_str() {
-            "real" => run.proof_backend.clone(),
-            "calibrated" => "calibrated-from-real-artifact".into(),
-            _ => "fixture-or-reference-only".into(),
-        },
+        zk_evidence_label: zk_evidence_label(run),
         unsupported_claims,
         limitations,
+    }
+}
+
+fn zk_evidence_label(run: &HarnessRunDescriptor) -> String {
+    match run.prover_mode.as_str() {
+        "real" => return run.proof_backend.clone(),
+        "calibrated" => return "calibrated-prover-from-real-artifact".into(),
+        _ => {}
+    }
+    match run.verifier_mode.as_str() {
+        "real" => run.proof_backend.clone(),
+        "calibrated" => match run.calibration_model.as_deref() {
+            Some("logical-delay") => "calibrated-verifier-logical-delay".into(),
+            Some("modeled-queue") => "calibrated-verifier-modeled-queue".into(),
+            Some("proof-corpus-replay") => "calibrated-verifier-proof-corpus-replay".into(),
+            _ => "calibrated-prover-from-real-artifact".into(),
+        },
+        _ => "fixture-or-reference-only".into(),
     }
 }
 
@@ -4060,6 +4110,12 @@ fn artifact_consistency_violations(
 
     let mut verifier_queue_sequences = HashSet::new();
     for queue in &records.verifier_queue {
+        if !VERIFIER_QUEUE_EVIDENCE_KINDS.contains(&queue.evidence_kind.as_str()) {
+            violations.push(format!(
+                "verifier queue measurement {} has unknown evidence_kind {}",
+                queue.sequence, queue.evidence_kind
+            ));
+        }
         if !pool_metrics_by_number.contains_key(&queue.block_number) {
             violations.push(format!(
                 "verifier queue measurement {} references block {} with no pool_metrics record",
@@ -4091,7 +4147,7 @@ fn artifact_consistency_violations(
             ));
         }
     }
-    validate_verifier_queue_consistency(records, &mut violations);
+    validate_verifier_queue_consistency(run, records, &mut violations);
 
     violations
 }
@@ -4192,7 +4248,11 @@ fn validate_manifest_users(
     }
 }
 
-fn validate_verifier_queue_consistency(records: &LifecycleRecords, violations: &mut Vec<String>) {
+fn validate_verifier_queue_consistency(
+    run: &HarnessRunDescriptor,
+    records: &LifecycleRecords,
+    violations: &mut Vec<String>,
+) {
     let snapshots = records
         .pool_metrics
         .iter()
@@ -4206,8 +4266,21 @@ fn validate_verifier_queue_consistency(records: &LifecycleRecords, violations: &
         }
         return;
     };
+    let expected_evidence_kind = verifier_queue_evidence_kind_for_run(run);
 
     for snapshot in &snapshots {
+        if !VERIFIER_QUEUE_EVIDENCE_KINDS.contains(&snapshot.evidence_kind.as_str()) {
+            violations.push(format!(
+                "verifier queue snapshot has unknown evidence_kind {}",
+                snapshot.evidence_kind
+            ));
+        }
+        if snapshot.evidence_kind != expected_evidence_kind {
+            violations.push(format!(
+                "verifier queue snapshot evidence_kind {} does not match run evidence kind {}",
+                snapshot.evidence_kind, expected_evidence_kind
+            ));
+        }
         if snapshot.workers == 0 {
             violations.push("verifier queue snapshot has zero workers".into());
         }
@@ -4364,12 +4437,31 @@ fn validate_verifier_queue_consistency(records: &LifecycleRecords, violations: &
     }
 
     for record in &records.verifier_queue {
+        if record.evidence_kind != final_snapshot.evidence_kind {
+            violations.push(format!(
+                "verifier queue measurement {} evidence_kind {} does not match final snapshot evidence_kind {}",
+                record.sequence, record.evidence_kind, final_snapshot.evidence_kind
+            ));
+        }
+        if record.evidence_kind != expected_evidence_kind {
+            violations.push(format!(
+                "verifier queue measurement {} evidence_kind {} does not match run evidence kind {}",
+                record.sequence, record.evidence_kind, expected_evidence_kind
+            ));
+        }
         if record.workers != final_snapshot.workers {
             violations.push(format!(
                 "verifier queue measurement {} workers {} does not match final snapshot workers {}",
                 record.sequence, record.workers, final_snapshot.workers
             ));
         }
+    }
+}
+
+fn verifier_queue_evidence_kind_for_run(run: &HarnessRunDescriptor) -> &'static str {
+    match run.calibration_model.as_deref() {
+        Some("modeled-queue") => "modeled-queue",
+        _ => "measured-wall-clock",
     }
 }
 
@@ -5450,12 +5542,9 @@ fn expected_count_metrics(
         .filter_map(|record| record.verifier_queue.as_ref())
         .collect::<Vec<_>>();
     if let Some(last) = verifier_queue_snapshots.last() {
-        expected.insert(
-            "measured_verifier_queue_measurements",
-            records.verifier_queue.len(),
-        );
-        expected.insert("measured_verifier_submitted_final", last.submitted as usize);
-        expected.insert("measured_verifier_completed_final", last.completed as usize);
+        expected.insert("verifier_queue_measurements", records.verifier_queue.len());
+        expected.insert("verifier_submitted_final", last.submitted as usize);
+        expected.insert("verifier_completed_final", last.completed as usize);
     }
 
     expected
@@ -5661,6 +5750,7 @@ fn deterministic_replay_hash(records: &LifecycleRecords) -> B256 {
         "inclusions": records.inclusions,
         "filtering": records.filtering,
         "pool_metrics": records.pool_metrics,
+        "verifier_queue": records.verifier_queue,
     });
     let bytes = serde_json::to_vec(&value).unwrap_or_default();
     keccak256(bytes)
@@ -5813,6 +5903,7 @@ const POOL_METRICS_REQUIRED: &[&str] = &[
 ];
 const VERIFIER_QUEUE_REQUIRED: &[&str] = &[
     "privacy_class",
+    "evidence_kind",
     "block_number",
     "sequence",
     "workers",
@@ -5995,7 +6086,7 @@ const CALIBRATION_PROOF_CORPUS_SCENARIOS: &[&str] = &["prover-calibration", "ver
 const PLOT_COUNTS_HEADER: &str = "name,value";
 const PLOT_POOL_TIMESERIES_HEADER: &str = "block_number,verified_count,candidate_count,submitted_count,included_count,confirmed_count,rejected_count,expired_count,replacement_count";
 const PLOT_THROUGHPUT_HEADER: &str = "block_number,submitted_count,included_count,confirmed_count,block_time_ms,submitted_tps,included_tps";
-const PLOT_QUEUE_TIMESERIES_HEADER: &str = "block_number,scheduled_count,prepared_count,submitted_count,included_count,verified_pool_size,candidate_count,verify_workers,configured_verifier_queue_depth_estimate,configured_worker_saturation_estimate,measured_verifier_submitted,measured_verifier_completed,measured_verifier_queued_current,measured_verifier_active_current,measured_verifier_queue_depth_max,measured_verifier_active_workers_max,measured_verifier_worker_saturation_max,measured_verifier_queue_wait_ns_total,measured_verifier_service_ns_total";
+const PLOT_QUEUE_TIMESERIES_HEADER: &str = "block_number,scheduled_count,prepared_count,submitted_count,included_count,verified_pool_size,candidate_count,verify_workers,verifier_queue_evidence_kind,configured_verifier_queue_depth_estimate,configured_worker_saturation_estimate,verifier_queue_submitted,verifier_queue_completed,verifier_queue_queued_current,verifier_queue_active_current,verifier_queue_depth_max,verifier_active_workers_max,verifier_worker_saturation_max,verifier_queue_wait_ns_total,verifier_service_ns_total";
 const PLOT_THROUGHPUT_WINDOWS_HEADER: &str = "window_label,start_block,end_block,block_count,duration_ms,submitted_count,included_count,confirmed_count,submitted_tps,included_tps,confirmed_tps";
 const PLOT_LATENCY_SUMMARY_HEADER: &str = "name,unit,count,min,p50,p90,p95,p99,max,mean,stddev";
 const PLOT_STAGE_LATENCY_HISTOGRAM_HEADER: &str = "stage,bucket_lower_ns,bucket_upper_ns,count";
@@ -7212,6 +7303,7 @@ const QUEUE_TIMESERIES_CSV_KINDS: &[CsvCellKind] = &[
     CsvCellKind::UnsignedInteger,
     CsvCellKind::UnsignedInteger,
     CsvCellKind::UnsignedInteger,
+    CsvCellKind::String,
     CsvCellKind::UnsignedInteger,
     CsvCellKind::Number,
     CsvCellKind::UnsignedInteger,
@@ -8494,6 +8586,10 @@ fn schema_properties(path: &str) -> Option<serde_json::Value> {
                 "properties": {
                     "active_current": integer(),
                     "completed": integer(),
+                    "evidence_kind": {
+                        "enum": VERIFIER_QUEUE_EVIDENCE_KINDS,
+                        "type": "string"
+                    },
                     "last_queue_wait_ns": integer(),
                     "last_service_ns": integer(),
                     "max_active": integer(),
@@ -8505,6 +8601,7 @@ fn schema_properties(path: &str) -> Option<serde_json::Value> {
                     "workers": integer()
                 },
                 "required": [
+                    "evidence_kind",
                     "workers",
                     "submitted",
                     "completed",
@@ -8524,6 +8621,10 @@ fn schema_properties(path: &str) -> Option<serde_json::Value> {
         "evidence/verifier_queue.jsonl" => Some(serde_json::json!({
             "active_at_start": integer(),
             "block_number": integer(),
+            "evidence_kind": {
+                "enum": VERIFIER_QUEUE_EVIDENCE_KINDS,
+                "type": "string"
+            },
             "privacy_class": { "const": "stream-metrics", "type": "string" },
             "queue_wait_ns": integer(),
             "queued_at_arrival": integer(),
@@ -8883,7 +8984,7 @@ fn write_queue_timeseries_plot_to(
         let queue = pool.and_then(|record| record.verifier_queue.as_ref());
         writeln!(
             file,
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             block.block_number,
             block.scheduled_count,
             block.prepared_count,
@@ -8894,6 +8995,11 @@ fn write_queue_timeseries_plot_to(
             pool.map(|record| record.candidate_count)
                 .unwrap_or(block.candidate_count),
             workers,
+            csv_escape(
+                queue
+                    .map(|snapshot| snapshot.evidence_kind.as_str())
+                    .unwrap_or("none")
+            ),
             queue_depth,
             saturation,
             queue.map(|snapshot| snapshot.submitted).unwrap_or_default(),
@@ -9455,10 +9561,18 @@ fn observed_claims(run: &HarnessRunDescriptor, records: &LifecycleRecords) -> Ve
         },
         ClaimBoundary {
             claim: "Proof evidence".into(),
-            evidence_label: run.proof_backend.clone(),
-            limitation:
-                "insecure-native and SP1 compressed modes are not admission-grade custom-circuit ZK evidence"
-                    .into(),
+            evidence_label: zk_evidence_label(run),
+            limitation: match run.calibration_model.as_deref() {
+                Some("modeled-queue") => {
+                    "modeled-queue is deterministic calibrated verifier-pressure evidence, not wall-clock verifier timing".into()
+                }
+                Some("proof-corpus-replay") => {
+                    "proof-corpus-replay anchors verifier cost with sampled manifest-bound corpus proofs, not per-workload matching proofs".into()
+                }
+                _ => {
+                    "insecure-native and SP1 compressed modes are not admission-grade custom-circuit ZK evidence".into()
+                }
+            },
         },
     ]
 }
@@ -9819,6 +9933,7 @@ mod tests {
             expired_count: 0,
             replacement_count: 0,
             verifier_queue: Some(VerifierQueueSnapshot {
+                evidence_kind: "measured-wall-clock".into(),
                 workers: 1,
                 submitted: 2,
                 completed: 2,
@@ -9834,6 +9949,7 @@ mod tests {
         });
         records.verifier_queue.push(VerifierQueueRecord {
             privacy_class: "stream-metrics".into(),
+            evidence_kind: "measured-wall-clock".into(),
             block_number: 1,
             sequence: 0,
             workers: 1,
@@ -9844,6 +9960,7 @@ mod tests {
         });
         records.verifier_queue.push(VerifierQueueRecord {
             privacy_class: "stream-metrics".into(),
+            evidence_kind: "measured-wall-clock".into(),
             block_number: 1,
             sequence: 1,
             workers: 1,
@@ -9865,26 +9982,41 @@ mod tests {
             metric.name == "configured_worker_saturation_estimate_max" && metric.value == 1.0
         }));
         assert!(metrics.iter().any(|metric| {
-            metric.name == "measured_verifier_queue_depth_max" && metric.value == 1.0
+            metric.name == "verifier_queue_depth_max"
+                && metric.value == 1.0
+                && metric
+                    .dimensions
+                    .get("queue_evidence_kind")
+                    .is_some_and(|kind| kind == "measured-wall-clock")
         }));
         assert!(metrics.iter().any(|metric| {
-            metric.name == "measured_verifier_worker_saturation_max" && metric.value == 1.0
+            metric.name == "verifier_worker_saturation_max" && metric.value == 1.0
         }));
-        assert!(metrics.iter().any(|metric| {
-            metric.name == "measured_verifier_completed_final" && metric.value == 2.0
-        }));
-        assert!(metrics.iter().any(|metric| {
-            metric.name == "measured_verifier_queue_wait_count" && metric.value == 2.0
-        }));
-        assert!(metrics.iter().any(|metric| {
-            metric.name == "measured_verifier_queue_wait_max" && metric.value == 30.0
-        }));
-        assert!(metrics.iter().any(|metric| {
-            metric.name == "measured_verifier_service_time_count" && metric.value == 2.0
-        }));
-        assert!(metrics.iter().any(|metric| {
-            metric.name == "measured_verifier_queue_measurements" && metric.value == 2.0
-        }));
+        assert!(
+            metrics
+                .iter()
+                .any(|metric| { metric.name == "verifier_completed_final" && metric.value == 2.0 })
+        );
+        assert!(
+            metrics.iter().any(|metric| {
+                metric.name == "verifier_queue_wait_count" && metric.value == 2.0
+            })
+        );
+        assert!(
+            metrics
+                .iter()
+                .any(|metric| { metric.name == "verifier_queue_wait_max" && metric.value == 30.0 })
+        );
+        assert!(
+            metrics.iter().any(|metric| {
+                metric.name == "verifier_service_time_count" && metric.value == 2.0
+            })
+        );
+        assert!(
+            metrics.iter().any(|metric| {
+                metric.name == "verifier_queue_measurements" && metric.value == 2.0
+            })
+        );
         assert!(metrics.iter().any(|metric| {
             metric.name == "stage_latency_count"
                 && metric
@@ -11961,6 +12093,7 @@ mod tests {
             expired_count: 0,
             replacement_count: 0,
             verifier_queue: Some(VerifierQueueSnapshot {
+                evidence_kind: "measured-wall-clock".into(),
                 workers: 1,
                 submitted: 2,
                 completed: 2,
@@ -11976,6 +12109,7 @@ mod tests {
         });
         records.verifier_queue.push(VerifierQueueRecord {
             privacy_class: "stream-metrics".into(),
+            evidence_kind: "measured-wall-clock".into(),
             block_number: 6,
             sequence: 0,
             workers: 1,
@@ -11986,6 +12120,7 @@ mod tests {
         });
         records.verifier_queue.push(VerifierQueueRecord {
             privacy_class: "stream-metrics".into(),
+            evidence_kind: "measured-wall-clock".into(),
             block_number: 6,
             sequence: 1,
             workers: 1,
@@ -12542,7 +12677,7 @@ mod tests {
         let pool_metrics_schema = checked_in_schema_document(pool_metrics_contract).unwrap();
         assert_eq!(
             pool_metrics_schema["properties"]["verifier_queue"]["required"][0],
-            "workers"
+            "evidence_kind"
         );
 
         let workload_events_contract = ARTIFACT_CONTRACTS
@@ -12620,6 +12755,10 @@ mod tests {
         assert_eq!(
             verifier_queue_schema["properties"]["queue_wait_ns"]["minimum"],
             0
+        );
+        assert_eq!(
+            verifier_queue_schema["properties"]["evidence_kind"]["enum"],
+            serde_json::json!(VERIFIER_QUEUE_EVIDENCE_KINDS)
         );
 
         let scheduler_contract = ARTIFACT_CONTRACTS

@@ -145,6 +145,12 @@ labels remain separately recorded. `claims.zk_evidence_label` is also a closed
 vocabulary, and the full `claims.json` object must match the structured claims
 derived from the manifest and lifecycle evidence. Unsupported-claim and
 limitation entries must be nonempty.
+Verifier queue evidence carries a closed `evidence_kind` label. Real monitored
+queue rows use `measured-wall-clock`; deterministic modeled-queue rows use
+`modeled-queue`. Figure input bundles also repeat prover/verifier mode,
+calibration model, proof-corpus hash/binding, and chain/ZK evidence labels so a
+plot-ready CSV cannot silently mix fixture, calibrated, modeled, replay, and
+real evidence classes.
 The validation report is also closed over the artifact registry and gate
 vocabulary. `validation.json` must contain one file-validation row per checked
 artifact contract, use known path/schema/privacy-class/status labels, and carry

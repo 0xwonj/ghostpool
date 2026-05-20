@@ -5713,6 +5713,7 @@ fn attach_modeled_verifier_queue_evidence(
         jobs.push(ModeledQueueJob {
             record: VerifierQueueRecord {
                 privacy_class: "stream-metrics".into(),
+                evidence_kind: "modeled-queue".into(),
                 block_number: modeled_queue_block_number(records, event.at_ms, block_time_ms),
                 sequence: index as u64,
                 workers,
@@ -5783,6 +5784,7 @@ fn modeled_queue_snapshot(
     let completed_jobs = jobs.iter().filter(|job| completed(job)).collect::<Vec<_>>();
     let last_completed = completed_jobs.last().map(|job| &job.record);
     VerifierQueueSnapshot {
+        evidence_kind: "modeled-queue".into(),
         workers,
         submitted: submitted_jobs.len() as u64,
         completed: completed_jobs.len() as u64,
@@ -6239,6 +6241,18 @@ struct PaperPackageFigureInput {
     run_id: String,
     scenario: String,
     profile: String,
+    artifact_mode: String,
+    chain_backend: String,
+    event_source: String,
+    tx_source: String,
+    prover_mode: String,
+    verifier_mode: String,
+    proof_backend: String,
+    calibration_model: Option<String>,
+    proof_corpus_hash: Option<String>,
+    proof_corpus_binding: Option<String>,
+    chain_evidence_label: String,
+    zk_evidence_label: String,
     validation_status: String,
     paper_usable: bool,
     artifact_status: String,
@@ -6464,7 +6478,7 @@ fn build_paper_package_index(
         .collect();
     let figure_inputs = rows
         .iter()
-        .flat_map(|(dir, manifest, _, _, validation)| {
+        .flat_map(|(dir, manifest, _, claims, validation)| {
             PAPER_FIGURE_INPUTS
                 .iter()
                 .filter_map(move |(figure_input, source_plot)| {
@@ -6474,6 +6488,18 @@ fn build_paper_package_index(
                         run_id: manifest.run.run_id.clone(),
                         scenario: manifest.run.scenario.clone(),
                         profile: manifest.run.profile.clone(),
+                        artifact_mode: manifest.run.artifact_mode.clone(),
+                        chain_backend: manifest.run.chain_backend.clone(),
+                        event_source: manifest.run.event_source.clone(),
+                        tx_source: manifest.run.tx_source.clone(),
+                        prover_mode: manifest.run.prover_mode.clone(),
+                        verifier_mode: manifest.run.verifier_mode.clone(),
+                        proof_backend: manifest.run.proof_backend.clone(),
+                        calibration_model: manifest.run.calibration_model.clone(),
+                        proof_corpus_hash: manifest.run.proof_corpus_hash.clone(),
+                        proof_corpus_binding: manifest.run.proof_corpus_binding.clone(),
+                        chain_evidence_label: claim_label(claims, "chain_evidence_label"),
+                        zk_evidence_label: claim_label(claims, "zk_evidence_label"),
                         validation_status: validation_status(validation),
                         paper_usable: aggregate_paper_usable(manifest, validation),
                         artifact_status: validation_artifact_status(validation, source_plot),
@@ -6912,7 +6938,7 @@ fn suite_coverage_e5_calibrated_scale(
             observed_modeled_queue,
         ),
         suite_required_values(
-            "proof-corpus-replay 1k real-verification anchor matrix with proof-corpus metadata",
+            "proof-corpus-replay 1k verifier-cost anchor matrix with proof-corpus metadata",
             expected_proof_corpus_anchor,
             observed_proof_corpus_replay_anchor,
         ),
@@ -7623,16 +7649,28 @@ fn write_paper_figure_inputs(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut file = BufWriter::new(File::create(path)?);
     file.write_all(
-        b"figure_input,run_id,scenario,profile,validation_status,paper_usable,artifact_status,source_plot,path\n",
+        b"figure_input,run_id,scenario,profile,artifact_mode,chain_backend,event_source,tx_source,prover_mode,verifier_mode,proof_backend,calibration_model,proof_corpus_hash,proof_corpus_binding,chain_evidence_label,zk_evidence_label,validation_status,paper_usable,artifact_status,source_plot,path\n",
     )?;
     for input in figure_inputs {
         writeln!(
             file,
-            "{},{},{},{},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             csv_escape(&input.figure_input),
             csv_escape(&input.run_id),
             csv_escape(&input.scenario),
             csv_escape(&input.profile),
+            csv_escape(&input.artifact_mode),
+            csv_escape(&input.chain_backend),
+            csv_escape(&input.event_source),
+            csv_escape(&input.tx_source),
+            csv_escape(&input.prover_mode),
+            csv_escape(&input.verifier_mode),
+            csv_escape(&input.proof_backend),
+            csv_escape(input.calibration_model.as_deref().unwrap_or("")),
+            csv_escape(input.proof_corpus_hash.as_deref().unwrap_or("")),
+            csv_escape(input.proof_corpus_binding.as_deref().unwrap_or("")),
+            csv_escape(&input.chain_evidence_label),
+            csv_escape(&input.zk_evidence_label),
             csv_escape(&input.validation_status),
             input.paper_usable,
             csv_escape(&input.artifact_status),
@@ -7712,6 +7750,18 @@ fn figure_bundle_metadata_header() -> Vec<String> {
         "run_id",
         "scenario",
         "profile",
+        "artifact_mode",
+        "chain_backend",
+        "event_source",
+        "tx_source",
+        "prover_mode",
+        "verifier_mode",
+        "proof_backend",
+        "calibration_model",
+        "proof_corpus_hash",
+        "proof_corpus_binding",
+        "chain_evidence_label",
+        "zk_evidence_label",
         "validation_status",
         "paper_usable",
         "artifact_status",
@@ -7729,6 +7779,18 @@ fn figure_bundle_metadata_row(input: &PaperPackageFigureInput) -> Vec<String> {
         input.run_id.clone(),
         input.scenario.clone(),
         input.profile.clone(),
+        input.artifact_mode.clone(),
+        input.chain_backend.clone(),
+        input.event_source.clone(),
+        input.tx_source.clone(),
+        input.prover_mode.clone(),
+        input.verifier_mode.clone(),
+        input.proof_backend.clone(),
+        input.calibration_model.clone().unwrap_or_default(),
+        input.proof_corpus_hash.clone().unwrap_or_default(),
+        input.proof_corpus_binding.clone().unwrap_or_default(),
+        input.chain_evidence_label.clone(),
+        input.zk_evidence_label.clone(),
         input.validation_status.clone(),
         input.paper_usable.to_string(),
         input.artifact_status.clone(),
@@ -10535,15 +10597,17 @@ mod tests {
 
         let figures_csv = fs::read_to_string(out.join("figures.csv")).unwrap();
         assert!(figures_csv.contains(
-            "counts,agg-run,verifier-calibration,evaluation,pass,true,pass,plots/counts.csv"
+            "calibration_model,proof_corpus_hash,proof_corpus_binding,chain_evidence_label,zk_evidence_label"
         ));
+        assert!(figures_csv.contains("counts,agg-run,verifier-calibration,evaluation"));
+        assert!(figures_csv.contains("fixture-or-reference-only,pass,true,pass,plots/counts.csv"));
         let counts_bundle = fs::read_to_string(out.join("figures").join("counts.csv")).unwrap();
         assert!(counts_bundle.contains(
-            "figure_input,run_id,scenario,profile,validation_status,paper_usable,artifact_status,source_plot,source_path,name,value"
+            "figure_input,run_id,scenario,profile,artifact_mode,chain_backend,event_source,tx_source,prover_mode,verifier_mode,proof_backend,calibration_model,proof_corpus_hash,proof_corpus_binding,chain_evidence_label,zk_evidence_label,validation_status,paper_usable,artifact_status,source_plot,source_path,name,value"
         ));
-        assert!(counts_bundle.contains(
-            "counts,agg-run,verifier-calibration,evaluation,pass,true,pass,plots/counts.csv"
-        ));
+        assert!(
+            counts_bundle.contains("fixture-or-reference-only,pass,true,pass,plots/counts.csv")
+        );
         assert!(counts_bundle.contains("\"submitted,quoted\",2"));
     }
 
@@ -10583,9 +10647,8 @@ mod tests {
         assert_eq!(package["figure_bundles"].as_array().unwrap().len(), 0);
 
         let figures_csv = fs::read_to_string(out.join("figures.csv")).unwrap();
-        assert!(figures_csv.contains(
-            "counts,agg-run,verifier-calibration,evaluation,fail,false,fail,plots/counts.csv"
-        ));
+        assert!(figures_csv.contains("counts,agg-run,verifier-calibration,evaluation"));
+        assert!(figures_csv.contains("fixture-or-reference-only,fail,false,fail,plots/counts.csv"));
         assert!(!out.join("figures").join("counts.csv").exists());
     }
 
