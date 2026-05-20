@@ -1,0 +1,401 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<'USAGE'
+Audit whether the GhostPool paper-evaluation harness-structure milestone is complete.
+
+Usage:
+  scripts/audit_harness_structure_completion.sh --suite-root <dir> [options]
+
+Options:
+  --suite-root <dir>       Final-suite-ready root to audit.
+  --paper-goal-audit <json>
+                            Full-goal audit report to inspect.
+                            Default: <suite-root>/operator/paper-goal-completion-audit.json.
+  --out <json>             Harness-structure audit report path.
+                            Default: <suite-root>/operator/harness-structure-completion-audit.json.
+  -h, --help               Show this help.
+
+This audit intentionally stops at the harness-structure milestone. It may
+return complete while the full paper-result audit is still blocked on real E10
+operator/Reth evidence, final strict aggregation, and paper figures.
+USAGE
+}
+
+suite_root=""
+paper_goal_audit=""
+out=""
+
+require_value() {
+  local option="$1"
+  local value="${2:-}"
+  if [[ -z "${value}" ]]; then
+    echo "${option} requires a value" >&2
+    exit 2
+  fi
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --suite-root)
+      require_value "$1" "${2:-}"
+      suite_root="$2"
+      shift 2
+      ;;
+    --paper-goal-audit)
+      require_value "$1" "${2:-}"
+      paper_goal_audit="$2"
+      shift 2
+      ;;
+    --out)
+      require_value "$1" "${2:-}"
+      out="$2"
+      shift 2
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "unknown argument: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ -z "${suite_root}" ]]; then
+  echo "--suite-root is required" >&2
+  usage >&2
+  exit 2
+fi
+
+if [[ -z "${paper_goal_audit}" ]]; then
+  paper_goal_audit="${suite_root}/operator/paper-goal-completion-audit.json"
+fi
+
+if [[ -z "${out}" ]]; then
+  out="${suite_root}/operator/harness-structure-completion-audit.json"
+fi
+
+ids=()
+requirements=()
+evidence=()
+statuses=()
+details=()
+
+add_check() {
+  ids+=("$1")
+  requirements+=("$2")
+  evidence+=("$3")
+  statuses+=("$4")
+  details+=("$5")
+}
+
+json_escape() {
+  local value="$1"
+  value="${value//\\/\\\\}"
+  value="${value//\"/\\\"}"
+  value="${value//$'\n'/\\n}"
+  value="${value//$'\r'/\\r}"
+  value="${value//$'\t'/\\t}"
+  printf '%s' "${value}"
+}
+
+jq_available() {
+  command -v jq >/dev/null 2>&1
+}
+
+git_clean_status() {
+  git status --short --untracked-files=no 2>/dev/null || true
+}
+
+check_file() {
+  local id="$1"
+  local requirement="$2"
+  local path="$3"
+  if [[ -f "${path}" ]]; then
+    add_check "${id}" "${requirement}" "${path}" "pass" "file exists"
+  else
+    add_check "${id}" "${requirement}" "${path}" "fail" "file is missing"
+  fi
+}
+
+check_executable() {
+  local id="$1"
+  local requirement="$2"
+  local path="$3"
+  if [[ -x "${path}" ]]; then
+    add_check "${id}" "${requirement}" "${path}" "pass" "executable exists"
+  else
+    add_check "${id}" "${requirement}" "${path}" "fail" "executable is missing"
+  fi
+}
+
+check_file "master_plan" \
+  "Harness source-of-truth plan must exist." \
+  "docs/paper-evaluation-master-plan.md"
+check_file "completion_audit_doc" \
+  "Harness/full-result boundary must be documented." \
+  "docs/paper-evaluation-completion-audit.md"
+check_executable "assemble_final_suite" \
+  "Harness must assemble the local E1-E9 suite root." \
+  "scripts/assemble_final_suite.sh"
+check_executable "e10_operator_workflow" \
+  "Harness must expose the real Reth/SP1/operator E10 workflow." \
+  "scripts/e10_operator_run.sh"
+check_executable "e10_readiness_gate" \
+  "Harness must fail closed before real E10 inputs are available." \
+  "scripts/e10_readiness_report.sh"
+check_executable "e10_environment_probe" \
+  "Harness must record sanitized Reth/operator environment discovery." \
+  "scripts/e10_env_probe.sh"
+check_executable "e10_operator_handoff" \
+  "Harness must generate the suite-root E10 operator handoff." \
+  "scripts/e10_operator_handoff.sh"
+check_executable "e10_live_submit_packer" \
+  "Harness must package operator live-submit records without manual JSON assembly." \
+  "scripts/e10_live_submit_pack.sh"
+check_executable "final_suite_launcher" \
+  "Harness must expose one fail-closed final suite launcher." \
+  "scripts/final_paper_suite.sh"
+check_file "figure_renderer" \
+  "Harness must include the final figure renderer." \
+  "scripts/render_paper_figures.py"
+
+if [[ -d "${suite_root}/runs" ]]; then
+  run_count="$(find "${suite_root}/runs" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
+  add_check "suite_root" \
+    "A concrete final-suite-ready root must exist." \
+    "${suite_root}/runs" \
+    "pass" \
+    "runs directory exists with ${run_count} run directories"
+else
+  add_check "suite_root" \
+    "A concrete final-suite-ready root must exist." \
+    "${suite_root}/runs" \
+    "fail" \
+    "runs directory is missing"
+fi
+
+if [[ -f "${suite_root}/assembly-manifest.json" ]]; then
+  add_check "assembly_manifest" \
+    "Suite assembly provenance must be recorded." \
+    "${suite_root}/assembly-manifest.json" \
+    "pass" \
+    "assembly manifest exists"
+else
+  add_check "assembly_manifest" \
+    "Suite assembly provenance must be recorded." \
+    "${suite_root}/assembly-manifest.json" \
+    "fail" \
+    "assembly manifest is missing"
+fi
+
+pre_e10_package="${suite_root}/aggregate-strict-pre-e10/paper-package.json"
+if [[ -f "${pre_e10_package}" ]] && jq_available; then
+  pre_validation="$(jq -r '.validation_summary.all_validation_passed | tostring' "${pre_e10_package}")"
+  pre_paper="$(jq -r '.validation_summary.all_paper_usable | tostring' "${pre_e10_package}")"
+  pre_count="$(jq -r '.suite_summary.paper_usable_experiment_count // "unknown"' "${pre_e10_package}")"
+  e10_status="$(jq -r '((.suite_summary.experiments // [])[] | select(.experiment=="E10") | .status) // "unknown"' "${pre_e10_package}")"
+  missing_e1_e9="$(jq -r '[.suite_summary.experiments[] | select(.experiment != "E10" and .status != "present-paper-usable") | .experiment] | join(",")' "${pre_e10_package}")"
+  if [[ "${pre_validation}" == "true" && "${pre_paper}" == "true" && "${pre_count}" == "9" && "${e10_status}" == "missing" && -z "${missing_e1_e9}" ]]; then
+    add_check "pre_e10_suite" \
+      "E1-E9 must be paper-usable and E10 must be the only missing experiment before real E10 production." \
+      "${pre_e10_package}" \
+      "pass" \
+      "strict pre-E10 package admits E1-E9 and records E10 as missing"
+  else
+    add_check "pre_e10_suite" \
+      "E1-E9 must be paper-usable and E10 must be the only missing experiment before real E10 production." \
+      "${pre_e10_package}" \
+      "fail" \
+      "unexpected pre-E10 state: validation=${pre_validation}, paper=${pre_paper}, paper_usable_experiments=${pre_count}, E10=${e10_status}, nonusable=${missing_e1_e9:-none}"
+  fi
+else
+  add_check "pre_e10_suite" \
+    "E1-E9 must be paper-usable and E10 must be the only missing experiment before real E10 production." \
+    "${pre_e10_package}" \
+    "fail" \
+    "pre-E10 package is missing or jq is unavailable"
+fi
+
+require_complete_package="${suite_root}/aggregate-strict-require-complete-missing-e10/paper-package.json"
+if [[ -f "${require_complete_package}" ]] && jq_available; then
+  required_present="$(jq -r '.suite_summary.all_required_present | tostring' "${require_complete_package}")"
+  e10_blocker="$(jq -r '((.suite_summary.experiments // [])[] | select(.experiment=="E10") | .blocker) // ""' "${require_complete_package}")"
+  if [[ "${required_present}" == "false" && "${e10_blocker}" == *"Reth canonical headers"* && "${e10_blocker}" == *"live submission evidence"* ]]; then
+    add_check "fail_closed_complete_suite" \
+      "Complete-suite admission must fail closed only because E10 real evidence is absent." \
+      "${require_complete_package}" \
+      "pass" \
+      "require-complete diagnostic blocks on E10 real-Reth/operator evidence"
+  else
+    add_check "fail_closed_complete_suite" \
+      "Complete-suite admission must fail closed only because E10 real evidence is absent." \
+      "${require_complete_package}" \
+      "fail" \
+      "unexpected require-complete state: all_required_present=${required_present}, E10 blocker=${e10_blocker:-none}"
+  fi
+else
+  add_check "fail_closed_complete_suite" \
+    "Complete-suite admission must fail closed only because E10 real evidence is absent." \
+    "${require_complete_package}" \
+    "fail" \
+    "require-complete diagnostic package is missing or jq is unavailable"
+fi
+
+handoff_dir="${suite_root}/operator/e10-operator-handoff"
+handoff_inputs="${handoff_dir}/required-inputs.json"
+handoff_checklist="${handoff_dir}/claim-boundary-checklist.md"
+handoff_pack="${handoff_dir}/pack-live-submit.sh"
+if [[ -x "${handoff_pack}" && -f "${handoff_inputs}" && -f "${handoff_checklist}" && -d "${handoff_dir}/templates" ]] && jq_available; then
+  handoff_required_count="$(jq -r '(.required_inputs // []) | length' "${handoff_inputs}")"
+  handoff_missing_templates=0
+  while IFS= read -r template_path; do
+    if [[ -n "${template_path}" && ! -r "${handoff_dir}/${template_path}" ]]; then
+      handoff_missing_templates=$((handoff_missing_templates + 1))
+    fi
+  done < <(jq -r '(.required_inputs // [])[] | .template // ""' "${handoff_inputs}")
+  if [[ "${handoff_required_count}" == "10" && "${handoff_missing_templates}" == "0" ]]; then
+    add_check "e10_operator_handoff_bundle" \
+      "E10 handoff must provide concrete operator inputs, templates, and claim-boundary guidance." \
+      "${handoff_inputs}" \
+      "pass" \
+      "handoff bundle contains ${handoff_required_count} required input templates"
+  else
+    add_check "e10_operator_handoff_bundle" \
+      "E10 handoff must provide concrete operator inputs, templates, and claim-boundary guidance." \
+      "${handoff_inputs}" \
+      "fail" \
+      "unexpected handoff state: required_inputs=${handoff_required_count}, missing_templates=${handoff_missing_templates}"
+  fi
+else
+  add_check "e10_operator_handoff_bundle" \
+    "E10 handoff must provide concrete operator inputs, templates, and claim-boundary guidance." \
+    "${handoff_dir}" \
+    "fail" \
+    "generated handoff bundle is incomplete"
+fi
+
+readiness_report="${suite_root}/operator/e10-readiness-report-final.json"
+if [[ -f "${readiness_report}" ]] && jq_available; then
+  readiness_status="$(jq -r '.status // "unknown"' "${readiness_report}")"
+  unexpected_readiness_failures="$(jq -r '
+    [
+      .checks[] | select(.status == "fail") | .id
+      | select(. as $id | [
+          "GHOSTPOOL_RETH_DB",
+          "GHOSTPOOL_WITNESS_RPC",
+          "GHOSTPOOL_E10_SIGNING_SCALAR",
+          "GHOSTPOOL_SP1_ELF",
+          "GHOSTPOOL_LIVE_SUBMIT_EVIDENCE"
+        ] | index($id) | not)
+    ] | join(",")
+  ' "${readiness_report}")"
+  expected_readiness_failures="$(jq -r '[.checks[] | select(.status == "fail") | .id] | join(",")' "${readiness_report}")"
+  if [[ "${readiness_status}" == "ready" || -z "${unexpected_readiness_failures}" ]]; then
+    add_check "e10_readiness_boundary" \
+      "E10 readiness may be blocked only by external real-environment inputs." \
+      "${readiness_report}" \
+      "pass" \
+      "readiness status=${readiness_status}; external blockers=${expected_readiness_failures:-none}"
+  else
+    add_check "e10_readiness_boundary" \
+      "E10 readiness may be blocked only by external real-environment inputs." \
+      "${readiness_report}" \
+      "fail" \
+      "unexpected readiness failures: ${unexpected_readiness_failures}"
+  fi
+else
+  add_check "e10_readiness_boundary" \
+    "E10 readiness may be blocked only by external real-environment inputs." \
+    "${readiness_report}" \
+    "fail" \
+    "readiness report is missing or jq is unavailable"
+fi
+
+if [[ -f "${paper_goal_audit}" ]] && jq_available; then
+  paper_status="$(jq -r '.status // "unknown"' "${paper_goal_audit}")"
+  paper_failures="$(jq -r '[.checks[] | select(.status == "fail") | .id] | sort | join(",")' "${paper_goal_audit}")"
+  expected_failures="e10_readiness,final_strict_suite,paper_figures"
+  if [[ "${paper_status}" == "blocked" && "${paper_failures}" == "${expected_failures}" ]]; then
+    add_check "full_goal_boundary" \
+      "The full-goal audit must remain blocked only on real E10, final aggregate, and figures." \
+      "${paper_goal_audit}" \
+      "pass" \
+      "full audit is blocked only on ${paper_failures}"
+  else
+    add_check "full_goal_boundary" \
+      "The full-goal audit must remain blocked only on real E10, final aggregate, and figures." \
+      "${paper_goal_audit}" \
+      "fail" \
+      "unexpected full audit state: status=${paper_status}, failures=${paper_failures:-none}"
+  fi
+else
+  add_check "full_goal_boundary" \
+    "The full-goal audit must remain blocked only on real E10, final aggregate, and figures." \
+    "${paper_goal_audit}" \
+    "fail" \
+    "full-goal audit report is missing or jq is unavailable"
+fi
+
+dirty_status="$(git_clean_status)"
+if [[ -z "${dirty_status}" ]]; then
+  add_check "worktree_clean" \
+    "Harness-structure completion evidence should be reproducible from a clean tracked worktree." \
+    "git status --short --untracked-files=no" \
+    "pass" \
+    "tracked worktree is clean"
+else
+  add_check "worktree_clean" \
+    "Harness-structure completion evidence should be reproducible from a clean tracked worktree." \
+    "git status --short --untracked-files=no" \
+    "warn" \
+    "tracked worktree has changes: ${dirty_status}"
+fi
+
+overall_status="complete"
+for status in "${statuses[@]}"; do
+  if [[ "${status}" == "fail" ]]; then
+    overall_status="blocked"
+    break
+  elif [[ "${status}" == "warn" && "${overall_status}" == "complete" ]]; then
+    overall_status="needs-review"
+  fi
+done
+
+generated_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+mkdir -p "$(dirname "${out}")"
+{
+  printf '{\n'
+  printf '  "schema_version": 1,\n'
+  printf '  "generated_at": "%s",\n' "$(json_escape "${generated_at}")"
+  printf '  "objective": "%s",\n' "$(json_escape "Complete the GhostPool paper-evaluation harness structure while leaving real E10 experiment production fail-closed.")"
+  printf '  "status": "%s",\n' "$(json_escape "${overall_status}")"
+  printf '  "suite_root": "%s",\n' "$(json_escape "${suite_root}")"
+  printf '  "paper_goal_audit": "%s",\n' "$(json_escape "${paper_goal_audit}")"
+  printf '  "remaining_full_result_work": ["real E10 operator/Reth evidence", "final strict E1-E10 aggregate", "paper figures from the final aggregate"],\n'
+  printf '  "checks": [\n'
+  for index in "${!ids[@]}"; do
+    if [[ "${index}" -gt 0 ]]; then
+      printf ',\n'
+    fi
+    printf '    {"id": "%s", "requirement": "%s", "evidence": "%s", "status": "%s", "detail": "%s"}' \
+      "$(json_escape "${ids[$index]}")" \
+      "$(json_escape "${requirements[$index]}")" \
+      "$(json_escape "${evidence[$index]}")" \
+      "$(json_escape "${statuses[$index]}")" \
+      "$(json_escape "${details[$index]}")"
+  done
+  printf '\n  ]\n'
+  printf '}\n'
+} >"${out}"
+
+echo "harness structure completion audit written: ${out}"
+echo "harness structure completion status: ${overall_status}"
+
+if [[ "${overall_status}" == "blocked" ]]; then
+  exit 1
+fi

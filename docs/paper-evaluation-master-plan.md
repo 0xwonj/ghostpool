@@ -58,6 +58,11 @@ The current full-objective completion audit is
 [`paper-evaluation-completion-audit.md`](./paper-evaluation-completion-audit.md).
 It maps the active objective to concrete artifacts and records why the final
 paper-result milestone is still blocked on E10 operator/Reth evidence.
+The harness-structure milestone itself is checked by
+`scripts/audit_harness_structure_completion.sh`; this audit may report
+`status=complete` only when the harness artifacts are complete and the
+remaining full-result blockers are limited to external E10 production, final
+strict aggregation, and paper figures.
 
 ## Harness Completion Milestone
 
@@ -171,11 +176,18 @@ paper-evaluation flow:
   available.
 - `scripts/audit_paper_goal_completion.sh` is the machine-readable full-goal
   completion audit. It maps the objective to concrete artifacts and fails
-  unless the master plan, harness scripts, assembled suite root, concrete E10
-  operator handoff bundle, clean E1-E9 pre-E10 package, ready E10 inputs, final
-  strict E1-E10 aggregate, and rendered figures all exist and agree. Against
-  the current suite root it passes the harness-structure items and blocks on
-  E10 readiness, the absent final strict aggregate, and absent final figures.
+  unless the master plan, harness-structure audit script, harness scripts,
+  assembled suite root, concrete E10 operator handoff bundle, clean E1-E9
+  pre-E10 package, ready E10 inputs, final strict E1-E10 aggregate, and rendered
+  figures all exist and agree. Against the current suite root it passes the
+  harness-structure items and blocks on E10 readiness, the absent final strict
+  aggregate, and absent final figures.
+- `scripts/audit_harness_structure_completion.sh` is the separate milestone
+  audit for this session boundary. It verifies the source-of-truth documents,
+  harness launchers, final-suite-ready E1-E9 root, fail-closed complete-suite
+  diagnostic, concrete E10 handoff templates, readiness boundary, and full-goal
+  audit blocker set. It is deliberately not a substitute for the full
+  paper-result audit.
 - `scripts/e10_live_submit_pack.sh` packages operator-produced E10 live-submit
   source, user, step, and lifecycle record files into the checked-in
   `reth-live-submit-evidence.schema.json` input shape. It accepts JSON arrays or
@@ -1006,6 +1018,11 @@ Implement and validate this package first:
     and pack-time missing-input diagnostics needed to produce Reth header, SP1
     prepare, live-submit packaging, final aggregate, and completion-audit
     artifacts.
+    `scripts/audit_harness_structure_completion.sh` is the explicit
+    harness-milestone gate. It returns complete only when the harness,
+    final-suite-ready E1-E9 artifacts, E10 handoff bundle, readiness boundary,
+    and full-goal blocker set agree that the remaining work is external E10
+    production, final aggregation, and figures.
     After rendering figures, it runs
     `scripts/audit_paper_goal_completion.sh` so a successful final run leaves a
     machine-readable prompt-to-artifact completion checklist under

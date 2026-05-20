@@ -150,6 +150,9 @@ check_file "master_plan" \
 check_file "completion_audit_doc" \
   "The repo must retain a durable completion audit and blocker record." \
   "docs/paper-evaluation-completion-audit.md"
+check_executable "harness_structure_audit" \
+  "The harness-structure milestone must have a separate audit from the full paper-result gate." \
+  "scripts/audit_harness_structure_completion.sh"
 check_executable "assemble_final_suite" \
   "The harness must assemble E1-E9 plus refreshed E5 into a final suite root." \
   "scripts/assemble_final_suite.sh"
