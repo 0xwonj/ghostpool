@@ -40,16 +40,16 @@ use ghostpool_harness::{
     ScenarioReport, ScheduledEvent, SharedSignerWitnessProvider, StepMeasurement,
     TxLifecycleRecord, VerifierQueueMonitor, VerifierQueueRecord, VerifierQueueSnapshot,
     WitnessLifecycleRecord, Workload, WorkloadEventKind, WorkloadEventRecord, WorkloadGenerator,
-    WorkloadGeneratorConfig, WorkloadKind, WorkloadMix, generated_user_signing_scalar,
-    proof_corpus_hash, write_artifact_bundle,
+    WorkloadGeneratorConfig, WorkloadKind, WorkloadMix, checked_in_artifact_schema_text,
+    generated_user_signing_scalar, proof_corpus_hash, write_artifact_bundle,
 };
 #[cfg(feature = "reth")]
 use ghostpool_harness::{
     BlockLifecycleRecord, ErrorRecord, FilteringRecord, HarnessUserManifest,
     InclusionCandidateRecord, InclusionRecord, OpenedPayloadDiagnosticRecord,
     OpeningLifecycleRecord, PoolMetricsRecord, ProjectionLinkRecord, RethLiveSubmitSourceRecord,
-    SchedulerDecisionRecord, checked_in_artifact_schema_text,
-    validate_json_file_against_schema_text, validate_json_value_against_schema_text,
+    SchedulerDecisionRecord, validate_json_file_against_schema_text,
+    validate_json_value_against_schema_text,
 };
 #[cfg(feature = "reth")]
 use ghostpool_harness::{RethHarnessBackend, RethLiveConfig, RethLiveScenario};
@@ -3085,30 +3085,6 @@ fn validate_reth_live_submit_source_input(
 }
 
 #[cfg(feature = "reth")]
-const RETH_LIVE_SUBMIT_RECORD_SCHEMA_FIELDS: &[(&str, &str)] = &[
-    ("events", "events.schema.json"),
-    ("workload_events", "workload-events.schema.json"),
-    ("txs", "txs.schema.json"),
-    ("witnesses", "witnesses.schema.json"),
-    ("replay_inputs", "replay-inputs.schema.json"),
-    ("openings", "openings.schema.json"),
-    (
-        "opened_payload_diagnostics",
-        "opened-payload-diagnostics.schema.json",
-    ),
-    ("errors", "errors.schema.json"),
-    ("filtering", "filtering.schema.json"),
-    ("blocks", "blocks.schema.json"),
-    ("scheduler", "scheduler.schema.json"),
-    ("inclusion_candidates", "inclusion-candidates.schema.json"),
-    ("inclusions", "inclusions.schema.json"),
-    ("projection_links", "projection-links.schema.json"),
-    ("account_state", "account-state.schema.json"),
-    ("pool_metrics", "pool-metrics.schema.json"),
-    ("verifier_queue", "verifier-queue.schema.json"),
-];
-
-#[cfg(feature = "reth")]
 fn validate_reth_live_submit_record_arrays_against_artifact_schemas(
     evidence_label: &str,
     evidence_value: &serde_json::Value,
@@ -3518,12 +3494,50 @@ struct PaperPresetMetadata {
     claim_status: String,
     measured_run_count: usize,
     warmup_run_count: usize,
+    operator_input_schema_index: Option<String>,
     operator_input_schemas: Vec<String>,
     notes: Vec<String>,
 }
 
+#[derive(Debug, Serialize)]
+struct OperatorInputSchemaIndex {
+    schema_version: u32,
+    purpose: String,
+    input_schema: String,
+    record_schemas: Vec<OperatorInputRecordSchemaRef>,
+}
+
+#[derive(Debug, Serialize)]
+struct OperatorInputRecordSchemaRef {
+    records_field: String,
+    schema: String,
+}
+
 const RETH_LIVE_SUBMIT_EVIDENCE_INPUT_SCHEMA: &str =
     include_str!("../schemas/reth-live-submit-evidence.schema.json");
+
+const RETH_LIVE_SUBMIT_RECORD_SCHEMA_FIELDS: &[(&str, &str)] = &[
+    ("events", "events.schema.json"),
+    ("workload_events", "workload-events.schema.json"),
+    ("txs", "txs.schema.json"),
+    ("witnesses", "witnesses.schema.json"),
+    ("replay_inputs", "replay-inputs.schema.json"),
+    ("openings", "openings.schema.json"),
+    (
+        "opened_payload_diagnostics",
+        "opened-payload-diagnostics.schema.json",
+    ),
+    ("errors", "errors.schema.json"),
+    ("filtering", "filtering.schema.json"),
+    ("blocks", "blocks.schema.json"),
+    ("scheduler", "scheduler.schema.json"),
+    ("inclusion_candidates", "inclusion-candidates.schema.json"),
+    ("inclusions", "inclusions.schema.json"),
+    ("projection_links", "projection-links.schema.json"),
+    ("account_state", "account-state.schema.json"),
+    ("pool_metrics", "pool-metrics.schema.json"),
+    ("verifier_queue", "verifier-queue.schema.json"),
+];
 
 fn preset_command(command: PresetCommand) -> Result<(), Box<dyn std::error::Error>> {
     if command.repetitions == 0 {
@@ -3567,6 +3581,8 @@ fn preset_command(command: PresetCommand) -> Result<(), Box<dyn std::error::Erro
     })?;
     orchestrator.write_artifacts(&plan)?;
     let operator_input_schemas = write_preset_operator_input_schemas(&out, command.experiment)?;
+    let operator_input_schema_index = (!operator_input_schemas.is_empty())
+        .then(|| "operator-input-schemas/schema-index.json".into());
     let metadata = PaperPresetMetadata {
         schema_version: 1,
         experiment_id,
@@ -3577,6 +3593,7 @@ fn preset_command(command: PresetCommand) -> Result<(), Box<dyn std::error::Erro
         claim_status: command.experiment.claim_status().into(),
         measured_run_count: plan.rows.iter().filter(|row| row.aggregate).count(),
         warmup_run_count: plan.warmup_rows().count(),
+        operator_input_schema_index,
         operator_input_schemas,
         notes: preset_notes(&command),
     };
@@ -3644,14 +3661,49 @@ fn write_preset_operator_input_schemas(
         return Ok(Vec::new());
     }
     let relative_dir = Path::new("operator-input-schemas");
-    let relative_path = relative_dir.join("reth-live-submit-evidence.schema.json");
+    let input_schema_path = relative_dir.join("reth-live-submit-evidence.schema.json");
+    let record_schema_dir = relative_dir.join("records");
+    let index_path = relative_dir.join("schema-index.json");
     let schema_dir = out.join(relative_dir);
+    let record_dir = out.join(&record_schema_dir);
     fs::create_dir_all(&schema_dir)?;
+    fs::create_dir_all(&record_dir)?;
     fs::write(
-        out.join(&relative_path),
+        out.join(&input_schema_path),
         RETH_LIVE_SUBMIT_EVIDENCE_INPUT_SCHEMA,
     )?;
-    Ok(vec![relative_path.display().to_string()])
+
+    let mut paths = vec![input_schema_path.display().to_string()];
+    let mut record_schemas = Vec::new();
+    for (records_field, schema_name) in RETH_LIVE_SUBMIT_RECORD_SCHEMA_FIELDS {
+        let schema_text = checked_in_artifact_schema_text(schema_name)
+            .ok_or_else(|| format!("checked-in artifact schema {schema_name} is missing"))?;
+        let relative_path = record_schema_dir.join(schema_name);
+        fs::write(out.join(&relative_path), schema_text)?;
+        let schema = relative_path
+            .strip_prefix(relative_dir)
+            .unwrap_or(&relative_path)
+            .display()
+            .to_string();
+        record_schemas.push(OperatorInputRecordSchemaRef {
+            records_field: (*records_field).into(),
+            schema,
+        });
+        paths.push(relative_path.display().to_string());
+    }
+
+    let index = OperatorInputSchemaIndex {
+        schema_version: 1,
+        purpose: "operator-reth-live-submit-evidence".into(),
+        input_schema: input_schema_path
+            .strip_prefix(relative_dir)
+            .unwrap_or(&input_schema_path)
+            .display()
+            .to_string(),
+        record_schemas,
+    };
+    write_json(out.join(index_path), &index)?;
+    Ok(paths)
 }
 
 fn build_suite_preset_rows(
@@ -9934,13 +9986,51 @@ mod tests {
             schema["$defs"]["source"]["properties"]["live_submission_transport"]["const"],
             true
         );
+        let tx_schema_path = dir
+            .path()
+            .join("operator-input-schemas")
+            .join("records")
+            .join("txs.schema.json");
+        assert!(tx_schema_path.is_file());
+        let tx_schema: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(tx_schema_path).unwrap()).unwrap();
+        assert_eq!(
+            tx_schema["properties"]["privacy_class"]["const"],
+            "restricted-diagnostic"
+        );
+        let index: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(
+                dir.path()
+                    .join("operator-input-schemas")
+                    .join("schema-index.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(index["purpose"], "operator-reth-live-submit-evidence");
+        assert_eq!(index["record_schemas"][0]["records_field"], "events");
+        assert_eq!(
+            index["record_schemas"][0]["schema"],
+            "records/events.schema.json"
+        );
 
         let preset: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(dir.path().join("preset.json")).unwrap())
                 .unwrap();
         assert_eq!(
+            preset["operator_input_schema_index"],
+            "operator-input-schemas/schema-index.json"
+        );
+        assert_eq!(
             preset["operator_input_schemas"][0],
             "operator-input-schemas/reth-live-submit-evidence.schema.json"
+        );
+        assert!(
+            preset["operator_input_schemas"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|path| path == "operator-input-schemas/records/txs.schema.json")
         );
     }
 

@@ -451,8 +451,8 @@ Implement and validate this package first:
     operator JSON against the checked-in draft-2020-12 input schema and
     validates supplied lifecycle arrays against the checked-in artifact schemas;
     E10 and suite preset artifacts include the operator schema under
-    `operator-input-schemas/` so the imported evidence contract is explicit
-    before execution.
+    `operator-input-schemas/`, an operator schema index, and the nested record
+    schemas required for preflight validation before execution.
 11. Minimal artifact-mode, verifier-mode, and calibration-model ablations.
 
 This supports the paper claim that GhostPool preserves the required

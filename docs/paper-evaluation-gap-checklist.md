@@ -467,9 +467,11 @@ Status: live implementation checklist for `ghostpool-harness` against
   `reth-live-submit-evidence.schema.json` and validates supplied lifecycle
   arrays against their corresponding checked-in artifact schemas before
   normalization. E10 and suite presets write
-  `operator-input-schemas/reth-live-submit-evidence.schema.json` alongside
-  `run-matrix.json` so the operator-side JSON contract is part of the planned
-  artifact set. E10 preset rows intentionally remain
+  `operator-input-schemas/reth-live-submit-evidence.schema.json`,
+  `operator-input-schemas/schema-index.json`, and the nested row schemas under
+  `operator-input-schemas/records/` alongside `run-matrix.json` so the
+  operator-side JSON contract is part of the planned artifact set. E10 preset
+  rows intentionally remain
   dry-run until an operator supplies `--reth-db` and, for the prepare-only
   path, `--witness-rpc` plus a signing scalar while building with
   `--features "reth json-rpc"`, or supplies a validation-passing live-submit

@@ -653,8 +653,8 @@ Workload:
   carries a source attestation that the harness preserves as
   `evidence/live_submission_source.json` and passes the checked-in
   draft-2020-12 operator input schema plus the checked-in artifact schemas for
-  supplied lifecycle arrays; E10 and suite presets write that schema at
-  `operator-input-schemas/reth-live-submit-evidence.schema.json`.
+  supplied lifecycle arrays; E10 and suite presets write that schema, a schema
+  index, and nested row schemas under `operator-input-schemas/`.
 
 Metrics:
 
