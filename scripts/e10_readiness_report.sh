@@ -244,9 +244,11 @@ if [[ -n "${GHOSTPOOL_E10_TX_SOURCE:-}" ]]; then
   next_command="GHOSTPOOL_E10_TX_SOURCE=${GHOSTPOOL_E10_TX_SOURCE} ${next_command}"
 fi
 
-if [[ -n "$(dirname "${out}")" ]]; then
-  mkdir -p "$(dirname "${out}")"
-fi
+out_dir="$(dirname "${out}")"
+out_base="$(basename "${out}")"
+mkdir -p "${out_dir}"
+tmp_out="$(mktemp "${out_dir}/.${out_base}.tmp.XXXXXX")"
+trap 'rm -f "${tmp_out}"' EXIT
 
 {
   printf '{\n'
@@ -267,7 +269,9 @@ fi
   done
   printf '\n  ]\n'
   printf '}\n'
-} >"${out}"
+} >"${tmp_out}"
+mv -f "${tmp_out}" "${out}"
+trap - EXIT
 
 echo "E10 readiness report written: ${out}"
 echo "E10 readiness status: ${overall_status}"

@@ -195,8 +195,12 @@ if [[ -n "${GHOSTPOOL_WITNESS_RPC:-}" ]]; then
   fi
 fi
 
-candidate_file="${out}.candidates.tmp"
-mkdir -p "$(dirname "${out}")"
+out_dir="$(dirname "${out}")"
+out_base="$(basename "${out}")"
+mkdir -p "${out_dir}"
+candidate_file="$(mktemp "${out_dir}/.${out_base}.candidates.XXXXXX")"
+tmp_out="$(mktemp "${out_dir}/.${out_base}.tmp.XXXXXX")"
+trap 'rm -f "${candidate_file}" "${tmp_out}"' EXIT
 : >"${candidate_file}"
 if [[ "${skip_search}" -eq 0 && -d "${search_root}" ]]; then
   find "${search_root}" -maxdepth "${max_depth}" -type f \( -name mdbx.dat -o -name CURRENT -o -name LOCK \) 2>/dev/null \
@@ -279,8 +283,10 @@ fi
   printf '    "%s"\n' "$(json_escape "scripts/final_paper_suite.sh --suite-root ${suite_root}")"
   printf '  ]\n'
   printf '}\n'
-} >"${out}"
+} >"${tmp_out}"
+mv -f "${tmp_out}" "${out}"
 rm -f "${candidate_file}"
+trap - EXIT
 
 echo "E10 environment probe written: ${out}"
 echo "E10 environment status: ${overall_status}"

@@ -285,8 +285,15 @@ if [[ ! "${chain_id}" =~ ^[0-9]+$ ]]; then
   exit 2
 fi
 
+out_dir="$(dirname "${out}")"
+out_base="$(basename "${out}")"
+patched_out_dir="$(dirname "${patched_out}")"
+patched_out_base="$(basename "${patched_out}")"
+mkdir -p "${out_dir}" "${patched_out_dir}"
+tmp_out="$(mktemp "${out_dir}/.${out_base}.tmp.XXXXXX")"
+tmp_patched_out="$(mktemp "${patched_out_dir}/.${patched_out_base}.tmp.XXXXXX")"
 tmp_dir="$(mktemp -d)"
-trap 'rm -rf "${tmp_dir}"' EXIT
+trap 'rm -rf "${tmp_dir}"; rm -f "${tmp_out}" "${tmp_patched_out}"' EXIT
 
 source_json="${tmp_dir}/source.json"
 users_json="${tmp_dir}/users.json"
@@ -365,7 +372,6 @@ optional_json_or_jsonl_array "${projection_links_file}" "${projection_links_json
 optional_json_or_jsonl_array "${scheduler_file}" "${scheduler_json}"
 optional_json_or_jsonl_array "${verifier_queue_file}" "${verifier_queue_json}"
 
-mkdir -p "$(dirname "${out}")"
 jq -n \
   --slurpfile source "${source_json}" \
   --slurpfile users "${users_json}" \
@@ -413,7 +419,8 @@ jq -n \
       scheduler: $scheduler[0],
       verifier_queue: $verifier_queue[0]
     }
-  }' >"${out}"
+  }' >"${tmp_out}"
+mv -f "${tmp_out}" "${out}"
 
 echo "composed operator evidence: ${out}"
 
@@ -432,11 +439,11 @@ cargo run -p ghostpool-harness --features "${features}" -- \
   "${check_args[@]}" \
   --allow-hash-patch
 
-mkdir -p "$(dirname "${patched_out}")"
 cargo run -p ghostpool-harness --features "${features}" -- \
   measure reth-live-submit-evidence-hash \
   --input "${out}" \
-  --out "${patched_out}"
+  --out "${tmp_patched_out}"
+mv -f "${tmp_patched_out}" "${patched_out}"
 
 cargo run -p ghostpool-harness --features "${features}" -- \
   measure reth-live-submit-evidence-check \
