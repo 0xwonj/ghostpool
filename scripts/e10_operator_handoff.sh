@@ -126,9 +126,15 @@ commands_sh="${out}/commands.sh"
 pack_sh="${out}/pack-live-submit.sh"
 readme="${out}/README.md"
 manifest="${out}/handoff-manifest.json"
+required_inputs="${out}/required-inputs.json"
+claim_checklist="${out}/claim-boundary-checklist.md"
+templates_dir="${out}/templates"
 raw_evidence="${suite_root}/operator/reth-live-submit-evidence.raw.json"
 patched_evidence="${suite_root}/operator/reth-live-submit-evidence.patched.json"
 generated_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+template_tx_source="${tx_source:-<operator-tx-source-label>}"
+
+mkdir -p "${templates_dir}"
 
 cat >"${env_template}" <<EOF
 # Source this file after replacing every placeholder.
@@ -140,6 +146,7 @@ export GHOSTPOOL_WITNESS_RPC="<eip-1898-witness-rpc-url>"
 export GHOSTPOOL_E10_SIGNING_SCALAR="<32-byte-disposable-hex-scalar>"
 export GHOSTPOOL_SP1_ELF="${sp1_elf}"
 export GHOSTPOOL_LIVE_SUBMIT_EVIDENCE="${patched_evidence}"
+export GHOSTPOOL_E10_OPERATOR_INPUT_DIR="${suite_root}/operator"
 EOF
 
 if [[ -n "${tx_source}" ]]; then
@@ -180,28 +187,183 @@ if [[ -z "\${GHOSTPOOL_E10_SUITE_ROOT:-}" ]]; then
   exit 2
 fi
 
+input_dir="\${GHOSTPOOL_E10_OPERATOR_INPUT_DIR:-\${GHOSTPOOL_E10_SUITE_ROOT}/operator}"
+handoff_dir="\$(cd "\$(dirname "\${BASH_SOURCE[0]}")" && pwd -P)"
+
+template_for() {
+  case "\$1" in
+    source.json) printf '%s/templates/source.template.json' "\${handoff_dir}" ;;
+    users.jsonl) printf '%s/templates/users.template.jsonl' "\${handoff_dir}" ;;
+    steps.jsonl) printf '%s/templates/steps.template.jsonl' "\${handoff_dir}" ;;
+    events.jsonl) printf '%s/templates/events.template.jsonl' "\${handoff_dir}" ;;
+    txs.jsonl) printf '%s/templates/txs.template.jsonl' "\${handoff_dir}" ;;
+    witnesses.jsonl) printf '%s/templates/witnesses.template.jsonl' "\${handoff_dir}" ;;
+    replay-inputs.jsonl) printf '%s/templates/replay-inputs.template.jsonl' "\${handoff_dir}" ;;
+    filtering.jsonl) printf '%s/templates/filtering.template.jsonl' "\${handoff_dir}" ;;
+    inclusion-candidates.jsonl) printf '%s/templates/inclusion-candidates.template.jsonl' "\${handoff_dir}" ;;
+    inclusions.jsonl) printf '%s/templates/inclusions.template.jsonl' "\${handoff_dir}" ;;
+    *) printf '%s/templates' "\${handoff_dir}" ;;
+  esac
+}
+
+missing_inputs=0
+for rel in source.json users.jsonl steps.jsonl events.jsonl txs.jsonl witnesses.jsonl replay-inputs.jsonl filtering.jsonl inclusion-candidates.jsonl inclusions.jsonl; do
+  if [[ ! -r "\${input_dir}/\${rel}" ]]; then
+    echo "missing E10 operator input: \${input_dir}/\${rel}" >&2
+    echo "  template: \$(template_for "\${rel}")" >&2
+    missing_inputs=1
+  fi
+done
+
+if [[ "\${missing_inputs}" -ne 0 ]]; then
+  echo "required input manifest: \${handoff_dir}/required-inputs.json" >&2
+  echo "claim boundary checklist: \${handoff_dir}/claim-boundary-checklist.md" >&2
+  exit 2
+fi
+
 tx_source_args=()
 if [[ -n "\${GHOSTPOOL_E10_TX_SOURCE:-}" ]]; then
   tx_source_args=(--tx-source "\${GHOSTPOOL_E10_TX_SOURCE}")
 fi
 
 scripts/e10_live_submit_pack.sh \\
-  --source "\${GHOSTPOOL_E10_SUITE_ROOT}/operator/source.json" \\
-  --users "\${GHOSTPOOL_E10_SUITE_ROOT}/operator/users.jsonl" \\
-  --steps "\${GHOSTPOOL_E10_SUITE_ROOT}/operator/steps.json" \\
-  --events "\${GHOSTPOOL_E10_SUITE_ROOT}/operator/events.jsonl" \\
-  --txs "\${GHOSTPOOL_E10_SUITE_ROOT}/operator/txs.jsonl" \\
-  --witnesses "\${GHOSTPOOL_E10_SUITE_ROOT}/operator/witnesses.jsonl" \\
-  --replay-inputs "\${GHOSTPOOL_E10_SUITE_ROOT}/operator/replay-inputs.jsonl" \\
-  --filtering "\${GHOSTPOOL_E10_SUITE_ROOT}/operator/filtering.jsonl" \\
-  --inclusion-candidates "\${GHOSTPOOL_E10_SUITE_ROOT}/operator/inclusion-candidates.jsonl" \\
-  --inclusions "\${GHOSTPOOL_E10_SUITE_ROOT}/operator/inclusions.jsonl" \\
+  --source "\${input_dir}/source.json" \\
+  --users "\${input_dir}/users.jsonl" \\
+  --steps "\${input_dir}/steps.jsonl" \\
+  --events "\${input_dir}/events.jsonl" \\
+  --txs "\${input_dir}/txs.jsonl" \\
+  --witnesses "\${input_dir}/witnesses.jsonl" \\
+  --replay-inputs "\${input_dir}/replay-inputs.jsonl" \\
+  --filtering "\${input_dir}/filtering.jsonl" \\
+  --inclusion-candidates "\${input_dir}/inclusion-candidates.jsonl" \\
+  --inclusions "\${input_dir}/inclusions.jsonl" \\
   --out "${raw_evidence}" \\
   --patched-out "${patched_evidence}" \\
   --chain-id "\${GHOSTPOOL_E10_CHAIN_ID}" \\
   "\${tx_source_args[@]}"
 EOF
 chmod +x "${pack_sh}"
+
+cat >"${templates_dir}/source.template.json" <<EOF
+{
+  "privacy_class": "aggregate",
+  "source_kind": "operator-reth-live-submit",
+  "chain_id": ${chain_id},
+  "event_source": "reth-live",
+  "tx_source": "$(json_escape "${template_tx_source}")",
+  "sidecar_run_id": "<operator-sidecar-run-id>",
+  "source_commit": "<git-commit-used-by-operator-sidecar>",
+  "source_command_hash": "0x<nonzero-sha256-of-operator-command>",
+  "operator_transcript_hash": "0x<nonzero-sha256-of-raw-sidecar-transcript>",
+  "evidence_records_hash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+  "reth_database_fingerprint": "<sanitized-reth-db-fingerprint>",
+  "witness_rpc_fingerprint": "<sanitized-witness-rpc-fingerprint>",
+  "submission_endpoint_fingerprint": "<sanitized-submission-endpoint-fingerprint>",
+  "capture_start_block": "<first-captured-reth-block-number>",
+  "capture_start_block_hash": "0x<first-captured-reth-block-hash>",
+  "capture_end_block": "<last-captured-reth-block-number>",
+  "capture_end_block_hash": "0x<last-captured-reth-block-hash>",
+  "captured_at_unix_ms": "<capture-finish-unix-ms>",
+  "capture_duration_ms": "<capture-duration-ms>",
+  "reth_node_label": "<operator-reth-node-label>",
+  "witness_provider_label": "<operator-witness-provider-label>",
+  "submission_transport": "live-sidecar",
+  "inclusion_observer": "reth-canonical-chain",
+  "confirmation_observer": "confirmed-nullifier-event",
+  "exact_block_witnesses": true,
+  "live_submission_transport": true,
+  "confirmed_nullifier_events": true,
+  "operator_notes": "Replace every placeholder with operator-produced values. The packer fills evidence_records_hash after hashing the rows."
+}
+EOF
+
+cat >"${templates_dir}/users.template.jsonl" <<EOF
+{"privacy_class":"restricted-diagnostic","label":"operator-user-0","address":"0x<40-hex-address>","tx_source":"$(json_escape "${template_tx_source}")","nonce_plan":"exact-reth-nonce-at-capture"}
+EOF
+
+cat >"${templates_dir}/steps.template.jsonl" <<'EOF'
+{"step_id":"prepare-reth-live-exact-witness-tx","label":"prepare exact-block witness and encrypted envelope","started_at_unix_ms":"<unix-ms>","ended_at_unix_ms":"<unix-ms>","elapsed_ns":"<positive-ns>","status":"ok"}
+{"step_id":"submit-reth-live-envelope","label":"submit encrypted envelope through live sidecar","started_at_unix_ms":"<unix-ms>","ended_at_unix_ms":"<unix-ms>","elapsed_ns":"<positive-ns>","status":"ok"}
+{"step_id":"observe-reth-live-builder-inclusion","label":"observe selected candidate in canonical Reth block","started_at_unix_ms":"<unix-ms>","ended_at_unix_ms":"<unix-ms>","elapsed_ns":"<positive-ns>","status":"ok"}
+{"step_id":"observe-reth-live-confirmation","label":"observe confirmed-nullifier event on canonical Reth chain","started_at_unix_ms":"<unix-ms>","ended_at_unix_ms":"<unix-ms>","elapsed_ns":"<positive-ns>","status":"ok"}
+EOF
+
+cat >"${templates_dir}/events.template.jsonl" <<'EOF'
+{"event_kind":"new-block","block_number":"<canonical-block-number>","block_hash":"0x<canonical-block-hash>","parent_hash":"0x<parent-block-hash>","base_fee_per_gas":"0x<base-fee>","confirmed_nullifier_count":"<count>","confirmed_nullifiers":["0x<nullifier>"],"confirmed_artifacts":[{"protocol_version":1,"chain_id":"<chain-id>","admission_domain_id":"0x<domain-id>","commitment_suite_id":[1],"nullifier_h2c_suite_id":[1],"nullifier_index":"0x<nullifier>","source_kind":"reth-live-submit","source_tx_hash":"0x<source-tx-hash>","tx_commit":"0x<tx-commit>","gamma_sec1":null,"plaintext_certificate_hash":null}],"observed_at_unix_ms":"<unix-ms>","cursor":"reth-live:<block-number>:<block-hash>"}
+EOF
+
+cat >"${templates_dir}/txs.template.jsonl" <<EOF
+{"privacy_class":"restricted-diagnostic","stage":"prepared","status":"ok","user_label":"operator-user-0","tx_source":"$(json_escape "${template_tx_source}")","sender":"0x<40-hex-address>","nonce":"<reth-nonce>","signed_tx_len":"<bytes>","nullifier":"0x<nullifier>","tx_commit":"0x<tx-commit>","anchor":{"block_hash":"0x<anchor-block-hash>","block_number":"<anchor-block-number>","state_root":"0x<anchor-state-root>","base_fee_per_gas":"0x<anchor-base-fee>"},"payload_commitment":"0x<payload-commitment>","ciphertext_commitment":"0x<ciphertext-commitment>","ciphertext_hash":"0x<ciphertext-hash>","ciphertext_len":"<bytes>","encryption_label":"reth-live-submit","encryption_randomness":"<operator-recorded-randomness-label>"}
+{"privacy_class":"restricted-diagnostic","stage":"submitted","status":"ok","user_label":"operator-user-0","tx_source":"$(json_escape "${template_tx_source}")","sender":"0x<40-hex-address>","nonce":"<reth-nonce>","signed_tx_len":"<bytes>","nullifier":"0x<nullifier>","tx_commit":"0x<tx-commit>","anchor":{"block_hash":"0x<anchor-block-hash>","block_number":"<anchor-block-number>","state_root":"0x<anchor-state-root>","base_fee_per_gas":"0x<anchor-base-fee>"},"payload_commitment":"0x<payload-commitment>","ciphertext_commitment":"0x<ciphertext-commitment>","ciphertext_hash":"0x<ciphertext-hash>","ciphertext_len":"<bytes>","encryption_label":"reth-live-submit","encryption_randomness":"<operator-recorded-randomness-label>"}
+EOF
+
+cat >"${templates_dir}/witnesses.template.jsonl" <<'EOF'
+{"privacy_class":"restricted-diagnostic","user_label":"operator-user-0","nullifier":"0x<nullifier>","witness_report":{"provider_kind":"Reth","exact_block_hash":"0x<anchor-block-hash>","chain_id":"<chain-id>","address_disclosed":true,"nonce_disclosed":true,"remote_endpoint_used":true,"disclosure":"restricted-diagnostic exact-block witness for E10"},"prover_report":{"backend_kind":"Sp1","proof_mode":"Sp1Compressed","manifest_hash":"0x<proof-manifest-hash>","protocol_hash":"0x<protocol-hash>","public_input_hash":"0x<public-input-hash>","proof_size_bytes":"<bytes>","proving_time":{"secs":"<seconds>","nanos":"<nanos>"},"privacy_profile":{"local_prover":true,"remote_witness_disclosure":true,"witness_disclosure":"restricted-diagnostic"},"warnings":[]}}
+EOF
+
+cat >"${templates_dir}/replay-inputs.template.jsonl" <<EOF
+{"privacy_class":"restricted-diagnostic","user_label":"operator-user-0","tx_source":"$(json_escape "${template_tx_source}")","sender":"0x<40-hex-address>","nonce":"<reth-nonce>","anchor":{"block_hash":"0x<anchor-block-hash>","block_number":"<anchor-block-number>","state_root":"0x<anchor-state-root>","base_fee_per_gas":"0x<anchor-base-fee>"},"signed_tx":"0x<signed-tx-bytes>","signed_tx_len":"<bytes>","signed_tx_hash":"0x<signed-tx-hash>","account_proof":{"account_rlp":null,"proof_nodes":["0x<proof-node>"]},"witness_report":{"provider_kind":"Reth","exact_block_hash":"0x<anchor-block-hash>","chain_id":"<chain-id>","address_disclosed":true,"nonce_disclosed":true,"remote_endpoint_used":true,"disclosure":"restricted-diagnostic exact-block witness for E10"},"expected_envelope":{"nullifier":"0x<nullifier>","tx_commit":"0x<tx-commit>","payload_commitment":"0x<payload-commitment>","ciphertext_commitment":"0x<ciphertext-commitment>","ciphertext_len":"<bytes>","ciphertext_hash":"0x<ciphertext-hash>","encryption_label":"reth-live-submit","encryption_randomness":"<operator-recorded-randomness-label>","encryption_epoch":"<epoch-label>","encryption_seed":"<seed>"}}
+EOF
+
+cat >"${templates_dir}/filtering.template.jsonl" <<'EOF'
+{"privacy_class":"stream-metrics","source":"reth-live-submit","confirmation_block_number":"<confirmation-block-number>","confirmation_block_hash":"0x<confirmation-block-hash>","confirmed_artifacts":[{"protocol_version":1,"chain_id":"<chain-id>","admission_domain_id":"0x<domain-id>","commitment_suite_id":[1],"nullifier_h2c_suite_id":[1],"nullifier_index":"0x<nullifier>","source_kind":"reth-live-submit","source_tx_hash":"0x<source-tx-hash>","tx_commit":"0x<tx-commit>","gamma_sec1":null,"plaintext_certificate_hash":null}],"candidate_count_before":"<count>","candidate_count_after":"<count>","pool_size_before":"<count>","pool_size_after":"<count>"}
+EOF
+
+cat >"${templates_dir}/inclusion-candidates.template.jsonl" <<'EOF'
+{"privacy_class":"builder-visible-simulation","block_number":"<builder-block-number>","nullifier":"0x<nullifier>","tx_commit":"0x<tx-commit>","ciphertext_commitment":"0x<ciphertext-commitment>","payload_commitment":"0x<payload-commitment>","anchor_block_number":"<anchor-block-number>","anchor_block_hash":"0x<anchor-block-hash>","gas_limit":"<gas-limit>","max_fee_per_gas":"0x<max-fee>","max_priority_fee_per_gas":"0x<priority-fee>","candidate_sequence":0,"candidate_status":"selected","filter_reason":null}
+EOF
+
+cat >"${templates_dir}/inclusions.template.jsonl" <<'EOF'
+{"privacy_class":"builder-visible-simulation","block_number":"<inclusion-block-number>","block_hash":"0x<inclusion-block-hash>","nullifier":"0x<nullifier>","tx_commit":"0x<tx-commit>","ciphertext_commitment":"0x<ciphertext-commitment>","inclusion_policy":"reth-live-submit","confirmation_artifact_hash":"0x<confirmed-nullifier-artifact-hash>"}
+EOF
+
+cat >"${required_inputs}" <<EOF
+{
+  "schema_version": 1,
+  "generated_at": "$(json_escape "${generated_at}")",
+  "suite_root": "$(json_escape "${suite_root}")",
+  "operator_input_dir": "$(json_escape "${suite_root}/operator")",
+  "pack_command": "$(json_escape "${pack_sh}")",
+  "required_inputs": [
+    {"path": "source.json", "template": "templates/source.template.json", "schema": "crates/harness/schemas/reth-live-submit-evidence.schema.json#/source", "purpose": "operator source attestation, sanitized provenance, and capture range"},
+    {"path": "users.jsonl", "template": "templates/users.template.jsonl", "schema": "crates/harness/schemas/users.schema.json", "purpose": "restricted diagnostic user labels and tx_source binding"},
+    {"path": "steps.jsonl", "template": "templates/steps.template.jsonl", "schema": "crates/harness/schemas/reth-live-submit-evidence.schema.json#/step", "purpose": "ordered positive-latency prepare, submit, inclusion, and confirmation steps"},
+    {"path": "events.jsonl", "template": "templates/events.template.jsonl", "schema": "crates/harness/schemas/events.schema.json", "purpose": "canonical Reth new-block and confirmed-nullifier event rows"},
+    {"path": "txs.jsonl", "template": "templates/txs.template.jsonl", "schema": "crates/harness/schemas/txs.schema.json", "purpose": "prepared and submitted transaction lineage rows"},
+    {"path": "witnesses.jsonl", "template": "templates/witnesses.template.jsonl", "schema": "crates/harness/schemas/witnesses.schema.json", "purpose": "Reth exact-block witness and SP1 proof report rows"},
+    {"path": "replay-inputs.jsonl", "template": "templates/replay-inputs.template.jsonl", "schema": "crates/harness/schemas/replay-inputs.schema.json", "purpose": "operator replay input and signed transaction rows"},
+    {"path": "filtering.jsonl", "template": "templates/filtering.template.jsonl", "schema": "crates/harness/schemas/filtering.schema.json", "purpose": "confirmed-nullifier filtering rows"},
+    {"path": "inclusion-candidates.jsonl", "template": "templates/inclusion-candidates.template.jsonl", "schema": "crates/harness/schemas/inclusion-candidates.schema.json", "purpose": "builder-visible encrypted candidate rows"},
+    {"path": "inclusions.jsonl", "template": "templates/inclusions.template.jsonl", "schema": "crates/harness/schemas/inclusions.schema.json", "purpose": "canonical inclusion rows"}
+  ],
+  "claim_boundary": "Templates are not evidence. E10 paper claims require operator-produced rows, patched evidence_records_hash, final strict E1-E10 aggregation, rendered figures, and a complete audit."
+}
+EOF
+
+cat >"${claim_checklist}" <<EOF
+# E10 Claim Boundary Checklist
+
+Before citing E10 in the paper, verify all items below from operator-produced
+artifacts, not from templates or placeholders.
+
+- The Reth capture range in \`source.json\` is contiguous and matches the first
+  and last \`new-block\` rows in \`events.jsonl\`.
+- \`source_command_hash\`, \`operator_transcript_hash\`, Reth DB fingerprint,
+  witness RPC fingerprint, and submission endpoint fingerprint are nonempty
+  sanitized provenance values.
+- \`evidence_records_hash\` is the value written by
+  \`scripts/e10_live_submit_pack.sh\`, not a hand-filled placeholder.
+- Prepare and live-submit rows share the same chain id, canonical anchor,
+  \`nullifier\`, and \`tx_commit\`.
+- \`steps.jsonl\` contains the four required ordered steps with positive
+  elapsed time: exact-witness prepare, live submit, builder inclusion, and
+  confirmation observation.
+- \`witnesses.jsonl\` records \`provider_kind=Reth\` and the paper-preferred
+  \`proof_mode=Sp1Compressed\` when claiming real proof-backend evidence.
+- The final claim is allowed only after \`scripts/final_paper_suite.sh\`
+  succeeds and \`scripts/audit_paper_goal_completion.sh\` reports
+  \`status=complete\`.
+EOF
 
 cat >"${readme}" <<EOF
 # E10 Operator Handoff
@@ -223,6 +385,10 @@ evidence, start Reth, or submit transactions.
 - \`commands.sh\`: ordered preflight, prepare, final-run, and audit commands.
 - \`pack-live-submit.sh\`: packages operator-produced lifecycle records into
   \`${patched_evidence}\`.
+- \`required-inputs.json\`: exact required operator input filenames, templates,
+  schema references, and evidence purpose.
+- \`templates/\`: JSON/JSONL skeletons for the operator-produced input files.
+- \`claim-boundary-checklist.md\`: paper-claim checklist for the E10 live path.
 - \`handoff-manifest.json\`: machine-readable handoff metadata.
 
 ## Required Operator Inputs
@@ -233,6 +399,11 @@ evidence, start Reth, or submit transactions.
 - SP1 leaf ELF.
 - Operator live-submit source, users, steps, events, txs, witnesses,
   replay-inputs, filtering, inclusion-candidates, and inclusions files.
+
+The required operator files live under \`${suite_root}/operator\`. They may be
+produced directly by the sidecar or created from the templates in
+\`${templates_dir}\`, but copied templates are not evidence until every
+placeholder has been replaced with real operator output.
 
 ## Sequence
 
@@ -263,8 +434,23 @@ cat >"${manifest}" <<EOF
     "env_template": "$(json_escape "${env_template}")",
     "commands": "$(json_escape "${commands_sh}")",
     "pack_live_submit": "$(json_escape "${pack_sh}")",
-    "readme": "$(json_escape "${readme}")"
+    "readme": "$(json_escape "${readme}")",
+    "required_inputs": "$(json_escape "${required_inputs}")",
+    "claim_checklist": "$(json_escape "${claim_checklist}")",
+    "templates_dir": "$(json_escape "${templates_dir}")"
   },
+  "required_operator_inputs": [
+    "source.json",
+    "users.jsonl",
+    "steps.jsonl",
+    "events.jsonl",
+    "txs.jsonl",
+    "witnesses.jsonl",
+    "replay-inputs.jsonl",
+    "filtering.jsonl",
+    "inclusion-candidates.jsonl",
+    "inclusions.jsonl"
+  ],
   "final_commands": [
     "$(json_escape "source ${env_template}")",
     "$(json_escape "${commands_sh}")",

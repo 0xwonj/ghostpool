@@ -53,7 +53,7 @@ Concrete success criteria:
 | E10 operator live-submit/include/confirm evidence | Operator import schema, source attestation hash checks, required step timestamps, strict aggregate E10 live-submit requirement | Missing. No validation-passing operator-produced live-submit bundle is present. The harness contract now requires required live-submit latency steps to include positive elapsed time plus ordered operator start/end timestamps. |
 | E10 source provenance | `operator_transcript_hash`, `evidence_records_hash`, shared chain-domain, shared anchor, shared transaction lineage gates | Implemented but not satisfied by current artifacts because the live-submit bundle is absent. |
 | E10 environment probe | `scripts/e10_env_probe.sh`; `target/eval/final-suite-ready-e10-9891326-20260521/operator/e10-environment-probe.json` | Passed for harness structure and blocked for this shell. The probe records no `reth` binary, no Reth DB marker candidates under `/home/wonjae` at depth 6, missing E10 environment variables, and sanitized environment status without exposing signing material. |
-| E10 operator handoff bundle | `scripts/e10_operator_handoff.sh`; `target/eval/final-suite-ready-e10-9891326-20260521/operator/e10-operator-handoff/` | Passed for harness structure. The generated bundle contains `env.template`, ordered commands, live-submit packaging command, README, and `handoff-manifest.json` for the concrete suite root, while preserving the claim boundary that no E10 result exists until real operator evidence, strict aggregation, and the completion audit pass. |
+| E10 operator handoff bundle | `scripts/e10_operator_handoff.sh`; `target/eval/final-suite-ready-e10-9891326-20260521/operator/e10-operator-handoff/` | Passed for harness structure. The generated bundle contains `env.template`, ordered commands, live-submit packaging command, `required-inputs.json`, operator JSON/JSONL templates, `claim-boundary-checklist.md`, README, and `handoff-manifest.json` for the concrete suite root. The generated pack command reports missing operator files with matching template paths, while preserving the claim boundary that no E10 result exists until real operator evidence, strict aggregation, and the completion audit pass. |
 | E10 operator workflow wrapper | `scripts/e10_operator_run.sh`; shell syntax, help, and preflight checks | Passed for harness structure. The wrapper now routes E10 outputs into `GHOSTPOOL_E10_SUITE_ROOT` when final aggregation is requested, rejects split output/suite roots, passes explicit `reth-live` event-source labels, exposes chain ID, optional exact `tx_source`, and block-range controls, runs the SP1 prepare path with `--prover-mode real --verifier-mode real`, and supports `--preflight-only` for path, feature, scalar, range, live-submit contract, ordered step timestamps, and suite-root validation before long E10 commands. |
 | E10 live-submit packer | `scripts/e10_live_submit_pack.sh`; checked-in live-submit schema and hash/preflight commands | Passed for harness structure. The packer composes operator-produced source, users, steps, and lifecycle record arrays into the checked-in live-submit evidence shape, accepts JSON arrays or JSONL rows, runs the existing preflight with hash patching, writes the patched `evidence_records_hash`, and validates the patched JSON before import. It does not synthesize operator evidence. |
 | E10 readiness report | `scripts/e10_readiness_report.sh`; `target/eval/final-suite-ready-e10-9891326-20260521/operator/e10-readiness-report.json` | Passed for harness structure. The report passes the suite root, assembly manifest, operator wrapper, pre-E10 aggregate, and fail-closed aggregate checks, then exits nonzero with explicit missing-input failures for the real Reth database, witness RPC, disposable signing scalar, SP1 ELF unless configured, and operator live-submit evidence. With `GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf`, only the external Reth/operator inputs remain missing. |
@@ -173,11 +173,17 @@ The remaining work is experiment production, not harness architecture:
    exact-witness prepare bundles. When targeting the final suite, set
    `GHOSTPOOL_E10_SUITE_ROOT=<suite-root>` so the wrapper writes the E10 bundles
    directly under the suite root that will be aggregated.
-5. Produce a real operator `reth-live-submit` JSON whose source attestation
-   includes nonzero `operator_transcript_hash`, endpoint fingerprints, and a
-   contiguous Reth capture range. Preflight it with
-   `ghostpool-harness measure reth-live-submit-evidence-check --allow-hash-patch`,
-   then fill the source `evidence_records_hash` with
+5. Produce real operator files under `<suite-root>/operator`: `source.json`,
+   `users.jsonl`, `steps.jsonl`, `events.jsonl`, `txs.jsonl`,
+   `witnesses.jsonl`, `replay-inputs.jsonl`, `filtering.jsonl`,
+   `inclusion-candidates.jsonl`, and `inclusions.jsonl`. The generated
+   handoff bundle contains `required-inputs.json`, templates, and
+   `claim-boundary-checklist.md`, but templates are not evidence. The source
+   attestation must include nonzero `operator_transcript_hash`, endpoint
+   fingerprints, and a contiguous Reth capture range. Package and preflight the
+   files through `pack-live-submit.sh`, which runs
+   `ghostpool-harness measure reth-live-submit-evidence-check --allow-hash-patch`
+   and fills `source.evidence_records_hash` through
    `ghostpool-harness measure reth-live-submit-evidence-hash`.
 6. Run `scripts/final_paper_suite.sh --suite-root <suite-root>` with the E10
    environment configured. The launcher imports the live-submit JSON, runs the

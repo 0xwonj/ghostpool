@@ -204,6 +204,39 @@ else
     "assembly manifest is missing"
 fi
 
+handoff_dir="${suite_root}/operator/e10-operator-handoff"
+handoff_inputs="${handoff_dir}/required-inputs.json"
+handoff_pack="${handoff_dir}/pack-live-submit.sh"
+handoff_checklist="${handoff_dir}/claim-boundary-checklist.md"
+if [[ -x "${handoff_pack}" && -f "${handoff_inputs}" && -f "${handoff_checklist}" && -d "${handoff_dir}/templates" ]] && jq_available; then
+  handoff_required_count="$(jq -r '(.required_inputs // []) | length' "${handoff_inputs}")"
+  handoff_missing_templates=0
+  while IFS= read -r template_path; do
+    if [[ -n "${template_path}" && ! -r "${handoff_dir}/${template_path}" ]]; then
+      handoff_missing_templates=$((handoff_missing_templates + 1))
+    fi
+  done < <(jq -r '(.required_inputs // [])[] | .template // ""' "${handoff_inputs}")
+  if [[ "${handoff_required_count}" == "10" && "${handoff_missing_templates}" == "0" ]]; then
+    add_check "e10_operator_handoff_bundle" \
+      "The concrete suite root must carry operator input templates and claim-boundary guidance." \
+      "${handoff_inputs}" \
+      "pass" \
+      "handoff bundle contains ${handoff_required_count} required input templates and a claim-boundary checklist"
+  else
+    add_check "e10_operator_handoff_bundle" \
+      "The concrete suite root must carry operator input templates and claim-boundary guidance." \
+      "${handoff_inputs}" \
+      "fail" \
+      "unexpected handoff template state: required_inputs=${handoff_required_count}, missing_templates=${handoff_missing_templates}"
+  fi
+else
+  add_check "e10_operator_handoff_bundle" \
+    "The concrete suite root must carry operator input templates and claim-boundary guidance." \
+    "${handoff_dir}" \
+    "fail" \
+    "generated handoff bundle is missing required-inputs.json, templates, claim checklist, executable pack script, or jq"
+fi
+
 pre_e10_package="${suite_root}/aggregate-strict-pre-e10/paper-package.json"
 if [[ -f "${pre_e10_package}" ]] && jq_available; then
   pre_validation="$(jq -r '.validation_summary.all_validation_passed | tostring' "${pre_e10_package}")"

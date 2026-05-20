@@ -171,11 +171,11 @@ paper-evaluation flow:
   available.
 - `scripts/audit_paper_goal_completion.sh` is the machine-readable full-goal
   completion audit. It maps the objective to concrete artifacts and fails
-  unless the master plan, harness scripts, assembled suite root, clean E1-E9
-  pre-E10 package, ready E10 inputs, final strict E1-E10 aggregate, and rendered
-  figures all exist and agree. Against the current suite root it passes the
-  harness-structure items and blocks on E10 readiness, the absent final strict
-  aggregate, and absent final figures.
+  unless the master plan, harness scripts, assembled suite root, concrete E10
+  operator handoff bundle, clean E1-E9 pre-E10 package, ready E10 inputs, final
+  strict E1-E10 aggregate, and rendered figures all exist and agree. Against
+  the current suite root it passes the harness-structure items and blocks on
+  E10 readiness, the absent final strict aggregate, and absent final figures.
 - `scripts/e10_live_submit_pack.sh` packages operator-produced E10 live-submit
   source, user, step, and lifecycle record files into the checked-in
   `reth-live-submit-evidence.schema.json` input shape. It accepts JSON arrays or
@@ -191,9 +191,12 @@ paper-evaluation flow:
   environment variables, matching the readiness blocker.
 - `scripts/e10_operator_handoff.sh` writes a concrete operator handoff bundle
   for a suite root: `env.template`, ordered commands, a live-submit packaging
-  command, README, and `handoff-manifest.json`. The bundle is metadata only and
-  explicitly says that E10 claims still require real operator evidence, strict
-  final aggregation, and a complete audit.
+  command, `required-inputs.json`, operator JSON/JSONL templates, a
+  claim-boundary checklist, README, and `handoff-manifest.json`. The generated
+  pack script fails with file-by-file template guidance when operator inputs
+  are absent. The bundle is metadata only and explicitly says that E10 claims
+  still require real operator evidence, strict final aggregation, and a
+  complete audit.
 
 The remaining gap after the harness milestone is therefore experiment
 production, not an unresolved harness-design question: an operator must produce
@@ -998,9 +1001,11 @@ Implement and validate this package first:
     leaves `operator/e10-environment-probe-final.json`, making Reth DB/RPC/tool
     discovery and missing environment variables reproducible.
     `scripts/e10_operator_handoff.sh` is the concrete suite-root handoff for
-    the operator: it writes the exact environment template and command sequence
-    to produce Reth header, SP1 prepare, live-submit packaging, final aggregate,
-    and completion-audit artifacts.
+    the operator: it writes the exact environment template, command sequence,
+    required-input manifest, operator input templates, claim-boundary checklist,
+    and pack-time missing-input diagnostics needed to produce Reth header, SP1
+    prepare, live-submit packaging, final aggregate, and completion-audit
+    artifacts.
     After rendering figures, it runs
     `scripts/audit_paper_goal_completion.sh` so a successful final run leaves a
     machine-readable prompt-to-artifact completion checklist under
