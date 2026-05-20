@@ -224,18 +224,19 @@ fi
 if grep -q 'diagnostic-paper-figures' "scripts/verify_harness_structure.sh" \
   && grep -q -- '--allow-incomplete' "scripts/verify_harness_structure.sh" \
   && grep -q 'paper figures require a complete strict suite package' "scripts/verify_harness_structure.sh" \
-  && grep -q 'diagnostic_figure_count' "scripts/verify_harness_structure.sh"; then
+  && grep -q 'diagnostic_figure_count' "scripts/verify_harness_structure.sh" \
+  && grep -q 'e8_retention_namespace' "scripts/verify_harness_structure.sh"; then
   add_check "figure_renderer_diagnostic_smoke_gate" \
     "Focused harness verification must exercise figure rendering while preserving the fail-closed final path." \
     "scripts/verify_harness_structure.sh" \
     "pass" \
-    "verification launcher renders diagnostic SVGs from the strict pre-E10 package and confirms the renderer rejects that incomplete package without --allow-incomplete"
+    "verification launcher renders diagnostic SVGs from the strict pre-E10 package, requires the E8 mixed namespace figure, and confirms the renderer rejects that incomplete package without --allow-incomplete"
 else
   add_check "figure_renderer_diagnostic_smoke_gate" \
     "Focused harness verification must exercise figure rendering while preserving the fail-closed final path." \
     "scripts/verify_harness_structure.sh" \
     "fail" \
-    "verification launcher does not visibly exercise diagnostic figure rendering and incomplete-suite rejection"
+    "verification launcher does not visibly exercise diagnostic figure rendering, E8 mixed namespace rendering, and incomplete-suite rejection"
 fi
 
 if grep -q 'scripts/e10_operator_provenance.sh' "scripts/verify_harness_structure.sh" \
@@ -562,6 +563,7 @@ if [[ -f "${figures_manifest}" ]] && jq_available; then
   figure_required_present="$(jq -r '.suite_summary.all_required_present // false | tostring' "${figures_manifest}")"
   figure_required_paper="$(jq -r '.suite_summary.all_required_paper_usable // false | tostring' "${figures_manifest}")"
   figure_e10_status="$(jq -r '((.suite_summary.experiments // [])[] | select(.experiment=="E10") | .status) // "unknown"' "${figures_manifest}")"
+  figure_e8_namespace_count="$(jq -r '[.outputs[]? | select(.kind == "e8_retention_namespace")] | length' "${figures_manifest}")"
   figure_file_failures=0
   figure_file_problem=""
   while IFS= read -r manifest_figure_path; do
@@ -593,7 +595,7 @@ if [[ -f "${figures_manifest}" ]] && jq_available; then
       fi
     fi
   done < <(jq -r '(.outputs // [])[] | .path // ""' "${figures_manifest}")
-  if [[ "${figure_count}" -gt 0 && "${figure_aggregate_dir}" == "${expected_final_aggregate:-}" && "${figure_package}" == "${expected_figure_package:-${final_package}}" && "${figure_allow_incomplete}" == "false" && "${figure_admission_mode}" == "strict" && "${figure_required_count}" == "10" && "${figure_paper_count}" == "10" && "${figure_required_present}" == "true" && "${figure_required_paper}" == "true" && "${figure_e10_status}" == "present-paper-usable" && "${figure_file_failures}" -eq 0 ]]; then
+  if [[ "${figure_count}" -gt 0 && "${figure_aggregate_dir}" == "${expected_final_aggregate:-}" && "${figure_package}" == "${expected_figure_package:-${final_package}}" && "${figure_allow_incomplete}" == "false" && "${figure_admission_mode}" == "strict" && "${figure_required_count}" == "10" && "${figure_paper_count}" == "10" && "${figure_required_present}" == "true" && "${figure_required_paper}" == "true" && "${figure_e10_status}" == "present-paper-usable" && "${figure_e8_namespace_count}" -eq 1 && "${figure_file_failures}" -eq 0 ]]; then
     add_check "paper_figures" \
       "Paper figures must be rendered from the admitted final strict aggregate." \
       "${figures_manifest}" \
@@ -604,7 +606,7 @@ if [[ -f "${figures_manifest}" ]] && jq_available; then
       "Paper figures must be rendered from the admitted final strict aggregate." \
       "${figures_manifest}" \
       "fail" \
-      "unexpected figure manifest: outputs=${figure_count}, aggregate_dir=${figure_aggregate_raw:-missing}, expected_aggregate_dir=${expected_final_aggregate:-missing}, paper_package=${figure_package:-missing}, allow_incomplete=${figure_allow_incomplete}, manifest_admission_mode=${figure_admission_mode}, manifest_required_experiment_count=${figure_required_count}, manifest_paper_usable_experiment_count=${figure_paper_count}, manifest_all_required_present=${figure_required_present}, manifest_all_required_paper_usable=${figure_required_paper}, manifest_E10=${figure_e10_status}, figure_file_failures=${figure_file_failures}${figure_file_problem:+, first_problem=${figure_file_problem}}"
+      "unexpected figure manifest: outputs=${figure_count}, aggregate_dir=${figure_aggregate_raw:-missing}, expected_aggregate_dir=${expected_final_aggregate:-missing}, paper_package=${figure_package:-missing}, allow_incomplete=${figure_allow_incomplete}, manifest_admission_mode=${figure_admission_mode}, manifest_required_experiment_count=${figure_required_count}, manifest_paper_usable_experiment_count=${figure_paper_count}, manifest_all_required_present=${figure_required_present}, manifest_all_required_paper_usable=${figure_required_paper}, manifest_E10=${figure_e10_status}, e8_namespace_figures=${figure_e8_namespace_count}, figure_file_failures=${figure_file_failures}${figure_file_problem:+, first_problem=${figure_file_problem}}"
   fi
 else
   add_check "paper_figures" \

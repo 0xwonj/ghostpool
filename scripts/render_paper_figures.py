@@ -364,6 +364,133 @@ def suite_coverage(path: Path, package: dict) -> dict:
     return {"path": str(path), "kind": "suite_coverage", "title": "Suite Coverage Admission"}
 
 
+def e8_retention_namespace(path: Path, package: dict) -> dict | None:
+    experiments = package.get("suite_summary", {}).get("experiments", [])
+    e8 = next((item for item in experiments if item.get("experiment") == "E8"), None)
+    if not e8:
+        return None
+    requirements = e8.get("coverage_requirements") or []
+    matrix_req = next(
+        (
+            req
+            for req in requirements
+            if "batch x horizon x depth matrix" in req.get("requirement", "")
+        ),
+        {},
+    )
+    namespace_req = next(
+        (
+            req
+            for req in requirements
+            if "plaintext-DLEQ/encrypted namespace" in req.get("requirement", "")
+        ),
+        {},
+    )
+    observed_matrix = set(matrix_req.get("observed_values") or [])
+    observed_namespace = set(namespace_req.get("observed_values") or [])
+    if not observed_matrix and not observed_namespace:
+        return None
+
+    batches = [1, 100, 1000]
+    columns = [(64, 1), (64, 2), (64, 8), (256, 1), (256, 2), (256, 8)]
+    width = 1120
+    height = 620
+    left = 118
+    top = 146
+    cell_w = 98
+    cell_h = 72
+    matrix_w = cell_w * len(columns)
+    body = [
+        f'<rect x="0" y="0" width="{width}" height="{height}" fill="white"/>',
+        text(32, 44, "E8 Retention And Shared Namespace Evidence", 24, weight="700"),
+        text(
+            32,
+            70,
+            "Strict-suite retention coverage plus the mixed plaintext-DLEQ/encrypted nullifier row.",
+            13,
+            COLORS["muted"],
+        ),
+        text(left, 118, "Retention/reorg matrix", 15, COLORS["ink"], weight="700"),
+    ]
+    for col, (horizon, depth) in enumerate(columns):
+        x = left + col * cell_w + cell_w / 2
+        body.append(text(x, top - 22, f"H{horizon}", 12, COLORS["ink"], "middle", "700"))
+        body.append(text(x, top - 6, f"D{depth}", 11, COLORS["muted"], "middle"))
+    for row_idx, batch in enumerate(batches):
+        y = top + row_idx * cell_h
+        body.append(text(left - 16, y + cell_h / 2 + 4, f"B{batch}", 13, COLORS["ink"], "end", "700"))
+        for col, (horizon, depth) in enumerate(columns):
+            x = left + col * cell_w
+            key = f"batch={batch},horizon={horizon},depth={depth}"
+            present = key in observed_matrix
+            color = COLORS["green"] if present else COLORS["red"]
+            label = "pass" if present else "miss"
+            body.append(
+                f'<rect x="{x}" y="{y}" width="{cell_w - 8}" height="{cell_h - 8}" '
+                f'rx="4" fill="{color}" opacity="0.9"/>'
+            )
+            body.append(text(x + (cell_w - 8) / 2, y + cell_h / 2 + 4, label, 13, "white", "middle", "700"))
+
+    namespace_x = left + matrix_w + 54
+    namespace_y = top
+    namespace_pass = "plaintext-dleq-confirms-encrypted-candidate" in observed_namespace
+    namespace_color = COLORS["green"] if namespace_pass else COLORS["red"]
+    body.extend(
+        [
+            text(namespace_x, 118, "Mixed namespace row", 15, COLORS["ink"], weight="700"),
+            f'<rect x="{namespace_x}" y="{namespace_y}" width="286" height="208" rx="6" '
+            f'fill="{COLORS["surface"]}" stroke="{namespace_color}" stroke-width="2"/>',
+            f'<circle cx="{namespace_x + 44}" cy="{namespace_y + 54}" r="16" fill="{COLORS["blue"]}"/>',
+            text(namespace_x + 76, namespace_y + 60, "encrypted candidate", 13, COLORS["ink"], weight="700"),
+            f'<line x1="{namespace_x + 44}" y1="{namespace_y + 80}" x2="{namespace_x + 44}" '
+            f'y2="{namespace_y + 122}" stroke="{COLORS["axis"]}" stroke-width="2"/>',
+            f'<circle cx="{namespace_x + 44}" cy="{namespace_y + 148}" r="16" fill="{COLORS["teal"]}"/>',
+            text(namespace_x + 76, namespace_y + 142, "plaintext-DLEQ", 13, COLORS["ink"], weight="700"),
+            text(namespace_x + 76, namespace_y + 162, "confirmation", 13, COLORS["ink"], weight="700"),
+            text(namespace_x + 24, namespace_y + 198, "same nullifier index", 12, COLORS["muted"]),
+        ]
+    )
+    badge = "observed" if namespace_pass else "missing"
+    body.append(
+        f'<rect x="{namespace_x}" y="{namespace_y + 236}" width="154" height="34" rx="4" '
+        f'fill="{namespace_color}" opacity="0.92"/>'
+    )
+    body.append(text(namespace_x + 77, namespace_y + 258, badge, 14, "white", "middle", "700"))
+
+    body.extend(
+        [
+            text(left, 424, f"E8 status: {e8.get('status', 'unknown')}", 13, COLORS["ink"], weight="700"),
+            text(
+                left,
+                448,
+                f"paper-usable E8 runs: {e8.get('paper_usable_run_count', 0)}",
+                13,
+                COLORS["muted"],
+            ),
+            text(
+                left,
+                480,
+                "Claim boundary: this is local artifact-stream evidence for a shared nullifier namespace.",
+                12,
+                COLORS["muted"],
+            ),
+            text(
+                left,
+                500,
+                "Live Reth extraction and operator submission remain gated by E10.",
+                12,
+                COLORS["muted"],
+            ),
+        ]
+    )
+    write_svg(path, width, height, body)
+    return {
+        "path": str(path),
+        "kind": "e8_retention_namespace",
+        "title": "E8 Retention And Shared Namespace Evidence",
+    }
+
+
 def mempool_scale_counts(path: Path, rows: list[dict[str, str]]) -> dict | None:
     selected: dict[tuple[str, int], float] = {}
     for row in paper_rows(rows):
@@ -518,6 +645,7 @@ def render_all(aggregate_dir: Path, out_dir: Path, allow_incomplete: bool) -> di
     outputs: list[dict] = []
     outputs.append(suite_coverage(out_dir / "suite-coverage.svg", package))
     for rendered in [
+        e8_retention_namespace(out_dir / "e8-retention-namespace.svg", package),
         mempool_scale_counts(out_dir / "mempool-scale-prepared.svg", counts_rows),
         e5_queue_heatmap(out_dir / "e5-modeled-queue-depth.svg", queue_rows),
         rejection_coverage(out_dir / "e7-rejection-coverage.svg", rejection_rows),

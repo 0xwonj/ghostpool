@@ -222,18 +222,19 @@ fi
 if grep -q 'diagnostic-paper-figures' "scripts/verify_harness_structure.sh" \
   && grep -q -- '--allow-incomplete' "scripts/verify_harness_structure.sh" \
   && grep -q 'paper figures require a complete strict suite package' "scripts/verify_harness_structure.sh" \
-  && grep -q 'diagnostic_figure_count' "scripts/verify_harness_structure.sh"; then
+  && grep -q 'diagnostic_figure_count' "scripts/verify_harness_structure.sh" \
+  && grep -q 'e8_retention_namespace' "scripts/verify_harness_structure.sh"; then
   add_check "figure_renderer_diagnostic_smoke_gate" \
     "Focused harness verification must exercise figure rendering while preserving the fail-closed final path." \
     "scripts/verify_harness_structure.sh" \
     "pass" \
-    "verification launcher renders diagnostic SVGs from the strict pre-E10 package and confirms the renderer rejects that incomplete package without --allow-incomplete"
+    "verification launcher renders diagnostic SVGs from the strict pre-E10 package, requires the E8 mixed namespace figure, and confirms the renderer rejects that incomplete package without --allow-incomplete"
 else
   add_check "figure_renderer_diagnostic_smoke_gate" \
     "Focused harness verification must exercise figure rendering while preserving the fail-closed final path." \
     "scripts/verify_harness_structure.sh" \
     "fail" \
-    "verification launcher does not visibly exercise diagnostic figure rendering and incomplete-suite rejection"
+    "verification launcher does not visibly exercise diagnostic figure rendering, E8 mixed namespace rendering, and incomplete-suite rejection"
 fi
 
 if grep -q 'scripts/e10_operator_provenance.sh' "scripts/verify_harness_structure.sh" \

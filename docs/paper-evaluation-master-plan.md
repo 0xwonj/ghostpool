@@ -192,8 +192,10 @@ paper-evaluation flow:
   render paper figures unless `paper-package.json` reports passing validation,
   paper-usable rows, all required experiments present, and all required
   experiments paper-usable under `admission_mode=strict`, with the canonical
-  ten-experiment suite count. The explicit `--allow-incomplete` flag is
-  reserved for diagnostic smoke figures and is not used by
+  ten-experiment suite count. Its output set includes a visible E8 retention
+  figure for the mixed plaintext-DLEQ/encrypted nullifier namespace claim, so
+  that claim is not only hidden in the JSON manifest. The explicit
+  `--allow-incomplete` flag is reserved for diagnostic smoke figures and is not used by
   `scripts/final_paper_suite.sh`.
 - `scripts/audit_paper_goal_completion.sh` is the machine-readable full-goal
   completion audit. It maps the objective to concrete artifacts and fails
@@ -224,7 +226,8 @@ paper-evaluation flow:
   syntax checks, whitespace check, diagnostic pre-E10 SVG rendering, full-goal
   audit, and harness-structure audit. The diagnostic figure check renders the
   strict pre-E10 package only with `--allow-incomplete`, verifies the generated
-  SVG outputs, and confirms that the same package is rejected without that flag.
+  SVG outputs, requires the visible E8 mixed plaintext-DLEQ/encrypted namespace
+  figure, and confirms that the same package is rejected without that flag.
   This prevents a stale cargo test filter from looking like a successful
   focused verification run after running zero tests, and prevents figure
   renderer readiness from being inferred only from code inspection.

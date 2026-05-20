@@ -148,6 +148,11 @@ if [[ "${diagnostic_allow_incomplete}" != "true" || "${diagnostic_figure_count}"
   echo "diagnostic figure manifest is not an explicit nonempty incomplete-suite smoke render: ${diagnostic_manifest}" >&2
   exit 1
 fi
+diagnostic_e8_namespace_count="$(jq -r '[.outputs[]? | select(.kind == "e8_retention_namespace")] | length' "${diagnostic_manifest}")"
+if [[ "${diagnostic_e8_namespace_count}" -ne 1 ]]; then
+  echo "diagnostic figures do not include the E8 mixed plaintext/encrypted namespace figure" >&2
+  exit 1
+fi
 while IFS= read -r figure_path; do
   if [[ ! -s "${figure_path}" ]]; then
     echo "diagnostic figure output is missing or empty: ${figure_path}" >&2
