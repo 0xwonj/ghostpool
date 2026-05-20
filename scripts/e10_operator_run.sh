@@ -18,6 +18,8 @@ Optional environment:
   GHOSTPOOL_E10_ROOT                Output root. Default: target/eval/e10-operator-<utc>.
   GHOSTPOOL_E10_RUN_ID              Run-id prefix. Default: e10-operator-<utc>.
   GHOSTPOOL_E10_FEATURES            Cargo features. Default: reth json-rpc sp1.
+  GHOSTPOOL_E10_CHAIN_ID            EVM chain ID. Default: 31337.
+  GHOSTPOOL_E10_TX_SOURCE           Optional exact live-submit tx_source label.
   GHOSTPOOL_E10_BLOCK_COUNT         Canonical Reth blocks to observe. Default: 1.
   GHOSTPOOL_E10_START_BLOCK         Optional first canonical block number.
   GHOSTPOOL_LIVE_SUBMIT_EVIDENCE    Operator live-submit JSON to hash and import.
@@ -146,10 +148,12 @@ fi
 run_id="${GHOSTPOOL_E10_RUN_ID:-e10-operator-${stamp}}"
 features="${GHOSTPOOL_E10_FEATURES:-reth json-rpc sp1}"
 block_count="${GHOSTPOOL_E10_BLOCK_COUNT:-1}"
+chain_id="${GHOSTPOOL_E10_CHAIN_ID:-31337}"
 require_existing_path GHOSTPOOL_RETH_DB "${GHOSTPOOL_RETH_DB}"
 require_readable_file GHOSTPOOL_SP1_ELF "${GHOSTPOOL_SP1_ELF}"
 require_hex_32_bytes GHOSTPOOL_E10_SIGNING_SCALAR "${GHOSTPOOL_E10_SIGNING_SCALAR}"
 require_positive_uint GHOSTPOOL_E10_BLOCK_COUNT "${block_count}"
+require_positive_uint GHOSTPOOL_E10_CHAIN_ID "${chain_id}"
 require_feature reth
 require_feature json-rpc
 require_feature sp1
@@ -171,11 +175,30 @@ reth_range_args=(--block-count "${block_count}")
 if [[ -n "${GHOSTPOOL_E10_START_BLOCK:-}" ]]; then
   reth_range_args+=(--start-block "${GHOSTPOOL_E10_START_BLOCK}")
 fi
+common_run_args=(--chain-id "${chain_id}")
+evidence_check_args=(--chain-id "${chain_id}" --allow-hash-patch)
+if [[ -n "${GHOSTPOOL_E10_TX_SOURCE:-}" ]]; then
+  common_run_args+=(--tx-source "${GHOSTPOOL_E10_TX_SOURCE}")
+  evidence_check_args+=(--tx-source "${GHOSTPOOL_E10_TX_SOURCE}")
+fi
 
 if [[ "${preflight_only}" -eq 1 ]]; then
+  if [[ -n "${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE:-}" ]]; then
+    echo "Checking operator live-submit evidence contract..."
+    cargo run -p ghostpool-harness --features "${features}" -- \
+      measure reth-live-submit-evidence-check \
+      --input "${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE}" \
+      "${evidence_check_args[@]}"
+  fi
   echo "E10 preflight passed."
   echo "E10 output root: ${root}"
+  echo "E10 chain id: ${chain_id}"
   echo "Reth block range args: ${reth_range_args[*]}"
+  if [[ -n "${GHOSTPOOL_E10_TX_SOURCE:-}" ]]; then
+    echo "Expected live-submit tx_source: ${GHOSTPOOL_E10_TX_SOURCE}"
+  else
+    echo "Expected live-submit tx_source: any"
+  fi
   if [[ -n "${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE:-}" ]]; then
     echo "Operator live-submit evidence: ${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE}"
   else
@@ -192,10 +215,12 @@ fi
 mkdir -p "${operator_dir}"
 
 echo "E10 output root: ${root}"
+echo "E10 chain id: ${chain_id}"
 echo "Reth block range args: ${reth_range_args[*]}"
 echo "Running canonical Reth header observation..."
 cargo run -p ghostpool-harness --features "${features}" -- \
   run reth-live \
+  "${common_run_args[@]}" \
   --backend reth \
   --event-source reth-live \
   --profile evaluation \
@@ -208,6 +233,7 @@ cargo run -p ghostpool-harness --features "${features}" -- \
 echo "Running Reth exact-witness SP1 prepare-only evidence..."
 cargo run -p ghostpool-harness --features "${features}" -- \
   run reth-live \
+  "${common_run_args[@]}" \
   --backend reth \
   --event-source reth-live \
   --profile evaluation \
@@ -225,8 +251,14 @@ cargo run -p ghostpool-harness --features "${features}" -- \
 
 if [[ -n "${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE:-}" ]]; then
   patched_evidence="${operator_dir}/reth-live-submit-evidence.patched.json"
+  echo "Checking operator live-submit evidence contract..."
+  cargo run -p ghostpool-harness --features "${features}" -- \
+    measure reth-live-submit-evidence-check \
+    --input "${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE}" \
+    "${evidence_check_args[@]}"
+
   echo "Hashing and patching operator live-submit evidence..."
-  cargo run -p ghostpool-harness -- \
+  cargo run -p ghostpool-harness --features "${features}" -- \
     measure reth-live-submit-evidence-hash \
     --input "${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE}" \
     --out "${patched_evidence}"
@@ -234,6 +266,7 @@ if [[ -n "${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE:-}" ]]; then
   echo "Importing operator live-submit evidence..."
   cargo run -p ghostpool-harness --features "${features}" -- \
     run reth-live \
+    "${common_run_args[@]}" \
     --backend reth \
     --event-source reth-live \
     --profile evaluation \

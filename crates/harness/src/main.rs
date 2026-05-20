@@ -437,6 +437,10 @@ enum MeasureKind {
     /// Measure envelope serialization component sizes.
     #[command(name = "envelope-size")]
     EnvelopeSize(MeasureEnvelopeArgs),
+    /// Validate operator Reth live-submit evidence without importing it.
+    #[cfg(feature = "reth")]
+    #[command(name = "reth-live-submit-evidence-check")]
+    RethLiveSubmitEvidenceCheck(RethLiveSubmitEvidenceCheckArgs),
     /// Compute the source evidence_records_hash for operator Reth live-submit evidence.
     #[cfg(feature = "reth")]
     #[command(name = "reth-live-submit-evidence-hash")]
@@ -468,6 +472,23 @@ struct RethLiveSubmitEvidenceHashArgs {
     /// Optional output JSON with source.evidence_records_hash filled.
     #[arg(long)]
     out: Option<PathBuf>,
+}
+
+#[cfg(feature = "reth")]
+#[derive(Debug, ClapArgs)]
+struct RethLiveSubmitEvidenceCheckArgs {
+    /// Operator live-submit evidence JSON to validate.
+    #[arg(long)]
+    input: PathBuf,
+    /// Expected EVM chain ID for the operator source attestation.
+    #[arg(long, default_value_t = 31337)]
+    chain_id: u64,
+    /// Optional exact transaction source label for the operator source attestation.
+    #[arg(long)]
+    tx_source: Option<String>,
+    /// Permit a stale or placeholder source.evidence_records_hash when the caller will patch it.
+    #[arg(long)]
+    allow_hash_patch: bool,
 }
 
 #[derive(Debug, ClapArgs)]
@@ -3091,9 +3112,11 @@ async fn execute_reth_live_prepare_step(
 }
 
 #[cfg(feature = "reth")]
-fn validate_reth_live_submit_source_input(
+fn validate_reth_live_submit_source_contract(
     source: &RethLiveSubmitSourceRecord,
-    common: &CommonRunArgs,
+    expected_chain_id: u64,
+    expected_tx_source: Option<&str>,
+    allow_hash_patch: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if source.privacy_class != "aggregate" {
         return Err("reth live submit source privacy_class must be aggregate".into());
@@ -3101,22 +3124,25 @@ fn validate_reth_live_submit_source_input(
     if source.source_kind != "operator-reth-live-submit" {
         return Err("reth live submit source_kind must be operator-reth-live-submit".into());
     }
-    if source.chain_id != common.chain_id {
+    if source.chain_id != expected_chain_id {
         return Err(format!(
-            "reth live submit source chain_id {} does not match --chain-id {}",
-            source.chain_id, common.chain_id
+            "reth live submit source chain_id {} does not match expected --chain-id {}",
+            source.chain_id, expected_chain_id
         )
         .into());
     }
     if source.event_source != "reth-live" {
         return Err("reth live submit source event_source must be reth-live".into());
     }
-    if common.tx_source != "generated" && common.tx_source != source.tx_source {
-        return Err(format!(
-            "reth live submit source tx_source {} does not match explicit --tx-source {}",
-            source.tx_source, common.tx_source
-        )
-        .into());
+    match expected_tx_source.filter(|expected_tx_source| *expected_tx_source != "generated") {
+        Some(expected_tx_source) if expected_tx_source != source.tx_source => {
+            return Err(format!(
+                "reth live submit source tx_source {} does not match explicit --tx-source {}",
+                source.tx_source, expected_tx_source
+            )
+            .into());
+        }
+        _ => {}
     }
     if source.tx_source.trim().is_empty()
         || source.sidecar_run_id.trim().is_empty()
@@ -3141,13 +3167,15 @@ fn validate_reth_live_submit_source_input(
     }
     if source.source_command_hash == B256::ZERO
         || source.operator_transcript_hash == B256::ZERO
-        || source.evidence_records_hash == B256::ZERO
         || source.capture_start_block_hash == B256::ZERO
         || source.capture_end_block_hash == B256::ZERO
     {
         return Err(
-            "reth live submit source command, operator transcript, evidence record, and capture block hashes must be nonzero".into(),
+            "reth live submit source command, operator transcript, and capture block hashes must be nonzero".into(),
         );
+    }
+    if !allow_hash_patch && source.evidence_records_hash == B256::ZERO {
+        return Err("reth live submit source evidence_records_hash must be nonzero".into());
     }
     if source.captured_at_unix_ms == 0 {
         return Err("reth live submit source captured_at_unix_ms must be positive".into());
@@ -3345,6 +3373,21 @@ fn read_reth_live_submit_evidence_input(
     common: &CommonRunArgs,
     evidence_path: &Path,
 ) -> Result<RethLiveSubmitEvidenceInput, Box<dyn std::error::Error>> {
+    read_reth_live_submit_evidence_input_with_expectations(
+        evidence_path,
+        common.chain_id,
+        Some(common.tx_source.as_str()),
+        false,
+    )
+}
+
+#[cfg(feature = "reth")]
+fn read_reth_live_submit_evidence_input_with_expectations(
+    evidence_path: &Path,
+    expected_chain_id: u64,
+    expected_tx_source: Option<&str>,
+    allow_hash_patch: bool,
+) -> Result<RethLiveSubmitEvidenceInput, Box<dyn std::error::Error>> {
     validate_json_file_against_schema_text(
         "reth-live-submit-evidence.schema.json",
         RETH_LIVE_SUBMIT_EVIDENCE_INPUT_SCHEMA,
@@ -3371,7 +3414,12 @@ fn read_reth_live_submit_evidence_input(
         )
         .into());
     }
-    validate_reth_live_submit_source_input(source, common)?;
+    validate_reth_live_submit_source_contract(
+        source,
+        expected_chain_id,
+        expected_tx_source,
+        allow_hash_patch,
+    )?;
     if users.is_empty() {
         return Err("reth live submit evidence must include at least one manifest user".into());
     }
@@ -3379,7 +3427,7 @@ fn read_reth_live_submit_evidence_input(
     let records_for_hash: LifecycleRecords = evidence.records.clone().into();
     let computed_hash =
         reth_live_submit_evidence_records_hash(users, &evidence.steps, &records_for_hash);
-    if source.evidence_records_hash != computed_hash {
+    if !allow_hash_patch && source.evidence_records_hash != computed_hash {
         return Err(format!(
             "reth live submit source evidence_records_hash {} does not match imported evidence hash {}",
             source.evidence_records_hash, computed_hash
@@ -5682,10 +5730,51 @@ async fn measure_command(command: MeasureCommand) -> Result<(), Box<dyn std::err
     match command.kind {
         MeasureKind::EnvelopeSize(args) => measure_envelope_size(args).await,
         #[cfg(feature = "reth")]
+        MeasureKind::RethLiveSubmitEvidenceCheck(args) => {
+            measure_reth_live_submit_evidence_check(args)
+        }
+        #[cfg(feature = "reth")]
         MeasureKind::RethLiveSubmitEvidenceHash(args) => {
             measure_reth_live_submit_evidence_hash(args)
         }
     }
+}
+
+#[cfg(feature = "reth")]
+fn measure_reth_live_submit_evidence_check(
+    args: RethLiveSubmitEvidenceCheckArgs,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let expected_tx_source = args.tx_source.as_deref().unwrap_or("generated");
+    let evidence = read_reth_live_submit_evidence_input_with_expectations(
+        &args.input,
+        args.chain_id,
+        Some(expected_tx_source),
+        args.allow_hash_patch,
+    )?;
+    let records: LifecycleRecords = evidence.records.clone().into();
+    let evidence_records_hash =
+        reth_live_submit_evidence_records_hash(&evidence.users, &evidence.steps, &records);
+    let source_hash_status = if evidence.source.evidence_records_hash == evidence_records_hash {
+        "matched"
+    } else {
+        "patch-required"
+    };
+    println!(
+        "reth live submit evidence check passed: input={} chain_id={} users={} steps={} reth_events={} evidence_records_hash={} source_hash_status={}",
+        args.input.display(),
+        evidence.source.chain_id,
+        evidence.users.len(),
+        evidence.steps.len(),
+        evidence
+            .records
+            .events
+            .iter()
+            .filter(|event| event.event_kind == "new-block" && event.source == "reth")
+            .count(),
+        evidence_records_hash,
+        source_hash_status
+    );
+    Ok(())
 }
 
 #[cfg(feature = "reth")]
@@ -10104,6 +10193,161 @@ mod tests {
     }
 
     #[cfg(feature = "reth")]
+    fn reth_live_submit_schema_value_with_valid_records() -> serde_json::Value {
+        let mut evidence = minimal_reth_live_submit_schema_value();
+        let block_hash = B256::repeat_byte(0x22);
+        let state_root = B256::with_last_byte(2);
+        let nullifier = B256::repeat_byte(0x71);
+        let tx_commit = B256::repeat_byte(0x72);
+        let payload_commitment = B256::repeat_byte(0x73);
+        let ciphertext_commitment = B256::repeat_byte(0x74);
+        let ciphertext_hash = B256::repeat_byte(0x75);
+        let anchor = serde_json::json!({
+            "block_number": 1,
+            "block_hash": block_hash,
+            "state_root": state_root,
+            "base_fee_per_gas": "0x0"
+        });
+        let expected_envelope = serde_json::json!({
+            "nullifier": nullifier,
+            "tx_commit": tx_commit,
+            "payload_commitment": payload_commitment,
+            "ciphertext_commitment": ciphertext_commitment,
+            "ciphertext_len": 1,
+            "ciphertext_hash": ciphertext_hash,
+            "encryption_label": "test-encryption",
+            "encryption_randomness": "deterministic-local-fixed-rng",
+            "encryption_epoch": "test-epoch",
+            "encryption_seed": 0
+        });
+        let witness_report = serde_json::json!({
+            "provider_kind": "JsonRpc",
+            "exact_block_hash": block_hash,
+            "chain_id": 31337,
+            "address_disclosed": true,
+            "nonce_disclosed": true,
+            "remote_endpoint_used": true,
+            "disclosure": "test exact-block JSON-RPC witness"
+        });
+        let prover_report = serde_json::json!({
+            "backend_kind": "Sp1",
+            "proof_mode": "Sp1Compressed",
+            "manifest_hash": B256::repeat_byte(0x81),
+            "protocol_hash": B256::repeat_byte(0x82),
+            "public_input_hash": B256::repeat_byte(0x83),
+            "proof_size_bytes": 1,
+            "proving_time": {"secs": 0, "nanos": 1},
+            "privacy_profile": {
+                "local_prover": true,
+                "remote_witness_disclosure": false,
+                "witness_disclosure": "test local prover"
+            },
+            "warnings": []
+        });
+        evidence["records"] = serde_json::json!({
+            "events": [
+                serde_json::to_value(reth_live_event_record(
+                    1,
+                    block_hash,
+                    Vec::new(),
+                ))
+                .unwrap()
+            ],
+            "txs": [{
+                "privacy_class": "restricted-diagnostic",
+                "stage": "prepared",
+                "status": "ok",
+                "user_label": "operator-user-0",
+                "tx_source": "operator-sidecar",
+                "sender": "0x1111111111111111111111111111111111111111",
+                "nonce": 0,
+                "signed_tx_len": 1,
+                "nullifier": nullifier,
+                "tx_commit": tx_commit,
+                "anchor": anchor,
+                "payload_commitment": payload_commitment,
+                "ciphertext_commitment": ciphertext_commitment,
+                "ciphertext_hash": ciphertext_hash,
+                "ciphertext_len": 1,
+                "encryption_label": "test-encryption",
+                "encryption_randomness": "deterministic-local-fixed-rng"
+            }],
+            "witnesses": [{
+                "privacy_class": "restricted-diagnostic",
+                "user_label": "operator-user-0",
+                "nullifier": nullifier,
+                "witness_report": witness_report,
+                "prover_report": prover_report
+            }],
+            "replay_inputs": [{
+                "privacy_class": "restricted-diagnostic",
+                "user_label": "operator-user-0",
+                "tx_source": "operator-sidecar",
+                "sender": "0x1111111111111111111111111111111111111111",
+                "nonce": 0,
+                "anchor": anchor,
+                "signed_tx": "0x01",
+                "signed_tx_len": 1,
+                "signed_tx_hash": B256::repeat_byte(0x76),
+                "account_proof": {
+                    "account_rlp": null,
+                    "proof_nodes": []
+                },
+                "witness_report": witness_report,
+                "expected_envelope": expected_envelope
+            }],
+            "filtering": [{
+                "privacy_class": "stream-metrics",
+                "source": "reth-live-submit",
+                "confirmation_block_number": 1,
+                "confirmation_block_hash": block_hash,
+                "confirmed_artifacts": [],
+                "candidate_count_before": 1,
+                "candidate_count_after": 1,
+                "pool_size_before": 1,
+                "pool_size_after": 1
+            }],
+            "inclusion_candidates": [{
+                "privacy_class": "builder-visible-simulation",
+                "block_number": 1,
+                "nullifier": nullifier,
+                "tx_commit": tx_commit,
+                "ciphertext_commitment": ciphertext_commitment,
+                "payload_commitment": payload_commitment,
+                "anchor_block_number": 1,
+                "anchor_block_hash": block_hash,
+                "gas_limit": 21000,
+                "max_fee_per_gas": "0x1",
+                "max_priority_fee_per_gas": "0x1",
+                "candidate_sequence": 0,
+                "candidate_status": "selected",
+                "filter_reason": null
+            }],
+            "inclusions": [{
+                "privacy_class": "builder-visible-simulation",
+                "block_number": 1,
+                "block_hash": block_hash,
+                "nullifier": nullifier,
+                "tx_commit": tx_commit,
+                "ciphertext_commitment": ciphertext_commitment,
+                "inclusion_policy": "reth-live-submit",
+                "confirmation_artifact_hash": B256::repeat_byte(0x77)
+            }]
+        });
+        evidence
+    }
+
+    #[cfg(feature = "reth")]
+    fn patch_reth_live_submit_schema_hash(evidence: &mut serde_json::Value) -> B256 {
+        let typed: RethLiveSubmitEvidenceHashInput =
+            serde_json::from_value(evidence.clone()).unwrap();
+        let records: LifecycleRecords = typed.records.into();
+        let hash = reth_live_submit_evidence_records_hash(&typed.users, &typed.steps, &records);
+        evidence["source"]["evidence_records_hash"] = serde_json::Value::String(hash.to_string());
+        hash
+    }
+
+    #[cfg(feature = "reth")]
     #[test]
     fn reth_live_submit_input_schema_rejects_nested_contract_drift() {
         let dir = tempfile::tempdir().unwrap();
@@ -10315,6 +10559,79 @@ mod tests {
             patched_hash,
             reth_live_submit_evidence_records_hash(&patched.users, &patched.steps, &records)
         );
+    }
+
+    #[cfg(feature = "reth")]
+    #[test]
+    fn reth_live_submit_evidence_check_command_preflights_contract() {
+        let parsed = cli(&[
+            "measure",
+            "reth-live-submit-evidence-check",
+            "--input",
+            "operator-evidence.json",
+            "--chain-id",
+            "31337",
+            "--tx-source",
+            "operator-sidecar",
+            "--allow-hash-patch",
+        ])
+        .unwrap();
+        match parsed.command {
+            Command::Measure(MeasureCommand {
+                kind: MeasureKind::RethLiveSubmitEvidenceCheck(args),
+            }) => {
+                assert_eq!(args.input, PathBuf::from("operator-evidence.json"));
+                assert_eq!(args.chain_id, 31337);
+                assert_eq!(args.tx_source.as_deref(), Some("operator-sidecar"));
+                assert!(args.allow_hash_patch);
+            }
+            _ => panic!("expected reth live-submit evidence check command"),
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("operator-evidence.json");
+        let mut evidence = reth_live_submit_schema_value_with_valid_records();
+        evidence["source"]["evidence_records_hash"] = B256::ZERO.to_string().into();
+        write_json(&input, &evidence).unwrap();
+
+        measure_reth_live_submit_evidence_check(RethLiveSubmitEvidenceCheckArgs {
+            input: input.clone(),
+            chain_id: 31337,
+            tx_source: Some("operator-sidecar".into()),
+            allow_hash_patch: true,
+        })
+        .unwrap();
+
+        let err = measure_reth_live_submit_evidence_check(RethLiveSubmitEvidenceCheckArgs {
+            input: input.clone(),
+            chain_id: 31337,
+            tx_source: Some("operator-sidecar".into()),
+            allow_hash_patch: false,
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("evidence_records_hash must be nonzero"));
+
+        let hash = patch_reth_live_submit_schema_hash(&mut evidence);
+        write_json(&input, &evidence).unwrap();
+        measure_reth_live_submit_evidence_check(RethLiveSubmitEvidenceCheckArgs {
+            input: input.clone(),
+            chain_id: 31337,
+            tx_source: Some("operator-sidecar".into()),
+            allow_hash_patch: false,
+        })
+        .unwrap();
+        assert_ne!(hash, B256::ZERO);
+
+        let err = measure_reth_live_submit_evidence_check(RethLiveSubmitEvidenceCheckArgs {
+            input,
+            chain_id: 31337,
+            tx_source: Some("unexpected-source".into()),
+            allow_hash_patch: false,
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("does not match explicit --tx-source"));
     }
 
     #[cfg(feature = "reth")]

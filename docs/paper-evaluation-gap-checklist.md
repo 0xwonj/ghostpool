@@ -568,7 +568,11 @@ that must stay outside final paper claims until the matching evidence exists.
   `operator-input-schemas/schema-index.json`, and the nested row schemas under
   `operator-input-schemas/records/` alongside `run-matrix.json` so the
   operator-side JSON contract is part of the planned artifact set. Operators can
-  run `ghostpool-harness measure reth-live-submit-evidence-hash --input <json>
+  run `ghostpool-harness measure reth-live-submit-evidence-check --input <json>
+  --allow-hash-patch` to preflight the full live-submit JSON contract, nested
+  lifecycle schemas, source attestation, capture range, users, steps, and
+  computed hash before long E10 commands. They can then run
+  `ghostpool-harness measure reth-live-submit-evidence-hash --input <json>
   --out <patched-json>` to compute and fill the same source
   `evidence_records_hash` that import and bundle validation recompute. E10
   preset rows intentionally remain
@@ -585,9 +589,10 @@ that must stay outside final paper claims until the matching evidence exists.
   suite root and rejects split output/suite roots so final aggregation cannot
   accidentally miss the new E10 bundles. The wrapper also exposes
   `--preflight-only` to validate required files/directories, strict Cargo
-  features, the 32-byte signing scalar shape, block-range values, optional
-  live-submit input, and the existing suite root before launching long
-  real-environment commands. A fixture/native prepare smoke remains a
+  features, the chain ID, optional exact `tx_source`, the 32-byte signing
+  scalar shape, block-range values, optional live-submit contract, and the
+  existing suite root before launching long real-environment commands. A
+  fixture/native prepare smoke remains a
   control-plane check only and must not be cited as ZK proof-generation
   evidence.
 - Full event-driven scenario execution for every event kind. The current

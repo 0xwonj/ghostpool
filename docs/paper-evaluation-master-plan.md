@@ -898,8 +898,12 @@ Implement and validate this package first:
     operator schema under
     `operator-input-schemas/`, an operator schema index, and the nested record
     schemas required for preflight validation before execution. The harness also
-    exposes `ghostpool-harness measure reth-live-submit-evidence-hash --input
-    <json> --out <patched-json>` so operators can compute the exact source
+    exposes `ghostpool-harness measure reth-live-submit-evidence-check --input
+    <json> --allow-hash-patch` so operators can preflight the full JSON,
+    nested lifecycle schemas, source attestation, capture range, users, latency
+    steps, and computed hash before long runs. It also exposes
+    `ghostpool-harness measure reth-live-submit-evidence-hash --input <json>
+    --out <patched-json>` so operators can compute the exact source
     `evidence_records_hash` without reimplementing the artifact hash framing.
     `scripts/e10_operator_run.sh` is the checked-in operator workflow wrapper
     for the real-environment path: it runs the header observation, SP1
@@ -910,9 +914,10 @@ Implement and validate this package first:
     and runs the SP1 prepare step with explicit real prover/verifier modes so
     it can satisfy strict E10 admission when the external Reth and operator
     inputs are present. The wrapper also supports `--preflight-only`, which
-    validates the required paths, 32-byte signing scalar shape, strict-evidence
-    Cargo features, block-range arguments, optional live-submit input file, and
-    existing suite-root directory before launching long E10 commands.
+    validates the required paths, chain ID, optional exact `tx_source`, 32-byte
+    signing scalar shape, strict-evidence Cargo features, block-range
+    arguments, optional live-submit contract, and existing suite-root directory
+    before launching long E10 commands.
 11. Minimal artifact-mode, verifier-mode, and calibration-model ablations.
 
 This supports the paper claim that GhostPool preserves the required

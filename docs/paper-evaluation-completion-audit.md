@@ -51,7 +51,7 @@ Concrete success criteria:
 | E10 exact-witness SP1 prepare evidence | Strict aggregate E10 `reth-sp1-prepare` requirement; `target/sp1/ghostpool-sp1-leaf` exists | Missing in current final suite. The SP1 ELF exists locally, but no Reth DB, witness RPC, signing scalar, or prepare bundle is present in the aggregate. |
 | E10 operator live-submit/include/confirm evidence | Operator import schema, source attestation hash checks, required step timestamps, strict aggregate E10 live-submit requirement | Missing. No validation-passing operator-produced live-submit bundle is present. The harness contract now requires required live-submit latency steps to include positive elapsed time plus ordered operator start/end timestamps. |
 | E10 source provenance | `operator_transcript_hash`, `evidence_records_hash`, shared anchor, shared transaction lineage gates | Implemented but not satisfied by current artifacts because the live-submit bundle is absent. |
-| E10 operator workflow wrapper | `scripts/e10_operator_run.sh`; shell syntax, help, and preflight checks | Passed for harness structure. The wrapper now routes E10 outputs into `GHOSTPOOL_E10_SUITE_ROOT` when final aggregation is requested, rejects split output/suite roots, passes explicit `reth-live` event-source labels, exposes optional block-range controls, runs the SP1 prepare path with `--prover-mode real --verifier-mode real`, and supports `--preflight-only` for path, feature, scalar, range, live-submit input, and suite-root validation before long E10 commands. |
+| E10 operator workflow wrapper | `scripts/e10_operator_run.sh`; shell syntax, help, and preflight checks | Passed for harness structure. The wrapper now routes E10 outputs into `GHOSTPOOL_E10_SUITE_ROOT` when final aggregation is requested, rejects split output/suite roots, passes explicit `reth-live` event-source labels, exposes chain ID, optional exact `tx_source`, and block-range controls, runs the SP1 prepare path with `--prover-mode real --verifier-mode real`, and supports `--preflight-only` for path, feature, scalar, range, live-submit contract, and suite-root validation before long E10 commands. |
 | Final paper figures | Figure input generation and renderer exist; final strict aggregate absent | Not complete. Rendering paper figures before a complete strict aggregate would produce incomplete paper evidence. |
 
 ## Evidence Commands Run
@@ -74,8 +74,17 @@ find /home/wonjae -maxdepth 6 -type f '(' -name mdbx.dat -o -name CURRENT -o -na
 bash -n scripts/e10_operator_run.sh
 bash scripts/e10_operator_run.sh --help
 GHOSTPOOL_RETH_DB=/tmp GHOSTPOOL_WITNESS_RPC=http://127.0.0.1:8545 GHOSTPOOL_E10_SIGNING_SCALAR=0x0000000000000000000000000000000000000000000000000000000000000007 GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf bash scripts/e10_operator_run.sh --preflight-only
+GHOSTPOOL_RETH_DB=/tmp GHOSTPOOL_WITNESS_RPC=http://127.0.0.1:8545 GHOSTPOOL_E10_SIGNING_SCALAR=0x0000000000000000000000000000000000000000000000000000000000000007 GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf GHOSTPOOL_E10_CHAIN_ID=abc bash scripts/e10_operator_run.sh --preflight-only
+cargo test -p ghostpool-harness --features reth
+cargo test -p ghostpool-harness
+cargo clippy -p ghostpool-harness --all-targets --features reth -- -D warnings
+cargo clippy -p ghostpool-harness --all-targets -- -D warnings
+cargo fmt --all -- --check
+git diff --check
 ```
 
+The invalid `GHOSTPOOL_E10_CHAIN_ID=abc` preflight is an expected-failure check
+that confirms the wrapper rejects malformed chain IDs before long E10 commands.
 The E10 environment check found no relevant configured environment variables in
 this session. A bounded local filesystem search found only Cargo Reth source
 checkouts and prior dry-run output directories, not a usable Reth MDBX database.
@@ -96,8 +105,10 @@ The remaining work is experiment production, not harness architecture:
    `GHOSTPOOL_E10_SUITE_ROOT=<suite-root>` so the wrapper writes the E10 bundles
    directly under the suite root that will be aggregated.
 3. Produce a real operator `reth-live-submit` JSON whose source attestation
-   includes nonzero `operator_transcript_hash`, endpoint fingerprints,
-   contiguous Reth capture range, and an `evidence_records_hash` computed by
+   includes nonzero `operator_transcript_hash`, endpoint fingerprints, and a
+   contiguous Reth capture range. Preflight it with
+   `ghostpool-harness measure reth-live-submit-evidence-check --allow-hash-patch`,
+   then fill the source `evidence_records_hash` with
    `ghostpool-harness measure reth-live-submit-evidence-hash`.
 4. Import the live-submit JSON through the harness and include the resulting
    bundle in the E1-E10 suite root.
