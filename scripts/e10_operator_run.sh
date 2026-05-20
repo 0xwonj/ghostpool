@@ -24,7 +24,9 @@ GHOSTPOOL_LIVE_SUBMIT_EVIDENCE is absent, it still produces the canonical-header
 and SP1 prepare-only bundles, then stops before the live-submit import.
 When GHOSTPOOL_LIVE_SUBMIT_EVIDENCE is present, it must describe the same
 Reth-anchored prepared transaction lineage as the prepare bundle: anchor,
-nullifier, and tx_commit must line up for strict suite admission.
+nullifier, and tx_commit must line up for strict suite admission. Its source
+attestation must also include a nonzero operator_transcript_hash for the raw
+operator-side RPC/sidecar transcript bundle.
 USAGE
 }
 

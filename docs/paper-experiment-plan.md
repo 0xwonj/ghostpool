@@ -654,10 +654,11 @@ Workload:
 - confirmed-nullifier extraction only if implemented;
 - imported live submit/include/confirm evidence only when the operator JSON
   carries a source attestation that the harness preserves as
-  `evidence/live_submission_source.json` and passes the checked-in
-  draft-2020-12 operator input schema plus the checked-in artifact schemas for
-  supplied lifecycle arrays; E10 and suite presets write that schema, a schema
-  index, and nested row schemas under `operator-input-schemas/`.
+  `evidence/live_submission_source.json`, includes a raw operator transcript
+  hash, and passes the checked-in draft-2020-12 operator input schema plus the
+  checked-in artifact schemas for supplied lifecycle arrays; E10 and suite
+  presets write that schema, a schema index, and nested row schemas under
+  `operator-input-schemas/`.
 
 Metrics:
 
@@ -694,7 +695,7 @@ Limitations:
 - no direct payload-builder claim without a matching adapter artifact;
 - no live submission, inclusion, confirmation, or latency claim from an
   imported bundle that lacks source attestation for exact-block witnesses, live
-  transport, and confirmed-nullifier extraction.
+  transport, confirmed-nullifier extraction, and raw operator transcript hash.
 
 Required figures/tables:
 

@@ -75,6 +75,9 @@
             "null"
           ]
         },
+        "operator_transcript_hash": {
+          "$ref": "#/$defs/hex"
+        },
         "privacy_class": {
           "const": "aggregate",
           "type": "string"
@@ -124,6 +127,7 @@
         "sidecar_run_id",
         "source_commit",
         "source_command_hash",
+        "operator_transcript_hash",
         "evidence_records_hash",
         "reth_database_fingerprint",
         "witness_rpc_fingerprint",

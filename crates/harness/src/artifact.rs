@@ -905,6 +905,8 @@ pub struct RethLiveSubmitSourceRecord {
     pub source_commit: String,
     /// Hash of the operator-side command/config.
     pub source_command_hash: B256,
+    /// Hash of the raw operator-side RPC/sidecar transcript bundle.
+    pub operator_transcript_hash: B256,
     /// Hash over the imported users, latency steps, and lifecycle record arrays.
     pub evidence_records_hash: B256,
     /// Operator-supplied Reth database/node fingerprint.
@@ -6035,12 +6037,13 @@ fn validate_reth_live_submit_source(
         ));
     }
     if source.source_command_hash == B256::ZERO
+        || source.operator_transcript_hash == B256::ZERO
         || source.evidence_records_hash == B256::ZERO
         || source.capture_start_block_hash == B256::ZERO
         || source.capture_end_block_hash == B256::ZERO
     {
         violations.push(
-            "reth-live-submit source command, evidence record, and capture block hashes must be nonzero".into(),
+            "reth-live-submit source command, operator transcript, evidence record, and capture block hashes must be nonzero".into(),
         );
     }
     validate_reth_live_submit_evidence_records_hash(source, run, summary, records, violations);
@@ -6500,6 +6503,7 @@ const RETH_LIVE_SUBMIT_SOURCE_REQUIRED: &[&str] = &[
     "sidecar_run_id",
     "source_commit",
     "source_command_hash",
+    "operator_transcript_hash",
     "evidence_records_hash",
     "reth_database_fingerprint",
     "witness_rpc_fingerprint",
@@ -9065,6 +9069,7 @@ fn schema_properties(path: &str) -> Option<serde_json::Value> {
             "reth_node_label": nonempty_string(),
             "sidecar_run_id": nonempty_string(),
             "source_command_hash": hex_string(),
+            "operator_transcript_hash": hex_string(),
             "source_commit": nonempty_string(),
             "evidence_records_hash": hex_string(),
             "source_kind": { "const": "operator-reth-live-submit", "type": "string" },
@@ -11038,6 +11043,7 @@ mod tests {
             sidecar_run_id: "operator-e10-live-submit-test".into(),
             source_commit: "test-sidecar-commit".into(),
             source_command_hash: B256::repeat_byte(0x60),
+            operator_transcript_hash: B256::repeat_byte(0x61),
             evidence_records_hash: B256::ZERO,
             reth_database_fingerprint: "reth-db:test-fingerprint".into(),
             witness_rpc_fingerprint: "witness-rpc:test-fingerprint".into(),

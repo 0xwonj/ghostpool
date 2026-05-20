@@ -230,7 +230,7 @@ Allowed claim classes after the harness milestone:
 | Retention and reorg behavior | E8 batch x horizon x depth matrix | Local confirmed-nullifier retention and synthetic reorg rollback | Not live L1/L2 reorg economics |
 | Reth canonical observation | E10 `reth-live` canonical new-block events | Canonical Reth header observation | Not tx submission or inclusion |
 | Reth exact-witness prepare and proof generation | E10 `reth-live-prepare` exact-block witness, prepared tx evidence, proof backend identity, and, for the paper-preferred path, SP1 compressed proof generation artifacts | Prepare-only client/witness/proof bridge bound to a real Reth anchor | Not txpool admission, inclusion, confirmation, latency, on-chain state mutation, or production-admission ZK completion |
-| Reth live submit/include/confirm | E10 validation-passing operator live-submit import with source attestation, lifecycle records, positive latency steps, confirmed-nullifier event artifacts, and contiguous capture range | Real operator/Reth sidecar evidence for live transport and confirmation path | Operator attestation plus deterministic source-to-record hash binding, not independently signed sidecar provenance |
+| Reth live submit/include/confirm | E10 validation-passing operator live-submit import with source attestation, raw transcript hash, lifecycle records, positive latency steps, confirmed-nullifier event artifacts, and contiguous capture range | Real operator/Reth sidecar evidence for live transport and confirmation path | Operator attestation plus deterministic source-to-record hash binding and raw transcript digest, not independently signed sidecar provenance |
 
 Disallowed claim classes remain disallowed until separate evidence exists:
 
@@ -843,11 +843,12 @@ Implement and validate this package first:
     the operator JSON against the checked-in draft-2020-12 input schema and
     validates supplied lifecycle arrays against the checked-in artifact schemas.
     The live-submit source attestation must preserve operator provenance,
-    endpoint fingerprints, a deterministic hash over the imported users, latency
-    steps, and lifecycle record arrays, and a contiguous captured Reth block
-    range, and suite aggregation must count it only when the source, event, witness,
-    replay-input, transaction, inclusion, filtering, and positive-latency
-    artifacts all validate. E10 and suite preset artifacts include the
+    endpoint fingerprints, a raw operator transcript hash, a deterministic hash
+    over the imported users, latency steps, and lifecycle record arrays, and a
+    contiguous captured Reth block range, and suite aggregation must count it
+    only when the source, event, witness, replay-input, transaction, inclusion,
+    filtering, and positive-latency artifacts all validate. E10 and suite
+    preset artifacts include the
     operator schema under
     `operator-input-schemas/`, an operator schema index, and the nested record
     schemas required for preflight validation before execution. The harness also

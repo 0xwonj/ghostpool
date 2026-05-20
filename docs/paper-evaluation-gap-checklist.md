@@ -229,9 +229,10 @@ support stronger claims than its label allows.
   prepare/submit/include/confirm latency steps, and a preserved
   `evidence/live_submission_source.json` operator source attestation. The
   source attestation must include the sidecar code revision, command hash,
-  Reth database fingerprint, witness RPC fingerprint, submission endpoint
-  fingerprint, and first/last captured Reth block hashes, and the capture
-  range must match a contiguous recorded Reth `new-block` event stream.
+  raw operator transcript hash, Reth database fingerprint, witness RPC
+  fingerprint, submission endpoint fingerprint, and first/last captured Reth
+  block hashes, and the capture range must match a contiguous recorded Reth
+  `new-block` event stream.
   Header-only and prepare-only bundles therefore cannot complete E10 by
   themselves. Suite
   aggregation also supports `--paper-admission development|strict` and
@@ -543,9 +544,10 @@ that must stay outside final paper claims until the matching evidence exists.
   source attestation that is preserved as
   `evidence/live_submission_source.json` and must bind the sidecar run to the
   manifest `chain_id`, `event_source`, `tx_source`, exact-witness support, live
-  transport, confirmed-nullifier extraction, and a deterministic
-  `evidence_records_hash` over the imported users, latency steps, and lifecycle
-  record arrays. The import path validates the operator JSON against the
+  transport, confirmed-nullifier extraction, a nonzero
+  `operator_transcript_hash`, and a deterministic `evidence_records_hash` over
+  the imported users, latency steps, and lifecycle record arrays. The import
+  path validates the operator JSON against the
   checked-in draft-2020-12 `reth-live-submit-evidence.schema.json`, validates
   supplied lifecycle arrays against their corresponding checked-in artifact
   schemas, and recomputes the evidence-record hash before normalization; bundle

@@ -3140,12 +3140,13 @@ fn validate_reth_live_submit_source_input(
         .into());
     }
     if source.source_command_hash == B256::ZERO
+        || source.operator_transcript_hash == B256::ZERO
         || source.evidence_records_hash == B256::ZERO
         || source.capture_start_block_hash == B256::ZERO
         || source.capture_end_block_hash == B256::ZERO
     {
         return Err(
-            "reth live submit source command, evidence record, and capture block hashes must be nonzero".into(),
+            "reth live submit source command, operator transcript, evidence record, and capture block hashes must be nonzero".into(),
         );
     }
     if source.captured_at_unix_ms == 0 {
@@ -4014,6 +4015,7 @@ fn preset_operator_actions(experiment: PaperPresetArg) -> Vec<OperatorAction> {
             required_operator_inputs: vec![
                 "operator JSON matching operator-input-schemas/reth-live-submit-evidence.schema.json".into(),
                 "nested lifecycle arrays matching operator-input-schemas/records/*.schema.json".into(),
+                "source.operator_transcript_hash bound to the raw operator-side RPC/sidecar transcript bundle".into(),
                 "source.evidence_records_hash computed with measure reth-live-submit-evidence-hash".into(),
                 "source attestation with endpoint fingerprints and a contiguous captured Reth block range".into(),
             ],
@@ -9935,6 +9937,7 @@ mod tests {
                 "sidecar_run_id": "operator-sidecar-test",
                 "source_commit": "operator-sidecar-test-commit",
                 "source_command_hash": "0x1111111111111111111111111111111111111111111111111111111111111111",
+                "operator_transcript_hash": "0x1212121212121212121212121212121212121212121212121212121212121212",
                 "evidence_records_hash": "0x3333333333333333333333333333333333333333333333333333333333333333",
                 "reth_database_fingerprint": "reth-db:test-fingerprint",
                 "witness_rpc_fingerprint": "witness-rpc:test-fingerprint",
@@ -10038,6 +10041,28 @@ mod tests {
         .unwrap_err();
         assert!(err.contains("external draft-2020-12 schema validation failed"));
         assert!(err.contains("source_commit"));
+    }
+
+    #[cfg(feature = "reth")]
+    #[test]
+    fn reth_live_submit_input_schema_requires_operator_transcript_hash() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("operator-evidence.json");
+        let mut evidence = minimal_reth_live_submit_schema_value();
+        evidence["source"]
+            .as_object_mut()
+            .unwrap()
+            .remove("operator_transcript_hash");
+        write_json(&path, &evidence).unwrap();
+
+        let err = validate_json_file_against_schema_text(
+            "reth-live-submit-evidence.schema.json",
+            RETH_LIVE_SUBMIT_EVIDENCE_INPUT_SCHEMA,
+            &path,
+        )
+        .unwrap_err();
+        assert!(err.contains("external draft-2020-12 schema validation failed"));
+        assert!(err.contains("operator_transcript_hash"));
     }
 
     #[cfg(feature = "reth")]
@@ -11136,6 +11161,13 @@ mod tests {
                 .iter()
                 .any(|input| input.as_str().unwrap().contains("evidence_records_hash"))
         );
+        assert!(
+            submit["required_operator_inputs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|input| input.as_str().unwrap().contains("operator_transcript_hash"))
+        );
         let preset_schema_path = dir
             .path()
             .join("planning-schemas")
@@ -12026,6 +12058,7 @@ mod tests {
                 "sidecar_run_id": "operator-sidecar-test",
                 "source_commit": "operator-sidecar-test-commit",
                 "source_command_hash": B256::repeat_byte(0x11).to_string(),
+                "operator_transcript_hash": B256::repeat_byte(0x12).to_string(),
                 "evidence_records_hash": B256::repeat_byte(0x33).to_string(),
                 "reth_database_fingerprint": "reth-db:test-fingerprint",
                 "witness_rpc_fingerprint": "witness-rpc:test-fingerprint",
