@@ -6,8 +6,16 @@
       "minimum": 0,
       "type": "integer"
     },
+    "ended_at_unix_ms": {
+      "minimum": 0,
+      "type": "integer"
+    },
     "label": {
       "type": "string"
+    },
+    "started_at_unix_ms": {
+      "minimum": 0,
+      "type": "integer"
     },
     "status": {
       "enum": [

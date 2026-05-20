@@ -449,6 +449,12 @@ pub struct StepMeasurement {
     pub step_id: String,
     /// Human-readable label.
     pub label: String,
+    /// Optional operator-observed step start timestamp.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at_unix_ms: Option<u128>,
+    /// Optional operator-observed step end timestamp.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at_unix_ms: Option<u128>,
     /// Wall-clock nanoseconds.
     pub elapsed_ns: u128,
     /// Step status.
@@ -1809,6 +1815,8 @@ impl StepMeasurement {
         Self {
             step_id: step_id.into(),
             label: label.into(),
+            started_at_unix_ms: None,
+            ended_at_unix_ms: None,
             elapsed_ns: elapsed.as_nanos(),
             status: "ok".into(),
         }
@@ -3535,6 +3543,7 @@ fn artifact_consistency_violations(
                     )),
                 }
             }
+            validate_reth_live_submit_step_timestamps(&observed_steps, &mut violations);
         }
     }
     if run.scenario == "recorded-replay" {
@@ -6188,6 +6197,48 @@ fn validate_reth_live_submit_source_event_range(
     }
 }
 
+fn validate_reth_live_submit_step_timestamps(
+    observed_steps: &HashMap<&str, &StepMeasurement>,
+    violations: &mut Vec<String>,
+) {
+    let mut previous_start = None;
+    for required_step in RETH_LIVE_SUBMIT_STEP_IDS {
+        let Some(step) = observed_steps.get(required_step) else {
+            continue;
+        };
+        let Some(started_at_unix_ms) = step.started_at_unix_ms else {
+            violations.push(format!(
+                "reth-live-submit latency step {required_step} must include started_at_unix_ms"
+            ));
+            continue;
+        };
+        let Some(ended_at_unix_ms) = step.ended_at_unix_ms else {
+            violations.push(format!(
+                "reth-live-submit latency step {required_step} must include ended_at_unix_ms"
+            ));
+            continue;
+        };
+        if started_at_unix_ms == 0 || ended_at_unix_ms == 0 {
+            violations.push(format!(
+                "reth-live-submit latency step {required_step} timestamps must be positive"
+            ));
+        }
+        if ended_at_unix_ms < started_at_unix_ms {
+            violations.push(format!(
+                "reth-live-submit latency step {required_step} ended before it started"
+            ));
+        }
+        if let Some(previous_start) = previous_start
+            && started_at_unix_ms < previous_start
+        {
+            violations.push(format!(
+                "reth-live-submit latency step {required_step} starts before the previous required step"
+            ));
+        }
+        previous_start = Some(started_at_unix_ms);
+    }
+}
+
 fn deterministic_replay_hash(records: &LifecycleRecords) -> B256 {
     let value = serde_json::json!({
         "events": records.events,
@@ -8819,7 +8870,9 @@ fn schema_properties(path: &str) -> Option<serde_json::Value> {
     let step_measurement_properties = || {
         serde_json::json!({
             "elapsed_ns": integer(),
+            "ended_at_unix_ms": integer(),
             "label": string(),
+            "started_at_unix_ms": integer(),
             "status": { "enum": STEP_STATUSES, "type": "string" },
             "step_id": string()
         })
@@ -11073,9 +11126,12 @@ mod tests {
                 status: "completed".into(),
                 steps: RETH_LIVE_SUBMIT_STEP_IDS
                     .iter()
-                    .map(|step| StepMeasurement {
+                    .enumerate()
+                    .map(|(index, step)| StepMeasurement {
                         step_id: (*step).into(),
                         label: (*step).into(),
+                        started_at_unix_ms: Some(index as u128 + 1),
+                        ended_at_unix_ms: Some(index as u128 + 2),
                         elapsed_ns: 1,
                         status: "ok".into(),
                     })
@@ -11233,6 +11289,55 @@ mod tests {
             .unwrap();
         assert_eq!(consistency.status, ValidationStatus::Fail);
         assert!(consistency.details.contains("positive elapsed_ns"));
+
+        let mut missing_timestamp_summary = summary.clone();
+        missing_timestamp_summary.reports[0].steps[0].started_at_unix_ms = None;
+        let missing_timestamp_metrics =
+            build_metrics(&manifest.run, &missing_timestamp_summary, &records);
+        let missing_timestamp_claims = structured_claims(&manifest.run, &records);
+        let missing_timestamp_report = validate_bundle_with_summary(
+            &manifest,
+            Some(&missing_timestamp_summary),
+            &records,
+            &missing_timestamp_metrics,
+            &missing_timestamp_claims,
+            Vec::new(),
+        );
+        let consistency = missing_timestamp_report
+            .gates
+            .iter()
+            .find(|gate| gate.gate == "consistency")
+            .unwrap();
+        assert_eq!(consistency.status, ValidationStatus::Fail);
+        assert!(consistency.details.contains("started_at_unix_ms"));
+
+        let mut out_of_order_timestamp_summary = summary.clone();
+        out_of_order_timestamp_summary.reports[0].steps[0].started_at_unix_ms = Some(10);
+        out_of_order_timestamp_summary.reports[0].steps[0].ended_at_unix_ms = Some(11);
+        out_of_order_timestamp_summary.reports[0].steps[1].started_at_unix_ms = Some(5);
+        out_of_order_timestamp_summary.reports[0].steps[1].ended_at_unix_ms = Some(6);
+        let out_of_order_timestamp_metrics =
+            build_metrics(&manifest.run, &out_of_order_timestamp_summary, &records);
+        let out_of_order_timestamp_claims = structured_claims(&manifest.run, &records);
+        let out_of_order_timestamp_report = validate_bundle_with_summary(
+            &manifest,
+            Some(&out_of_order_timestamp_summary),
+            &records,
+            &out_of_order_timestamp_metrics,
+            &out_of_order_timestamp_claims,
+            Vec::new(),
+        );
+        let consistency = out_of_order_timestamp_report
+            .gates
+            .iter()
+            .find(|gate| gate.gate == "consistency")
+            .unwrap();
+        assert_eq!(consistency.status, ValidationStatus::Fail);
+        assert!(
+            consistency
+                .details
+                .contains("starts before the previous required step")
+        );
 
         let mut missing_source_records = records;
         missing_source_records.live_submission_source = None;
@@ -11486,6 +11591,8 @@ mod tests {
                 steps: vec![StepMeasurement {
                     step_id: "prepare-0-0".into(),
                     label: "prepare".into(),
+                    started_at_unix_ms: None,
+                    ended_at_unix_ms: None,
                     elapsed_ns: 1,
                     status: "maybe".into(),
                 }],

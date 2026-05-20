@@ -558,7 +558,11 @@ that must stay outside final paper claims until the matching evidence exists.
   checked-in draft-2020-12 `reth-live-submit-evidence.schema.json`, validates
   supplied lifecycle arrays against their corresponding checked-in artifact
   schemas, and recomputes the evidence-record hash before normalization; bundle
-  validation recomputes the same hash from normalized artifacts. E10 and suite
+  validation recomputes the same hash from normalized artifacts. Required
+  operator latency steps now carry positive elapsed time plus
+  `started_at_unix_ms` and `ended_at_unix_ms` timestamps, and bundle validation
+  rejects missing, nonpositive, inverted, or out-of-order timestamps for the E10
+  prepare, submit, inclusion, and confirmation steps. E10 and suite
   presets write
   `operator-input-schemas/reth-live-submit-evidence.schema.json`,
   `operator-input-schemas/schema-index.json`, and the nested row schemas under

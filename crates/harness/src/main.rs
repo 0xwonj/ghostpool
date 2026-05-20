@@ -10061,24 +10061,32 @@ mod tests {
                 {
                     "step_id": "prepare-reth-live-exact-witness-tx",
                     "label": "prepare",
+                    "started_at_unix_ms": 1,
+                    "ended_at_unix_ms": 2,
                     "elapsed_ns": 1,
                     "status": "ok"
                 },
                 {
                     "step_id": "submit-reth-live-envelope",
                     "label": "submit",
+                    "started_at_unix_ms": 2,
+                    "ended_at_unix_ms": 3,
                     "elapsed_ns": 1,
                     "status": "ok"
                 },
                 {
                     "step_id": "observe-reth-live-builder-inclusion",
                     "label": "include",
+                    "started_at_unix_ms": 3,
+                    "ended_at_unix_ms": 4,
                     "elapsed_ns": 1,
                     "status": "ok"
                 },
                 {
                     "step_id": "observe-reth-live-confirmation",
                     "label": "confirm",
+                    "started_at_unix_ms": 4,
+                    "ended_at_unix_ms": 5,
                     "elapsed_ns": 1,
                     "status": "ok"
                 }
@@ -10156,6 +10164,28 @@ mod tests {
         .unwrap_err();
         assert!(err.contains("external draft-2020-12 schema validation failed"));
         assert!(err.contains("operator_transcript_hash"));
+    }
+
+    #[cfg(feature = "reth")]
+    #[test]
+    fn reth_live_submit_input_schema_requires_step_timestamps() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("operator-evidence.json");
+        let mut evidence = minimal_reth_live_submit_schema_value();
+        evidence["steps"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("started_at_unix_ms");
+        write_json(&path, &evidence).unwrap();
+
+        let err = validate_json_file_against_schema_text(
+            "reth-live-submit-evidence.schema.json",
+            RETH_LIVE_SUBMIT_EVIDENCE_INPUT_SCHEMA,
+            &path,
+        )
+        .unwrap_err();
+        assert!(err.contains("external draft-2020-12 schema validation failed"));
+        assert!(err.contains("started_at_unix_ms"));
     }
 
     #[cfg(feature = "reth")]

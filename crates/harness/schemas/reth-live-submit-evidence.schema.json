@@ -156,8 +156,16 @@
           "minimum": 1,
           "type": "integer"
         },
+        "ended_at_unix_ms": {
+          "minimum": 1,
+          "type": "integer"
+        },
         "label": {
           "$ref": "#/$defs/nonemptyString"
+        },
+        "started_at_unix_ms": {
+          "minimum": 1,
+          "type": "integer"
         },
         "status": {
           "const": "ok",
@@ -176,6 +184,8 @@
       "required": [
         "step_id",
         "label",
+        "started_at_unix_ms",
+        "ended_at_unix_ms",
         "elapsed_ns",
         "status"
       ],

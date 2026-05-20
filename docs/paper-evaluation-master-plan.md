@@ -888,9 +888,12 @@ Implement and validate this package first:
     The live-submit source attestation must preserve operator provenance,
     endpoint fingerprints, a raw operator transcript hash, a deterministic hash
     over the imported users, latency steps, and lifecycle record arrays, and a
-    contiguous captured Reth block range, and suite aggregation must count it
-    only when the source, event, witness, replay-input, transaction, inclusion,
-    filtering, and positive-latency artifacts all validate. E10 and suite
+    contiguous captured Reth block range. Required operator latency steps must
+    also carry positive elapsed time plus operator-observed start/end
+    timestamps in required prepare, submit, inclusion, and confirmation order,
+    and suite aggregation must count live-submit evidence only when the source,
+    event, witness, replay-input, transaction, inclusion, filtering, and
+    positive-latency artifacts all validate. E10 and suite
     preset artifacts include the
     operator schema under
     `operator-input-schemas/`, an operator schema index, and the nested record
