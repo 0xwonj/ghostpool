@@ -110,6 +110,10 @@ artifact contract and passes validation.
   injecting wall-clock verifier sleeps.
 - A `proof-corpus-replay` run remains `calibrated` unless every replayed proof
   is generated for and bound to the matching synthetic envelope.
+- Proof-corpus replay metadata must be canonical: the sampling label is
+  `deterministic-seeded-round-robin:<u64 seed>`, the seed must match the run
+  stream seed, and the corpus must use zero-based contiguous sample indices
+  with manifest/public-input/proof-size binding.
 
 ## Implementation Slices
 
@@ -278,6 +282,8 @@ Work:
   and remote-witness disclosure metadata;
 - validate calibrated mode labels and proof-corpus replay metadata before any
   calibrated evidence can become paper-usable;
+- fail closed at bundle-validation time when provenance is dirty or lacks a
+  concrete git revision;
 - validate stable claim-label vocabularies for builder surface, client path
   coverage, chain evidence, ZK evidence, local synthetic projection, and exact
   structured-claims-to-evidence agreement;

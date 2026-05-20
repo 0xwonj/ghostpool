@@ -45,7 +45,8 @@ pub use orchestrator::{
 };
 pub use proof_cost::{
     LogicalDelayModel, ProofCorpusEntry, ProofCorpusMetadata, ProofCostController,
-    VerifierQueueMeasurement, VerifierQueueMonitor, VerifierQueueSnapshot, proof_corpus_hash,
+    VerifierQueueMeasurement, VerifierQueueMonitor, VerifierQueueSnapshot,
+    parse_proof_corpus_sampling_seed, proof_corpus_hash, proof_corpus_sampling_label,
 };
 pub use prover::HarnessLeafProver;
 pub use runtime::{HarnessRunConfig, HarnessRuntime};

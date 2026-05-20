@@ -116,9 +116,14 @@
       ]
     },
     "proof_corpus_sampling": {
-      "type": [
-        "string",
-        "null"
+      "anyOf": [
+        {
+          "pattern": "^deterministic-seeded-round-robin:(?:0|[1-9][0-9]*)$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
       ]
     },
     "proof_corpus_size": {

@@ -42,7 +42,8 @@ use ghostpool_harness::{
     TxLifecycleRecord, VerifierQueueMonitor, VerifierQueueRecord, VerifierQueueSnapshot,
     WitnessLifecycleRecord, Workload, WorkloadEventKind, WorkloadEventRecord, WorkloadGenerator,
     WorkloadGeneratorConfig, WorkloadKind, WorkloadMix, checked_in_artifact_schema_text,
-    generated_user_signing_scalar, proof_corpus_hash, write_artifact_bundle,
+    generated_user_signing_scalar, parse_proof_corpus_sampling_seed, proof_corpus_hash,
+    write_artifact_bundle,
 };
 #[cfg(feature = "reth")]
 use ghostpool_harness::{
@@ -7852,12 +7853,18 @@ fn suite_proof_corpus_metadata_matches_source(
     if manifest.run.proof_corpus_binding.as_deref() != Some("manifest-hash+public-input-hash") {
         return Ok(false);
     }
-    if !manifest
+    let Some(sampling_seed) = manifest
         .run
         .proof_corpus_sampling
         .as_deref()
-        .is_some_and(|sampling| sampling.starts_with("deterministic-seeded-round-robin:"))
-    {
+        .and_then(parse_proof_corpus_sampling_seed)
+    else {
+        return Ok(false);
+    };
+    let Some(stream_config) = manifest.run.stream_config.as_ref() else {
+        return Ok(false);
+    };
+    if sampling_seed != stream_config.seed {
         return Ok(false);
     }
     let Some(recorded_size) = manifest.run.proof_corpus_size else {
@@ -7891,10 +7898,9 @@ fn suite_proof_corpus_entries_match_manifest(
     let Ok(suite) = resolve_commitment_suite(&manifest.run.commitment_suite_id) else {
         return false;
     };
-    let mut sample_indices = BTreeSet::new();
-    entries.iter().all(|entry| {
+    entries.iter().enumerate().all(|(expected_index, entry)| {
         entry.schema_version == 1
-            && sample_indices.insert(entry.sample_index)
+            && entry.sample_index == expected_index
             && entry.manifest_hash == manifest.run.proof_manifest_hash
             && entry.public_inputs.chain_id == manifest.run.chain_id
             && entry.public_inputs.protocol_version == manifest.run.protocol_version
@@ -8578,6 +8584,10 @@ mod tests {
         Cli::try_parse_from(argv)
     }
 
+    fn force_clean_provenance_for_command_artifact_tests() {
+        ghostpool_harness::artifact::set_test_clean_provenance(true);
+    }
+
     fn rewrite_manifest_first_user_label(path: &Path, label: &str) {
         let mut manifest: serde_json::Value = read_json(path).unwrap();
         manifest["run"]["users"][0]["label"] = serde_json::json!(label);
@@ -9079,6 +9089,7 @@ mod tests {
 
     #[tokio::test]
     async fn recorded_replay_executes_against_local_stream_e2e_bundle() {
+        force_clean_provenance_for_command_artifact_tests();
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("source");
         let replay = dir.path().join("replay");
@@ -9204,6 +9215,7 @@ mod tests {
 
     #[tokio::test]
     async fn recorded_replay_can_use_recorded_envelope_for_external_user_label() {
+        force_clean_provenance_for_command_artifact_tests();
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("source-external");
         let strict_replay = dir.path().join("strict-replay");
@@ -9295,6 +9307,7 @@ mod tests {
 
     #[tokio::test]
     async fn measure_envelope_size_writes_consistent_summary_labels() {
+        force_clean_provenance_for_command_artifact_tests();
         let dir = tempfile::tempdir().unwrap();
         measure_envelope_size(MeasureEnvelopeArgs {
             samples: 3,
@@ -10531,6 +10544,7 @@ mod tests {
 
     #[tokio::test]
     async fn verifier_calibration_resume_reuses_partial_sample_records() {
+        force_clean_provenance_for_command_artifact_tests();
         let dir = tempfile::tempdir().unwrap();
         let (corpus_path, _, _) = write_valid_proof_corpus_source(dir.path(), "source.jsonl", 2);
         let entries: Vec<ProofCorpusEntry> = read_jsonl(&corpus_path).unwrap();
@@ -12206,6 +12220,23 @@ mod tests {
             &replay,
             "proof-corpus-replay"
         ));
+        replay.1.run.proof_corpus_sampling = Some("deterministic-seeded-round-robin:1".into());
+        assert!(!suite_calibration_metadata_ready(
+            &replay,
+            "proof-corpus-replay"
+        ));
+        replay.1.run.proof_corpus_sampling = Some("deterministic-seeded-round-robin:00".into());
+        assert!(!suite_calibration_metadata_ready(
+            &replay,
+            "proof-corpus-replay"
+        ));
+        attach_e5_calibration_source(
+            &mut replay,
+            &real_logical,
+            &corpus_source,
+            &corpus_hash,
+            corpus_size,
+        );
         let drifted_corpus_source = dir.path().join("drifted-proof-corpus.jsonl");
         let mut drifted_entries: Vec<ProofCorpusEntry> = read_jsonl(&corpus_source).unwrap();
         drifted_entries[0].public_input_hash = B256::repeat_byte(0x5a);

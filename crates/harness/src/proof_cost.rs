@@ -550,6 +550,18 @@ pub struct ProofCorpusMetadata {
     pub binding: String,
 }
 
+/// Build the canonical proof-corpus replay sampling label.
+pub fn proof_corpus_sampling_label(seed: u64) -> String {
+    format!("deterministic-seeded-round-robin:{seed}")
+}
+
+/// Parse the canonical proof-corpus replay sampling label.
+pub fn parse_proof_corpus_sampling_seed(value: &str) -> Option<u64> {
+    let suffix = value.strip_prefix("deterministic-seeded-round-robin:")?;
+    let seed = suffix.parse::<u64>().ok()?;
+    (suffix == seed.to_string()).then_some(seed)
+}
+
 /// Deterministic proof-corpus replay model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProofCorpusReplayModel {
@@ -566,6 +578,7 @@ impl ProofCorpusReplayModel {
                 "proof-corpus-replay requires at least one proof entry".into(),
             ));
         }
+        validate_replay_corpus_entries(&entries)?;
         let hash = proof_corpus_hash(&entries)?;
         let size = entries.len();
         Ok(Self {
@@ -574,7 +587,7 @@ impl ProofCorpusReplayModel {
             metadata: ProofCorpusMetadata {
                 hash,
                 size,
-                sampling: format!("deterministic-seeded-round-robin:{seed}"),
+                sampling: proof_corpus_sampling_label(seed),
                 binding: "manifest-hash+public-input-hash".into(),
             },
         })
@@ -623,6 +636,30 @@ impl ProofCorpusReplayModel {
         }
         Ok(())
     }
+}
+
+fn validate_replay_corpus_entries(entries: &[ProofCorpusEntry]) -> HarnessResult<()> {
+    for (expected_index, entry) in entries.iter().enumerate() {
+        if entry.schema_version != 1 {
+            return Err(HarnessError::InvalidConfig(format!(
+                "proof corpus entry {} has unsupported schema_version {}",
+                entry.sample_index, entry.schema_version
+            )));
+        }
+        if entry.sample_index != expected_index {
+            return Err(HarnessError::InvalidConfig(format!(
+                "proof corpus entry at row {expected_index} has sample_index {}; proof-corpus-replay requires zero-based contiguous sample indices",
+                entry.sample_index
+            )));
+        }
+        if entry.proof_size_bytes != entry.proof.data.len() {
+            return Err(HarnessError::InvalidConfig(format!(
+                "proof corpus entry {} proof_size_bytes does not match proof payload",
+                entry.sample_index
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Deterministic hash over proof-corpus entries.
@@ -848,5 +885,51 @@ mod tests {
     #[test]
     fn proof_corpus_replay_rejects_empty_corpus() {
         assert!(ProofCostController::proof_corpus_replay(Vec::new(), 0).is_err());
+    }
+
+    #[test]
+    fn proof_corpus_replay_rejects_non_contiguous_sample_indices() {
+        let verifier = InsecureFixtureVerifier::new();
+        let inputs = test_leaf_inputs(verifier.manifest());
+        let proof =
+            fixtures::make_insecure_leaf_proof_with_manifest(verifier.manifest(), &inputs).unwrap();
+        let first =
+            ProofCorpusEntry::new(0, verifier.manifest(), proof.clone(), inputs.clone()).unwrap();
+        let second = ProofCorpusEntry::new(2, verifier.manifest(), proof, inputs).unwrap();
+
+        let err = ProofCostController::proof_corpus_replay(vec![first, second], 0)
+            .unwrap_err()
+            .to_string();
+
+        assert!(err.contains("zero-based contiguous sample indices"));
+    }
+
+    #[test]
+    fn proof_corpus_replay_rejects_recorded_proof_size_drift() {
+        let verifier = InsecureFixtureVerifier::new();
+        let inputs = test_leaf_inputs(verifier.manifest());
+        let proof =
+            fixtures::make_insecure_leaf_proof_with_manifest(verifier.manifest(), &inputs).unwrap();
+        let mut entry = ProofCorpusEntry::new(0, verifier.manifest(), proof, inputs).unwrap();
+        entry.proof_size_bytes += 1;
+
+        let err = ProofCostController::proof_corpus_replay(vec![entry], 0)
+            .unwrap_err()
+            .to_string();
+
+        assert!(err.contains("proof_size_bytes does not match proof payload"));
+    }
+
+    #[test]
+    fn proof_corpus_sampling_label_is_canonical() {
+        assert_eq!(
+            parse_proof_corpus_sampling_seed(&proof_corpus_sampling_label(42)),
+            Some(42)
+        );
+        assert_eq!(
+            parse_proof_corpus_sampling_seed("deterministic-seeded-round-robin:0042"),
+            None
+        );
+        assert_eq!(parse_proof_corpus_sampling_seed("round-robin:42"), None);
     }
 }

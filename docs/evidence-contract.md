@@ -144,7 +144,10 @@ and confirmation source labels; user/operator event and transaction source
 labels remain separately recorded. `claims.zk_evidence_label` is also a closed
 vocabulary, and the full `claims.json` object must match the structured claims
 derived from the manifest and lifecycle evidence. Unsupported-claim and
-limitation entries must be nonempty.
+limitation entries must be nonempty. `sp1-compressed` proof evidence must
+machine-emit unsupported zero-knowledge privacy and production-admission claims
+plus a limitation that confines the evidence to verifier-boundary and zkVM
+integration claims.
 Verifier queue evidence carries a closed `evidence_kind` label. Real monitored
 queue rows use `measured-wall-clock`; deterministic modeled-queue rows use
 `modeled-queue`. Figure input bundles also repeat prover/verifier mode,
@@ -155,7 +158,10 @@ The validation report is also closed over the artifact registry and gate
 vocabulary. `validation.json` must contain one file-validation row per checked
 artifact contract, use known path/schema/privacy-class/status labels, and carry
 exactly the expected validation gates: config, schema, boundary, anchor, count,
-consistency, calibration, claim, and reproducibility.
+consistency, calibration, claim, provenance, and reproducibility. The
+provenance gate fails closed unless the artifact records a concrete git revision
+and `dirty_worktree=false`, so a locally valid development run cannot be
+paper-usable until it is regenerated from a clean checkout.
 
 ## Required Artifact Metadata
 
@@ -185,6 +191,13 @@ Every proof, benchmark, or paper-evaluation artifact must record:
 - real vs emulated integration label;
 - local vs remote prover profile;
 - witness-disclosure statement.
+
+Proof-corpus replay metadata must also be canonical. `proof_corpus_sampling`
+uses `deterministic-seeded-round-robin:<u64 seed>` without alternate numeric
+spellings; suite aggregation only counts a replay row when that seed matches the
+run stream seed, the corpus JSONL has zero-based contiguous `sample_index`
+values, every entry is bound to the manifest hash and public-input hash, and
+the recorded proof size matches the serialized proof payload.
 
 Benchmark artifacts must additionally record:
 

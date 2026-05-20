@@ -327,6 +327,22 @@
           "contains": {
             "properties": {
               "gate": {
+                "const": "provenance",
+                "type": "string"
+              }
+            },
+            "required": [
+              "gate"
+            ],
+            "type": "object"
+          },
+          "maxContains": 1,
+          "minContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "gate": {
                 "const": "reproducibility",
                 "type": "string"
               }
@@ -357,6 +373,7 @@
               "consistency",
               "calibration",
               "claim",
+              "provenance",
               "reproducibility"
             ],
             "type": "string"
@@ -376,8 +393,8 @@
         ],
         "type": "object"
       },
-      "maxItems": 9,
-      "minItems": 9,
+      "maxItems": 10,
+      "minItems": 10,
       "type": "array"
     },
     "paper_usable": {

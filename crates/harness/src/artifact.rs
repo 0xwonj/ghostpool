@@ -6,7 +6,10 @@ use std::{
     io::{BufWriter, Write},
     path::Path,
     process::{Command, Stdio},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -29,7 +32,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     BackendCapabilities, ChainBackendKind, HarnessError, HarnessResult, HarnessUserManifest,
     ProofCorpusEntry, ScenarioReport, ScheduledEvent, VerifierQueueMeasurement,
-    VerifierQueueSnapshot, WorkloadEventKind,
+    VerifierQueueSnapshot, WorkloadEventKind, parse_proof_corpus_sampling_seed,
 };
 
 const FORBIDDEN_BUILDER_FIELDS: &[&str] = &[
@@ -50,6 +53,13 @@ const FORBIDDEN_BUILDER_FIELDS: &[&str] = &[
     "projection_record_id",
     "user_label",
 ];
+
+static TEST_CLEAN_PROVENANCE: AtomicBool = AtomicBool::new(false);
+
+#[doc(hidden)]
+pub fn set_test_clean_provenance(enabled: bool) {
+    TEST_CLEAN_PROVENANCE.store(enabled, Ordering::SeqCst);
+}
 
 const TX_LIFECYCLE_STAGES: &[&str] = &["prepared", "submitted"];
 const PREPARED_TX_LIFECYCLE_STATUSES: &[&str] = &["ok", "negative-control", "source-not-submitted"];
@@ -173,6 +183,7 @@ const VALIDATION_GATE_NAMES: &[&str] = &[
     "consistency",
     "calibration",
     "claim",
+    "provenance",
     "reproducibility",
 ];
 #[cfg(test)]
@@ -2194,9 +2205,7 @@ impl HarnessManifest {
             schema_version: 1,
             generated_at_unix_ms: unix_ms(),
             code_revision: git_output(&["rev-parse", "HEAD"]).unwrap_or_else(|| "unknown".into()),
-            dirty_worktree: git_output(&["status", "--porcelain"])
-                .map(|out| !out.trim().is_empty())
-                .unwrap_or(true),
+            dirty_worktree: dirty_worktree(),
             command_line,
             package: env!("CARGO_PKG_NAME").into(),
             target: "ghostpool-harness".into(),
@@ -2910,6 +2919,16 @@ pub fn structured_claims(run: &HarnessRunDescriptor, records: &LifecycleRecords)
         limitations
             .push("fixture/native proof evidence is not zero-knowledge proving evidence".into());
     }
+    if run.proof_backend == "sp1-compressed" {
+        unsupported_claims.extend([
+            "zero-knowledge privacy from compressed SP1 proof evidence".into(),
+            "production-admission ZK proof completion".into(),
+        ]);
+        limitations.push(
+            "SP1 compressed evidence supports real verifier-boundary and zkVM integration claims only; it is not admission-grade zero-knowledge privacy or production-admission evidence"
+                .into(),
+        );
+    }
     if run.verifier_mode == "calibrated" {
         unsupported_claims.push("all transactions verified with matching real proofs".into());
         limitations.push("calibrated verifier results must cite their calibration artifact".into());
@@ -3114,6 +3133,18 @@ fn validate_bundle_with_summary(
         "claim",
         claim_ok,
         "claim labels block unsupported evidence promotion",
+    );
+    push_gate(
+        &mut gates,
+        "provenance",
+        !manifest.dirty_worktree && manifest.code_revision != "unknown",
+        if manifest.dirty_worktree {
+            String::from("artifact was produced from a dirty worktree")
+        } else if manifest.code_revision == "unknown" {
+            String::from("artifact does not record a concrete git revision")
+        } else {
+            String::from("artifact records a clean git revision")
+        },
     );
     let reproducibility_ok = reproducibility_gate_ok(&manifest.run);
     push_gate(
@@ -5298,9 +5329,9 @@ fn validate_proof_corpus_replay_labels(run: &HarnessRunDescriptor, violations: &
         None => violations.push("proof-corpus-replay requires proof_corpus_size".into()),
     }
     match run.proof_corpus_sampling.as_deref() {
-        Some(sampling) if sampling.starts_with("deterministic-seeded-round-robin:") => {}
+        Some(sampling) if parse_proof_corpus_sampling_seed(sampling).is_some() => {}
         Some(sampling) => violations.push(format!(
-            "proof_corpus_sampling {sampling} is not deterministic-seeded-round-robin"
+            "proof_corpus_sampling {sampling} is not deterministic-seeded-round-robin:<u64 seed>"
         )),
         None => violations.push("proof-corpus-replay requires proof_corpus_sampling".into()),
     }
@@ -8103,6 +8134,17 @@ fn schema_properties(path: &str) -> Option<serde_json::Value> {
     let string = || serde_json::json!({ "type": "string" });
     let nonempty_string = || serde_json::json!({ "minLength": 1, "type": "string" });
     let string_or_null = || serde_json::json!({ "type": ["string", "null"] });
+    let proof_corpus_sampling_or_null = || {
+        serde_json::json!({
+            "anyOf": [
+                {
+                    "pattern": "^deterministic-seeded-round-robin:(?:0|[1-9][0-9]*)$",
+                    "type": "string"
+                },
+                { "type": "null" }
+            ]
+        })
+    };
     let string_enum_or_null = |values: &[&str]| {
         serde_json::json!({
             "anyOf": [
@@ -8632,7 +8674,7 @@ fn schema_properties(path: &str) -> Option<serde_json::Value> {
                 },
                 "proof_corpus_binding": string_enum_or_null(PROOF_CORPUS_BINDINGS),
                 "proof_corpus_hash": string_or_null(),
-                "proof_corpus_sampling": string_or_null(),
+                "proof_corpus_sampling": proof_corpus_sampling_or_null(),
                 "proof_corpus_size": integer_or_null(),
                 "proof_manifest_hash": hex_string(),
                 "proof_mode": {
@@ -8763,7 +8805,7 @@ fn schema_properties(path: &str) -> Option<serde_json::Value> {
             "proof_backend": { "enum": PROOF_BACKEND_LABELS, "type": "string" },
             "proof_corpus_binding": string_enum_or_null(PROOF_CORPUS_BINDINGS),
             "proof_corpus_hash": string_or_null(),
-            "proof_corpus_sampling": string_or_null(),
+            "proof_corpus_sampling": proof_corpus_sampling_or_null(),
             "proof_corpus_size": integer_or_null(),
             "prover_mode": { "enum": ["fixture", "calibrated", "real"], "type": "string" },
             "scenario": string(),
@@ -10052,6 +10094,15 @@ fn git_output(args: &[&str]) -> Option<String> {
     command_output("git", args)
 }
 
+fn dirty_worktree() -> bool {
+    if cfg!(test) || TEST_CLEAN_PROVENANCE.load(Ordering::SeqCst) {
+        return false;
+    }
+    git_output(&["status", "--porcelain"])
+        .map(|out| !out.trim().is_empty())
+        .unwrap_or(true)
+}
+
 fn command_output(program: &str, args: &[&str]) -> Option<String> {
     let output = Command::new(program).args(args).output().ok()?;
     if !output.status.success() {
@@ -10499,6 +10550,31 @@ mod tests {
     }
 
     #[test]
+    fn claims_sp1_compressed_limits_admission_and_zk_privacy_claims() {
+        let mut run = test_run();
+        run.proof_backend = "sp1-compressed".into();
+        run.proof_backend_kind = ProofBackendKind::Sp1;
+        run.proof_mode = ProofMode::Sp1Compressed;
+        run.prover_mode = "real".into();
+
+        let claims = structured_claims(&run, &LifecycleRecords::default());
+
+        assert_eq!(claims.zk_evidence_label, "sp1-compressed");
+        assert!(
+            claims
+                .unsupported_claims
+                .iter()
+                .any(|claim| claim == "zero-knowledge privacy from compressed SP1 proof evidence")
+        );
+        assert!(
+            claims
+                .limitations
+                .iter()
+                .any(|limitation| limitation.contains("not admission-grade"))
+        );
+    }
+
+    #[test]
     fn count_gate_allows_retention_synthetic_batch_artifacts_only_for_retention() {
         let counts = CountReconciliation {
             prepared: 1,
@@ -10574,6 +10650,38 @@ mod tests {
 
         assert_eq!(reproducibility.status, ValidationStatus::Pass);
         assert!(report.paper_usable);
+    }
+
+    #[test]
+    fn validation_rejects_dirty_worktree_as_paper_usable_provenance() {
+        let mut run = test_run();
+        run.scenario = "verifier-calibration".into();
+        run.workload = "calibration".into();
+        run.stream_config = None;
+        let records = LifecycleRecords::default();
+        let mut manifest =
+            HarnessManifest::from_descriptor(vec!["ghostpool-harness".into()], run, &records);
+        manifest.dirty_worktree = true;
+        let claims = structured_claims(&manifest.run, &records);
+        let metrics = vec![MetricRecord {
+            privacy_class: "aggregate".into(),
+            run_id: manifest.run.run_id.clone(),
+            name: "runs".into(),
+            unit: "count".into(),
+            value: 1.0,
+            dimensions: BTreeMap::new(),
+        }];
+
+        let report = validate_bundle(&manifest, &records, &metrics, &claims, Vec::new());
+        let provenance = report
+            .gates
+            .iter()
+            .find(|gate| gate.gate == "provenance")
+            .unwrap();
+
+        assert_eq!(provenance.status, ValidationStatus::Fail);
+        assert!(provenance.details.contains("dirty worktree"));
+        assert!(!report.paper_usable);
     }
 
     #[test]
@@ -13053,6 +13161,11 @@ mod tests {
             serde_json::json!(PROOF_CORPUS_BINDINGS)
         );
         assert_eq!(
+            manifest_schema["properties"]["run"]["properties"]["proof_corpus_sampling"]["anyOf"][0]
+                ["pattern"],
+            "^deterministic-seeded-round-robin:(?:0|[1-9][0-9]*)$"
+        );
+        assert_eq!(
             manifest_schema["properties"]["run"]["properties"]["users"]["items"]["properties"]["privacy_class"]
                 ["const"],
             "restricted-diagnostic"
@@ -13188,6 +13301,10 @@ mod tests {
         assert_eq!(
             claims_schema["properties"]["proof_corpus_binding"]["anyOf"][0]["enum"],
             serde_json::json!(PROOF_CORPUS_BINDINGS)
+        );
+        assert_eq!(
+            claims_schema["properties"]["proof_corpus_sampling"]["anyOf"][0]["pattern"],
+            "^deterministic-seeded-round-robin:(?:0|[1-9][0-9]*)$"
         );
         assert_eq!(
             claims_schema["properties"]["builder_surface"]["enum"],

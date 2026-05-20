@@ -154,9 +154,10 @@ Status: live implementation checklist for `ghostpool-harness` against
   E3 also requires the 1/2/4/8 verifier-concurrency sweep plus a matching
   proof-corpus file before verifier calibration counts as paper-usable.
   Paper package and suite aggregation now treat `dirty_worktree=true` as
-  aggregate-level non-paper-usable even when the run-local `validation.json`
-  passed, so dirty development artifacts cannot satisfy final suite coverage or
-  feed plot-ready paper bundles.
+  non-paper-usable, and bundle validation itself has a provenance gate that
+  fails closed unless the artifact records a concrete git revision and
+  `dirty_worktree=false`; dirty development artifacts therefore cannot satisfy
+  final suite coverage or feed plot-ready paper bundles.
   E1 suite coverage requires a full local-stream boundary run with
   client-path and encrypted-builder-surface claims plus nonzero prepared,
   submitted, and candidate evidence. E6 suite coverage requires local e2e
@@ -331,13 +332,17 @@ Status: live implementation checklist for `ghostpool-harness` against
   bound by backend manifest hash, public-input hash, and proof payload size;
   runs record corpus hash, size, deterministic sampling policy, and binding
   policy in `manifest.json` and `claims.json`. Insecure-native corpora remain
-  fixture/reference evidence only.
+  fixture/reference evidence only. The replay controller rejects non-contiguous
+  sample indices and proof-size drift, and the suite gate only counts canonical
+  `deterministic-seeded-round-robin:<u64 seed>` sampling labels whose seed
+  matches the run stream seed.
 - E5 suite coverage now audits calibration source files instead of trusting
   manifest metadata alone. Logical-delay rows count only when the referenced
   verifier calibration JSON exists, is `kind=verifier`, is `mode=real`, and
   meets the 100-sample paper floor. Proof-corpus-replay rows count only when
-  the referenced corpus JSONL exists, has at least 100 schema-valid rows, and
-  hashes exactly to the `manifest.json` proof-corpus hash.
+  the referenced corpus JSONL exists, has at least 100 schema-valid rows, has
+  zero-based contiguous sample indices bound to the manifest/public-input/proof
+  size fields, and hashes exactly to the `manifest.json` proof-corpus hash.
 - Metrics now include pool/candidate/submission/inclusion summaries across
   blocks, configured verifier queue-depth estimates, measured harness
   verifier-worker queue depth/active-worker/saturation snapshots,
