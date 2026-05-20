@@ -202,7 +202,9 @@ paper-evaluation flow:
   back to the admitted final package and that every listed SVG output exists and
   is nonempty. Against the current suite root it passes the harness-structure
   items and blocks on E10 readiness, the absent final strict aggregate, and
-  absent final figures.
+  absent final figures. The final figure check rejects manifests rendered with
+  `--allow-incomplete` and requires the manifest's embedded suite summary to
+  report complete required coverage.
 - `scripts/audit_harness_structure_completion.sh` is the separate milestone
   audit for this session boundary. It verifies the source-of-truth documents,
   harness launchers, final-suite-ready E1-E9 root, fail-closed complete-suite
