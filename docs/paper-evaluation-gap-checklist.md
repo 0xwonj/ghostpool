@@ -78,29 +78,26 @@ support stronger claims than its label allows.
 - `measure envelope-size` now normalizes summary rows to
   `scenario=envelope-size-analysis` and `workload=samples:<N>`, so generated
   measurement bundles satisfy the manifest/summary consistency gate.
-- Clean local E1 through E9 paper artifacts exist with `dirty_worktree=false`,
-  but the historical combined package now has one stale result family under the
-  current stricter gate. The package at
+- Clean local E1 through E9 paper artifacts exist with `dirty_worktree=false`.
+  The historical combined package at
   `target/eval/combined-e1-e9-plus-e5-28ee3c9-20260520/aggregate-f07fcfc`
   contains 122 validation-passing paper-usable runs and previously marked E1,
   E2, E3, E4, E5, E6, E7, E8, and E9 `present-paper-usable`. A refreshed
   strict aggregate at
   `target/eval/combined-e1-e9-plus-e5-28ee3c9-20260520/aggregate-strict-214ffd2`
-  correctly reports `8/10 required experiments are paper-usable`: the E5
-  modeled-queue matrix still passes, but the old E5 1k proof-corpus-replay rows
-  predate the stricter manifest-hash binding and must be regenerated before
-  final paper admission; E10 is still missing real Reth/operator evidence.
-- The historical E5 calibrated mempool-scale paper matrix was produced at
-  `target/eval/e5-sp1-modeled-paper-seed0-55d0169-20260520/aggregate-28ee3c9`.
-  It contains 48 validation-passing paper-usable runs: the 36-row
+  correctly reports `8/10 required experiments are paper-usable` because it
+  still uses old E5 1k proof-corpus-replay rows and has no E10 real
+  Reth/operator evidence.
+- The current E5 calibrated mempool-scale evidence is the refreshed strict
+  package at
+  `target/eval/e5-combined-refresh-85fb5a7-20260521/aggregate-strict`. It
+  contains 48 validation-passing, paper-usable runs: the historical 36-row
   `modeled-queue` matrix across 1k/10k/100k pool sizes, below/near/above
-  capacity-relative arrival rates, and 1/2/4/8 verifier workers, plus the
-  12-row 1k `proof-corpus-replay` verifier-cost anchor matrix across the same
-  arrival and worker axes. Suite admission now requires and validates the
-  calibration/corpus metadata for both tracks before marking E5
-  `present-paper-usable`; under the current proof-manifest-hash/public-input
-  /proof-size binding gate, the old proof-corpus-replay rows are stale and
-  should be regenerated or re-imported before the final strict suite.
+  capacity-relative arrival rates, and 1/2/4/8 verifier workers, plus 12
+  regenerated 1k `proof-corpus-replay` verifier-cost anchor rows across the same
+  arrival and worker axes. The refreshed E5 strict aggregate reports E5
+  `present-paper-usable`, with both coverage requirements passing and
+  `dirty_worktree_run_count=0`.
 - The clean local E1/E6/E7/E8/E9 paper artifacts were regenerated on revision
   `db5fec5dacdcaff23a8ff1f062160ddbdaca6cdc` with
   `dirty_worktree=false`; the earlier combined package at
@@ -403,10 +400,11 @@ support stronger claims than its label allows.
   `calibration/proof-corpus.jsonl`, and calibrated
   runs with `--calibration-model proof-corpus-replay` consume JSONL, sibling
   verifier-calibration, or calibration-directory sources. Corpus entries are
-  bound by backend manifest hash, public-input hash, and proof payload size;
-  runs record corpus hash, size, deterministic sampling policy, and binding
-  policy in `manifest.json` and `claims.json`, and suite admission rejects
-  corpus entries whose backend manifest hash does not match the run manifest.
+  bound by proof-corpus source manifest hash, public-input hash, and proof
+  payload size; runs record corpus hash, source-manifest hash, size,
+  deterministic sampling policy, and binding policy in `manifest.json` and
+  `claims.json`, and suite admission rejects corpus entries whose source
+  manifest hash does not match the recorded `proof_corpus_manifest_hash`.
   Insecure-native corpora remain
   fixture/reference evidence only. The replay controller rejects non-contiguous
   sample indices and proof-size drift, and the suite gate only counts canonical
@@ -422,8 +420,8 @@ support stronger claims than its label allows.
   belongs to a clean validation-passing verifier-calibration bundle whose
   `calibration/proof-corpus.jsonl` file validation passed, has at least 100
   schema-valid rows, has zero-based contiguous sample indices bound to the
-  run proof-backend manifest/public-input/proof-size fields, and hashes exactly
-  to the `manifest.json` proof-corpus hash.
+  recorded proof-corpus source-manifest/public-input/proof-size fields, and
+  hashes exactly to the `manifest.json` proof-corpus hash.
 - Metrics now include pool/candidate/submission/inclusion summaries across
   blocks, configured verifier queue-depth estimates, measured harness
   verifier-worker queue depth/active-worker/saturation snapshots,
@@ -481,7 +479,7 @@ support stronger claims than its label allows.
   labels, require positive sample and concurrency counts, require nonempty
   latency/size sample arrays, require nonempty limitation text, and bind
   per-sample calibration rows to the aggregate latency/size arrays plus the
-  matching proof-corpus manifest/public-input/proof-size fields; stable
+  matching proof-corpus source-manifest/public-input/proof-size fields; stable
   claim-facing builder-surface, client-path, chain evidence, local-synthetic
   projection, ZK evidence, manifest/claims backend, manifest/claims
   proof-backend, and manifest opening/confirmation source labels are closed
@@ -639,10 +637,12 @@ that must stay outside final paper claims until the matching evidence exists.
   `target/eval/e7-adversarial-paper-precheck` aggregate satisfies that local
   E7 gate. This is still local synthetic pressure evidence rather than live
   mixed-rate adversarial traffic.
-- Large real proof-corpus replay evidence. The replay machinery exists, but
-  paper cost claims still need a 100 to 1000 proof corpus from an
-  admission-grade backend; fixture-native replay is useful only for harness
-  smoke and reproducibility checks.
+- Large real proof-corpus replay evidence. The refreshed E5 anchor uses the
+  100-sample SP1 compressed proof corpus from the clean E3 verifier-calibration
+  bundle. A larger corpus can strengthen statistical precision later, but the
+  current 100-sample corpus now satisfies the implemented E5 suite floor;
+  fixture-native replay remains useful only for harness smoke and
+  reproducibility checks.
 - Production-scale verifier-worker queue evidence, scheduler-level worker
   saturation, allocator-level memory profiles, and long-window throughput
   analysis beyond the current harness-level measured verifier queue wrapper,
@@ -657,11 +657,11 @@ that must stay outside final paper claims until the matching evidence exists.
   clean validation-passing bundle, each row has raw
   prepared/submitted/candidate counts meeting its derived arrival-rate
   transaction count, and the 1k proof-corpus anchor has a validation-passing
-  bundle source plus hash-matching, manifest-bound proof-corpus metadata. The
-  clean E5 package
-  recorded above satisfies the current suite-level E5 gate; a later final paper
-  session should rerun or re-aggregate it only to align the result bundle with
-  the final code revision and figure-production package. Broader
+  bundle source plus hash-matching, source-manifest-bound proof-corpus metadata.
+  The clean E5 package at
+  `target/eval/e5-combined-refresh-85fb5a7-20260521/aggregate-strict` satisfies
+  the current suite-level E5 gate; a later final paper session should
+  re-aggregate it with the final E1-E10 package. Broader
   production-grade queue/scheduler evidence remains outside the current local
   harness artifact set.
 - P8 system scenarios: E8 now executes confirmed-nullifier batch,
@@ -728,22 +728,24 @@ that must stay outside final paper claims until the matching evidence exists.
   proof-corpus-replay, SP1, and Reth/operator rows from being mistaken for one
   another: `claims.csv`, `figures.csv`, and figure bundle metadata include chain
   source, proof modes, proof backend, calibration model/source, proof-corpus
-  hash/size/sampling/binding, chain-evidence label, ZK-evidence label,
+  hash/source-manifest-hash/size/sampling/binding, chain-evidence label,
+  ZK-evidence label,
   unsupported claims, and limitations as appropriate. The historical local clean
   package at
   `target/eval/combined-e1-e9-plus-e5-28ee3c9-20260520/aggregate-f07fcfc`
   previously reached 9/10 paper-usable experiments, but a refreshed strict gate
   at
   `target/eval/combined-e1-e9-plus-e5-28ee3c9-20260520/aggregate-strict-214ffd2`
-  now reports 8/10 because E5 proof-corpus-replay rows predate the current
-  proof-manifest-hash binding and E10 is absent. The top-level `preset suite`
-  command now plans the full suite and final aggregate command, but it still
+  now reports 8/10 because it still contains the old E5 proof-corpus-replay rows
+  and E10 is absent. A standalone refreshed E5 strict package at
+  `target/eval/e5-combined-refresh-85fb5a7-20260521/aggregate-strict` reports
+  E5 `present-paper-usable`. The top-level `preset suite` command now plans the
+  full suite and final aggregate command, but it still
   only produces a runnable plan; paper-ready completeness requires executing or
   replacing the claim-gated rows with real artifacts. Real E2/E3 SP1 compressed
   calibration artifacts are now available in this workspace and satisfy the
-  suite-level E2/E3 gates, while E5 needs refreshed 1k proof-corpus-replay rows
-  before it can satisfy the current suite-level E5 gate again. The final gate
-  still cannot pass until an
+  suite-level E2/E3 gates, and the refreshed standalone E5 package satisfies the
+  current suite-level E5 gate. The final gate still cannot pass until an
   operator-produced Reth-backed E10 live-submission bundle is supplied alongside
   the local/evidence bundles; the current `reth-live-prepare` path is
   exact-witness prepare-only evidence, not live-submission evidence.

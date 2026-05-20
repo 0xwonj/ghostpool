@@ -685,6 +685,7 @@ proof_backend
 calibration_source
 calibration_model
 proof_corpus_hash
+proof_corpus_manifest_hash
 proof_corpus_size
 proof_corpus_sampling
 proof_corpus_binding
@@ -707,7 +708,7 @@ limitations
   confirmed, and filtered records;
 - exact-anchor witness checks;
 - proof calibration hash checks when calibrated mode is used;
-- proof-corpus hash, sampling, and binding checks when corpus replay is used;
+- proof-corpus hash, source-manifest hash, sampling, and binding checks when corpus replay is used;
 - dirty worktree and command-line capture.
 
 If validation fails, the run should be marked unusable for paper figures even if

@@ -83,7 +83,7 @@ The concrete completion target for this milestone is:
 
 The non-goal for this milestone is a tamper-proof artifact notarization system.
 The harness should still fail closed on dirty provenance, incompatible suite
-coverage, stale claim labels, and missing E5/E10 evidence, but the central
+coverage, stale claim labels, and missing E10 evidence, but the central
 paper requirement is fairness and claim/evidence alignment, not adversarial
 artifact custody.
 
@@ -110,9 +110,9 @@ The harness is organized as a five-stage evidence pipeline:
    claim labels match the evidence class. The standalone `claims.csv`,
    `figures.csv`, and generated figure bundles carry the same evidence-mode
    context used for admission: chain backend/source, prover and verifier modes,
-   proof backend, calibration model/source, proof-corpus hash/size/sampling,
-   proof-corpus binding, chain-evidence label, ZK-evidence label, unsupported
-   claims, and limitations where applicable.
+   proof backend, calibration model/source, proof-corpus hash/source-manifest
+   hash/size/sampling, proof-corpus binding, chain-evidence label,
+   ZK-evidence label, unsupported claims, and limitations where applicable.
 
 This architecture is intentionally conservative. Local synthetic evidence can
 support actor-boundary and scaling claims, calibrated verifier evidence can
@@ -122,14 +122,15 @@ artifact pipeline exists to keep these evidence classes separated.
 
 ### Current Harness Status
 
-As of the 2026-05-20 checkpoint, the harness structure supports the planned
+As of the 2026-05-21 checkpoint, the harness structure supports the planned
 paper-evaluation flow:
 
 - E1 through E4 and E6 through E9 have validation-passing, paper-usable local
-  artifacts in the current clean aggregate checkpoint; E5's modeled-queue
-  matrix is present, while the historical 1k proof-corpus-replay anchor rows
-  must be regenerated or re-imported under the current proof-manifest-hash
-  binding gate before the final paper suite can admit E5 again;
+  artifacts in the current clean aggregate checkpoint;
+- E5 has a refreshed strict aggregate at
+  `target/eval/e5-combined-refresh-85fb5a7-20260521/aggregate-strict` with 48
+  validation-passing, paper-usable runs: the 36-row `modeled-queue` matrix plus
+  the 12-row 1k `proof-corpus-replay` verifier-cost anchor matrix;
 - aggregate figure bundling separates incompatible CSV headers instead of
   merging heterogeneous sources;
 - E10 suite admission already requires three distinct evidence pieces:
@@ -146,12 +147,10 @@ paper-evaluation flow:
   placeholder inputs.
 
 The remaining gap after the harness milestone is therefore experiment
-production, not an unresolved harness-design question: the stale E5
-proof-corpus-replay anchor rows must be refreshed under the current binding
-contract, an operator must produce a real validation-passing E10 Reth
-live-submit bundle, the final E1-E10 suite aggregate must be run with those
-bundles included, and the admitted figure inputs must be rendered and reviewed
-as paper figures.
+production, not an unresolved harness-design question: an operator must produce
+a real validation-passing E10 Reth live-submit bundle, the final E1-E10 suite
+aggregate must be run with the refreshed E5 and E10 bundles included, and the
+admitted figure inputs must be rendered and reviewed as paper figures.
 
 ### E10 Real-Reth And Proof Path
 
@@ -222,8 +221,9 @@ contract:
 - E5 calibrated rows count only when their referenced verifier calibration or
   proof corpus source belongs to a clean, validation-passing
   `verifier-calibration` artifact bundle, and proof-corpus replay rows bind
-  every corpus entry to the run's proof backend manifest hash plus the
-  public-input hash and proof-size fields;
+  every corpus entry to the recorded proof-corpus source manifest hash plus the
+  public-input hash and proof-size fields; the run's own `proof_manifest_hash`
+  remains the generated-workload proof backend identity;
 - E10 live submission, inclusion, confirmation, and latency claims require a
   real operator-produced Reth live-submit bundle, not a header-only or
   prepare-only run.
@@ -244,7 +244,7 @@ Allowed claim classes after the harness milestone:
 | Fixture mempool scale | E4 full pool-size x arrival matrix | Non-cryptographic scaling and artifact-contract stress | Not ZK proof-cost evidence |
 | Real prover/verifier micro-cost | E2/E3 real calibration artifacts with sample floors and clean provenance | Backend micro-cost distributions | Not system-level 100k proof-bound admission by itself |
 | Calibrated large-scale verifier pressure | E5 modeled-queue matrix sourced from a clean, validation-passing real verifier-calibration bundle | Deterministic queue-scale behavior at 1k/10k/100k | Not wall-clock real verification for every transaction |
-| 1k verifier-cost anchor | E5 1k proof-corpus-replay matrix with validation-passing corpus source and proof-backend-manifest/public-input/proof-size binding | Real proof verification replay anchor for verifier pressure | Not proof-envelope matching for generated workload unless separately proven |
+| 1k verifier-cost anchor | E5 1k proof-corpus-replay matrix with validation-passing corpus source and proof-corpus source-manifest/public-input/proof-size binding | Real proof verification replay anchor for verifier pressure | Not proof-envelope matching for generated workload unless separately proven |
 | Local e2e latency | E6 local-stream-e2e lifecycle and latency artifacts | Local prepare/submit/include/confirm timing | Not live-network latency |
 | Adversarial rejection behavior | E7 required rejection classes and pressure points | Implemented local adversarial controls | Not live mixed-rate adversarial network traffic |
 | Retention and reorg behavior | E8 batch x horizon x depth matrix | Local confirmed-nullifier retention and synthetic reorg rollback | Not live L1/L2 reorg economics |
@@ -540,7 +540,7 @@ artifact contract and passes validation.
 - Proof-corpus replay metadata must be canonical: the sampling label is
   `deterministic-seeded-round-robin:<u64 seed>`, the seed must match the run
   stream seed, and the corpus must use zero-based contiguous sample indices
-  with manifest/public-input/proof-size binding.
+  with proof-corpus source-manifest/public-input/proof-size binding.
 
 ## Implementation Slices
 
