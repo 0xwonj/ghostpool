@@ -211,7 +211,10 @@ handoff_dir="${suite_root}/operator/e10-operator-handoff"
 handoff_inputs="${handoff_dir}/required-inputs.json"
 handoff_pack="${handoff_dir}/pack-live-submit.sh"
 handoff_checklist="${handoff_dir}/claim-boundary-checklist.md"
-if [[ -x "${handoff_pack}" && -f "${handoff_inputs}" && -f "${handoff_checklist}" && -d "${handoff_dir}/templates" ]] && jq_available; then
+handoff_readme="${handoff_dir}/README.md"
+handoff_env="${handoff_dir}/env.template"
+handoff_commands="${handoff_dir}/commands.sh"
+if [[ -x "${handoff_pack}" && -x "${handoff_commands}" && -f "${handoff_inputs}" && -f "${handoff_checklist}" && -f "${handoff_readme}" && -f "${handoff_env}" && -d "${handoff_dir}/templates" ]] && jq_available; then
   handoff_required_count="$(jq -r '(.required_inputs // []) | length' "${handoff_inputs}")"
   handoff_missing_templates=0
   while IFS= read -r template_path; do
@@ -219,25 +222,30 @@ if [[ -x "${handoff_pack}" && -f "${handoff_inputs}" && -f "${handoff_checklist}
       handoff_missing_templates=$((handoff_missing_templates + 1))
     fi
   done < <(jq -r '(.required_inputs // [])[] | .template // ""' "${handoff_inputs}")
-  if [[ "${handoff_required_count}" == "10" && "${handoff_missing_templates}" == "0" ]]; then
+  handoff_reth_gate_misses=0
+  grep -q 'reth_db_canonical_access' "${handoff_checklist}" || handoff_reth_gate_misses=$((handoff_reth_gate_misses + 1))
+  grep -q 'reth-db-check' "${handoff_readme}" || handoff_reth_gate_misses=$((handoff_reth_gate_misses + 1))
+  grep -q 'canonical-header' "${handoff_env}" || handoff_reth_gate_misses=$((handoff_reth_gate_misses + 1))
+  grep -q 'canonical-header' "${handoff_commands}" || handoff_reth_gate_misses=$((handoff_reth_gate_misses + 1))
+  if [[ "${handoff_required_count}" == "10" && "${handoff_missing_templates}" == "0" && "${handoff_reth_gate_misses}" == "0" ]]; then
     add_check "e10_operator_handoff_bundle" \
       "The concrete suite root must carry operator input templates and claim-boundary guidance." \
       "${handoff_inputs}" \
       "pass" \
-      "handoff bundle contains ${handoff_required_count} required input templates and a claim-boundary checklist"
+      "handoff bundle contains ${handoff_required_count} required input templates, a claim-boundary checklist, and the Reth canonical DB-open readiness gate"
   else
     add_check "e10_operator_handoff_bundle" \
       "The concrete suite root must carry operator input templates and claim-boundary guidance." \
       "${handoff_inputs}" \
       "fail" \
-      "unexpected handoff template state: required_inputs=${handoff_required_count}, missing_templates=${handoff_missing_templates}"
+      "unexpected handoff template state: required_inputs=${handoff_required_count}, missing_templates=${handoff_missing_templates}, missing_reth_gate_mentions=${handoff_reth_gate_misses}"
   fi
 else
   add_check "e10_operator_handoff_bundle" \
     "The concrete suite root must carry operator input templates and claim-boundary guidance." \
     "${handoff_dir}" \
     "fail" \
-    "generated handoff bundle is missing required-inputs.json, templates, claim checklist, executable pack script, or jq"
+    "generated handoff bundle is missing required-inputs.json, templates, README, env template, claim checklist, executable commands/pack script, or jq"
 fi
 
 pre_e10_package="${suite_root}/aggregate-strict-pre-e10/paper-package.json"
