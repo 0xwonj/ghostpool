@@ -5,6 +5,45 @@ Date: 2026-05-19
 Status: live implementation checklist for `ghostpool-harness` against
 [`paper-evaluation-master-plan.md`](./paper-evaluation-master-plan.md).
 
+## Harness Completion Milestone Status
+
+The active harness-structure milestone is defined by
+[`paper-evaluation-master-plan.md`](./paper-evaluation-master-plan.md#harness-completion-milestone).
+For this milestone, "complete" means that the harness has a fair experiment
+contract, a claim-to-evidence map, reproducible planning surfaces, minimal
+claim-admission gates, and a documented handoff to experiment production. It
+does not mean that the final E1-E10 paper result suite, paper figures, or live
+operator/Reth artifacts have already been produced.
+
+The implemented harness structure is sufficient for the current milestone when
+the following remain true:
+
+- presets emit the planned experiment protocol through `experiment.toml`,
+  `run-matrix.json`, `reproduce.sh`, planning schemas, and E10 operator-input
+  schemas where required;
+- single-run bundles carry normalized manifests, summaries, claims,
+  validation reports, schemas, evidence, metrics, and plot inputs;
+- bundle validation fails closed on dirty or unknown provenance, schema
+  mismatch, privacy-boundary drift, exact-anchor mismatch, lifecycle-count
+  inconsistency, calibration/corpus mismatch, and claim/evidence disagreement;
+- suite aggregation keeps heterogeneous E1-E10 evidence separated by label and
+  admits E4, E5, E8, and E10 only after their required matrices or evidence
+  pieces are present;
+- figure bundles only include validation-passing, paper-usable plot sources.
+
+The remaining work after this milestone is experiment production:
+
+- produce the full E5 `modeled-queue` matrix from real verifier calibration;
+- produce the E5 1k `proof-corpus-replay` verifier-cost anchor matrix;
+- import a real validation-passing E10 operator/Reth live-submit bundle;
+- run the final required E1-E10 aggregate;
+- generate and review paper-grade figures from the admitted figure inputs.
+
+Full tamper-proof artifact notarization is not part of this milestone. The
+required safety level is the minimal paper-safety gate: dirty or incomplete
+runs must not be promoted to paper-usable evidence, and proxy evidence must not
+support stronger claims than its label allows.
+
 ## Implemented In This Slice
 
 - Paper-shaped CLI entrypoints:

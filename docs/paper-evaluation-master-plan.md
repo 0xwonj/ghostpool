@@ -53,6 +53,289 @@ Implementation status is tracked in
 That checklist records which parts of this plan are implemented by the current
 `ghostpool-harness` and which parts remain claim-gated.
 
+## Harness Completion Milestone
+
+Date: 2026-05-20
+
+This section is the master plan for finishing the harness-structure milestone.
+It intentionally stops before producing the final full paper result suite. The
+purpose of this milestone is to make the harness a fair, reproducible, and
+claim-disciplined experiment environment so that a later clean session can
+focus on experiment production.
+
+The concrete completion target for this milestone is:
+
+- the harness defines one fair experiment protocol for each paper claim class;
+- every claim has an explicit evidence requirement and an explicit limitation;
+- the E4/E5 scale matrix and the E10 Reth/operator boundary are documented and
+  enforced well enough that incomplete evidence cannot be mistaken for a final
+  paper result;
+- `preset`, `run-matrix.json`, `reproduce.sh`, bundle validation, suite
+  aggregation, and figure-input generation are aligned with that protocol;
+- the remaining work after this milestone is only experiment production,
+  final aggregation, and figure polishing.
+
+The non-goal for this milestone is a tamper-proof artifact notarization system.
+The harness should still fail closed on dirty provenance, incompatible suite
+coverage, stale claim labels, and missing E5/E10 evidence, but the central
+paper requirement is fairness and claim/evidence alignment, not adversarial
+artifact custody.
+
+### Architecture Summary
+
+The harness is organized as a five-stage evidence pipeline:
+
+1. `preset` writes the planned experiment protocol: experiment metadata,
+   `run-matrix.json`, `reproduce.sh`, planning schemas, and operator-input
+   schemas when a run needs external Reth evidence.
+2. `run`, `calibrate`, and `measure` execute a single row or measurement and
+   emit a normalized bundle under `target/eval/<run-id>/`.
+3. Bundle validation checks labels, schemas, privacy boundaries, exact anchors,
+   lifecycle counts, calibration metadata, structured claims, provenance, and
+   reproducibility.
+4. `aggregate --suite` performs heterogeneous E1-E10 coverage admission and
+   writes `paper-package.json`, `summary.csv`, `claims.csv`, `validation.csv`,
+   `figures.csv`, and plot-ready per-figure CSV bundles.
+5. The paper consumes only validation-passing, paper-usable figure inputs whose
+   claim labels match the evidence class.
+
+This architecture is intentionally conservative. Local synthetic evidence can
+support actor-boundary and scaling claims, calibrated verifier evidence can
+support modeled scale claims, proof-corpus replay can anchor verifier cost at
+the 1k level, and real Reth claims require real operator/Reth evidence. The
+artifact pipeline exists to keep these evidence classes separated.
+
+### Fairness Contract
+
+All comparative paper claims must be evaluated under a shared experiment
+contract:
+
+- the compared rows use the same workload family, pool-size point, arrival-rate
+  point, block schedule, seed/repetition policy, user-generation policy, and
+  artifact mode unless the difference is the controlled variable;
+- fixture, calibrated, and real proof-cost evidence are never mixed into one
+  unlabeled result;
+- local synthetic, recorded replay, JSON-RPC, Reth prepare-only, and Reth
+  live-submit evidence are never merged into one unlabeled chain result;
+- E4 fixture scale and E5 calibrated scale share the 1k/10k/100k pool-size
+  axis and below/near/above capacity-relative arrival-rate axis;
+- E5 modeled-queue rows are the primary 10k/100k scale evidence, and the 1k
+  proof-corpus-replay rows are a verifier-cost anchor, not proof that every
+  10k/100k synthetic envelope carried a matching real proof;
+- E10 live submission, inclusion, confirmation, and latency claims require a
+  real operator-produced Reth live-submit bundle, not a header-only or
+  prepare-only run.
+
+The paper may claim that the harness compares methods fairly only for rows that
+share this contract. If a row intentionally changes the contract, that row is
+an ablation and must be labeled as such.
+
+### Claim-To-Evidence Map
+
+Allowed claim classes after the harness milestone:
+
+| Claim class | Required evidence | Allowed scope | Explicit limitation |
+| --- | --- | --- | --- |
+| Actor-boundary correctness | E1 full local-stream bundle with client-path and encrypted builder-surface claims | Local protocol-flow correctness | Not live Ethereum txpool or Reth payload-builder behavior |
+| Exact-anchor client workflow | Witness reports matching envelope anchors, replay inputs when full mode is required | Harness client preparation path | Not arbitrary external wallet behavior |
+| Encrypted builder surface | Builder-visible candidate records and boundary audit | Builder policy sees public encrypted-candidate metadata only | Not opened-payload builder handoff |
+| Fixture mempool scale | E4 full pool-size x arrival matrix | Non-cryptographic scaling and artifact-contract stress | Not ZK proof-cost evidence |
+| Real prover/verifier micro-cost | E2/E3 real calibration artifacts with sample floors and clean provenance | Backend micro-cost distributions | Not system-level 100k proof-bound admission by itself |
+| Calibrated large-scale verifier pressure | E5 modeled-queue matrix sourced from real verifier calibration | Deterministic queue-scale behavior at 1k/10k/100k | Not wall-clock real verification for every transaction |
+| 1k verifier-cost anchor | E5 1k proof-corpus-replay matrix with manifest/public-input/proof-size binding | Real proof verification replay anchor for verifier pressure | Not proof-envelope matching for generated workload unless separately proven |
+| Local e2e latency | E6 local-stream-e2e lifecycle and latency artifacts | Local prepare/submit/include/confirm timing | Not live-network latency |
+| Adversarial rejection behavior | E7 required rejection classes and pressure points | Implemented local adversarial controls | Not live mixed-rate adversarial network traffic |
+| Retention and reorg behavior | E8 batch x horizon x depth matrix | Local confirmed-nullifier retention and synthetic reorg rollback | Not live L1/L2 reorg economics |
+| Reth canonical observation | E10 `reth-live` canonical new-block events | Canonical Reth header observation | Not tx submission or inclusion |
+| Reth exact-witness prepare | E10 `reth-live-prepare` exact-block witness and prepared tx evidence | Prepare-only client/witness bridge | Not txpool admission, inclusion, confirmation, or latency |
+| Reth live submit/include/confirm | E10 validation-passing operator live-submit import with source attestation, lifecycle records, positive latency steps, confirmed-nullifier event artifacts, and contiguous capture range | Real operator/Reth sidecar evidence for live transport and confirmation path | Operator attestation plus deterministic source-to-record hash binding, not independently signed sidecar provenance |
+
+Disallowed claim classes remain disallowed until separate evidence exists:
+
+- 100k real proof-bound transaction admission unless all corresponding proofs
+  are generated and verified for the run;
+- production-admission zero-knowledge completion from fixture or calibrated
+  rows;
+- live Ethereum txpool, payload-builder handoff, inclusion, confirmation, or
+  latency from local synthetic evidence;
+- live Reth txpool submission, inclusion, confirmation, or latency from
+  `reth-live` or `reth-live-prepare` alone;
+- exact EVM execution or gas-accounting claims from nonce-only local synthetic
+  projection.
+
+### Harness Completion Slices
+
+The following slices define the remaining harness-structure work. Each slice
+must follow the same cycle:
+
+1. Plan: state the claim/fairness risk the slice closes.
+2. Implement: update code, schemas, presets, or docs with the smallest durable
+   change that closes the risk.
+3. Review: check the result against the claim-to-evidence map and the
+   non-negotiable invariants.
+4. Verify: run focused tests or command smoke checks and record any remaining
+   experiment-production gap.
+
+#### Slice H1. Fairness And Claim Contract
+
+Goal: make the fair experiment protocol the center of the harness milestone.
+
+Implementation:
+
+- keep this section as the source of truth for the harness-completion milestone;
+- keep E4/E5/E10 wording aligned with the claim-to-evidence map;
+- state clearly that 100k modeled scale and 1k proof-corpus replay answer
+  different questions and must not be collapsed into one "real 100k proof"
+  claim;
+- keep "existing method is more accurate" or "GhostPool is more accurate"
+  claims out of scope unless a matched baseline and metric are added.
+
+Review:
+
+- every allowed claim has a concrete artifact family;
+- every artifact family has a limitation;
+- no claim relies on a proxy signal alone.
+
+Verification:
+
+```text
+rg -n "100k real|live Reth|proof-corpus|modeled-queue|claim" docs/paper-evaluation-master-plan.md
+```
+
+#### Slice H2. Fair Matrix Design
+
+Goal: ensure the experiment matrices encode fair comparisons.
+
+Implementation:
+
+- maintain E4 and E5 pool-size points at 1k, 10k, and 100k;
+- maintain below/near/above capacity-relative arrival-rate points;
+- maintain E5 verifier-worker points at 1, 2, 4, and 8;
+- maintain E5 as two evidence tracks:
+  `modeled-queue` for the full scale matrix and `proof-corpus-replay` for the
+  1k verifier-cost anchor matrix;
+- ensure suite coverage describes missing scale points by axis value, not only
+  by run count.
+
+Review:
+
+- the same workload and arrival semantics are used across comparable rows;
+- each controlled variable appears explicitly in run IDs, manifests, and figure
+  input metadata;
+- proof-cost model differences are labels, not hidden configuration changes.
+
+Verification:
+
+```text
+cargo test -p ghostpool-harness aggregate_suite_accepts_complete_e4_fixture_matrix
+cargo test -p ghostpool-harness aggregate_suite_requires_e5_modeled_matrix_and_replay_anchor_metadata
+```
+
+#### Slice H3. Reproducibility Surface
+
+Goal: make the next clean experiment session operationally simple.
+
+Implementation:
+
+- keep `preset suite`, `preset e5`, and `preset e10` aligned with this fairness
+  contract;
+- ensure `run-matrix.json`, `experiment.toml`, `reproduce.sh`, planning
+  schemas, and operator-input schemas are emitted where needed;
+- keep E10 operator schema export coupled to the preset so external evidence is
+  produced against the same contract the harness imports;
+- keep long calibration support resumable through partial streams rather than
+  manual artifact surgery.
+
+Review:
+
+- a future session can start from a clean commit and run the generated
+  `reproduce.sh` without rediscovering the protocol;
+- failed or incomplete experiments produce diagnostic artifacts rather than
+  silent omissions.
+
+Verification:
+
+```text
+cargo run -p ghostpool-harness -- preset suite --scale smoke --out target/eval/<suite-plan>
+cargo run -p ghostpool-harness -- preset e5 --scale paper --out target/eval/<e5-plan>
+```
+
+#### Slice H4. Minimal Claim Admission Gates
+
+Goal: prevent only the paper-dangerous promotions.
+
+Implementation:
+
+- keep bundle validation fail-closed on dirty worktree or unknown revision;
+- keep `aggregate --suite --require-complete-suite` failing unless all E1-E10
+  required coverage passes;
+- keep E5 incomplete unless both the full modeled-queue matrix and 1k
+  proof-corpus-replay anchor matrix satisfy calibration/corpus metadata gates;
+- keep E10 incomplete unless canonical headers, exact-witness prepare-only
+  evidence, and live submit/include/confirm evidence all validate and share a
+  canonical Reth anchor;
+- keep figure bundles restricted to validation-passing, paper-usable plot
+  sources.
+
+Review:
+
+- no local synthetic artifact can satisfy a live Reth claim;
+- no calibrated artifact can satisfy a real proof-bound 100k admission claim;
+- no header-only or prepare-only Reth run can satisfy live-submit coverage.
+
+Verification:
+
+```text
+cargo test -p ghostpool-harness aggregate_suite_requires_e10_reth_live_submission_package
+cargo test -p ghostpool-harness aggregate_require_complete_suite_fails_after_writing_incomplete_package
+cargo test -p ghostpool-harness aggregate_keeps_dirty_runs_out_of_paper_usable_outputs
+```
+
+#### Slice H5. Harness Milestone Review And Handoff
+
+Goal: close the harness milestone and leave only experiment production.
+
+Implementation:
+
+- update [`paper-evaluation-gap-checklist.md`](./paper-evaluation-gap-checklist.md)
+  with the harness milestone status;
+- record that complete paper results still require the full E5 matrix, real E10
+  operator/Reth evidence, final E1-E10 aggregation, and paper-grade figures;
+- commit the docs/code checkpoint from a clean worktree.
+
+Review:
+
+- the master plan distinguishes harness completion from experiment completion;
+- every remaining item is an experiment-production task, not an unresolved
+  harness-design ambiguity;
+- the next session can use the harness without reopening the architecture
+  decision.
+
+Verification:
+
+```text
+cargo fmt --all -- --check
+git diff --check
+```
+
+### Harness Milestone Exit Criteria
+
+This harness milestone is complete when:
+
+- this master plan contains the fairness contract, claim-to-evidence map, slice
+  plan, and remaining experiment-production list;
+- the gap checklist agrees that harness-structure work is complete or lists
+  only explicit implementation defects;
+- focused tests for E4/E5/E10 suite admission and dirty-provenance exclusion
+  pass in the current checkout, or any skipped test has a concrete reason;
+- `git diff --check` passes;
+- the checkpoint is committed.
+
+This milestone is not the full paper-complete evaluation. The full evaluation
+is complete only after a later clean experiment session produces the full E5
+calibrated matrix, imports a real E10 operator/Reth live-submit bundle, runs the
+final E1-E10 suite aggregate, and generates the paper figures.
+
 ## Target Shape
 
 The official paper evaluation entry point is `ghostpool-harness`.
