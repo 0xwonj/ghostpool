@@ -183,6 +183,12 @@ paper-evaluation flow:
   writes the patched `source.evidence_records_hash`, and validates the patched
   JSON before import. It does not synthesize evidence; it only reduces manual
   JSON assembly risk for the real operator sidecar output.
+- `scripts/e10_env_probe.sh` records sanitized local Reth/operator readiness:
+  tool availability, configured E10 environment variables without private scalar
+  disclosure, optional witness-RPC health, SP1 ELF path status, and bounded
+  Reth DB marker candidates. Against this shell it records no `reth` binary, no
+  candidate Reth DB markers under `/home/wonjae` at depth 6, and missing E10
+  environment variables, matching the readiness blocker.
 
 The remaining gap after the harness milestone is therefore experiment
 production, not an unresolved harness-design question: an operator must produce
@@ -983,6 +989,9 @@ Implement and validate this package first:
     the live-submit JSON consumed by that workflow; it composes source/users/
     steps/records files, patches the evidence-record hash through the harness,
     and rejects schema or lifecycle drift before import.
+    `scripts/e10_env_probe.sh` runs before the final launcher readiness gate and
+    leaves `operator/e10-environment-probe-final.json`, making Reth DB/RPC/tool
+    discovery and missing environment variables reproducible.
     After rendering figures, it runs
     `scripts/audit_paper_goal_completion.sh` so a successful final run leaves a
     machine-readable prompt-to-artifact completion checklist under

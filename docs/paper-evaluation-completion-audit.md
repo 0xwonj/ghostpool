@@ -52,6 +52,7 @@ Concrete success criteria:
 | E10 exact-witness SP1 prepare evidence | Strict aggregate E10 `reth-sp1-prepare` requirement; `target/sp1/ghostpool-sp1-leaf` exists | Missing in current final suite. The SP1 ELF exists locally, but no Reth DB, witness RPC, signing scalar, or prepare bundle is present in the aggregate. |
 | E10 operator live-submit/include/confirm evidence | Operator import schema, source attestation hash checks, required step timestamps, strict aggregate E10 live-submit requirement | Missing. No validation-passing operator-produced live-submit bundle is present. The harness contract now requires required live-submit latency steps to include positive elapsed time plus ordered operator start/end timestamps. |
 | E10 source provenance | `operator_transcript_hash`, `evidence_records_hash`, shared chain-domain, shared anchor, shared transaction lineage gates | Implemented but not satisfied by current artifacts because the live-submit bundle is absent. |
+| E10 environment probe | `scripts/e10_env_probe.sh`; `target/eval/final-suite-ready-e10-9891326-20260521/operator/e10-environment-probe.json` | Passed for harness structure and blocked for this shell. The probe records no `reth` binary, no Reth DB marker candidates under `/home/wonjae` at depth 6, missing E10 environment variables, and sanitized environment status without exposing signing material. |
 | E10 operator workflow wrapper | `scripts/e10_operator_run.sh`; shell syntax, help, and preflight checks | Passed for harness structure. The wrapper now routes E10 outputs into `GHOSTPOOL_E10_SUITE_ROOT` when final aggregation is requested, rejects split output/suite roots, passes explicit `reth-live` event-source labels, exposes chain ID, optional exact `tx_source`, and block-range controls, runs the SP1 prepare path with `--prover-mode real --verifier-mode real`, and supports `--preflight-only` for path, feature, scalar, range, live-submit contract, ordered step timestamps, and suite-root validation before long E10 commands. |
 | E10 live-submit packer | `scripts/e10_live_submit_pack.sh`; checked-in live-submit schema and hash/preflight commands | Passed for harness structure. The packer composes operator-produced source, users, steps, and lifecycle record arrays into the checked-in live-submit evidence shape, accepts JSON arrays or JSONL rows, runs the existing preflight with hash patching, writes the patched `evidence_records_hash`, and validates the patched JSON before import. It does not synthesize operator evidence. |
 | E10 readiness report | `scripts/e10_readiness_report.sh`; `target/eval/final-suite-ready-e10-9891326-20260521/operator/e10-readiness-report.json` | Passed for harness structure. The report passes the suite root, assembly manifest, operator wrapper, pre-E10 aggregate, and fail-closed aggregate checks, then exits nonzero with explicit missing-input failures for the real Reth database, witness RPC, disposable signing scalar, SP1 ELF unless configured, and operator live-submit evidence. With `GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf`, only the external Reth/operator inputs remain missing. |
@@ -80,6 +81,9 @@ bash -n scripts/e10_operator_run.sh
 bash scripts/e10_operator_run.sh --help
 bash -n scripts/e10_readiness_report.sh
 bash scripts/e10_readiness_report.sh --help
+bash -n scripts/e10_env_probe.sh
+bash scripts/e10_env_probe.sh --help
+scripts/e10_env_probe.sh --suite-root target/eval/final-suite-ready-e10-9891326-20260521 --search-root /home/wonjae --max-depth 6
 bash -n scripts/e10_live_submit_pack.sh
 bash scripts/e10_live_submit_pack.sh --help
 scripts/e10_live_submit_pack.sh --compose-only --source <(jq -n '{...}') --users <(jq -n '[...]') --steps <(jq -n '[]') --events <(jq -n '[]') --txs <(jq -n '[]') --witnesses <(jq -n '[]') --replay-inputs <(jq -n '[]') --filtering <(jq -n '[]') --inclusion-candidates <(jq -n '[]') --inclusions <(jq -n '[]') --out /tmp/e10-pack-smoke.json
@@ -128,13 +132,13 @@ writes a diagnostic package and exits nonzero with the E10-only blocker:
 missing canonical Reth headers, SP1 exact-witness prepare, live-submit/include/
 confirm latency, shared chain domain, shared canonical anchor, and shared
 prepared transaction lineage.
-The E10 environment check found no relevant
-configured environment variables in this session. A bounded local filesystem
-search found only Cargo Reth source checkouts and prior dry-run output
-directories, not a usable Reth MDBX database. The SP1 ELF exists at
-`target/sp1/ghostpool-sp1-leaf`, but the Reth database, witness RPC, signing
-scalar, and operator live-submit evidence are absent. Therefore a real E10 run
-cannot be produced honestly from the current local shell state.
+The E10 environment probe found no relevant configured environment variables in
+this session, no `reth` binary on `PATH`, and no Reth DB marker candidates under
+`/home/wonjae` at depth 6. The SP1 ELF exists at
+`target/sp1/ghostpool-sp1-leaf`, but it must still be supplied through
+`GHOSTPOOL_SP1_ELF`; the Reth database, witness RPC, signing scalar, and
+operator live-submit evidence are absent. Therefore a real E10 run cannot be
+produced honestly from the current local shell state.
 
 The machine-readable readiness reports preserve that boundary: they mark the
 assembled suite and fail-closed diagnostic as passing, but keep the final E10

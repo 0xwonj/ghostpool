@@ -159,6 +159,11 @@ if [[ ! -x "scripts/e10_readiness_report.sh" ]]; then
   exit 2
 fi
 
+if [[ ! -x "scripts/e10_env_probe.sh" ]]; then
+  echo "missing executable scripts/e10_env_probe.sh" >&2
+  exit 2
+fi
+
 if [[ ! -x "scripts/e10_operator_run.sh" ]]; then
   echo "missing executable scripts/e10_operator_run.sh" >&2
   exit 2
@@ -186,6 +191,11 @@ fi
 
 operator_dir="${suite_root}/operator"
 mkdir -p "${operator_dir}"
+
+env_probe_out="${operator_dir}/e10-environment-probe-final.json"
+if ! scripts/e10_env_probe.sh --suite-root "${suite_root}" --out "${env_probe_out}"; then
+  echo "E10 environment probe is blocked; readiness gate will report required fixes."
+fi
 
 readiness_out="${operator_dir}/e10-readiness-report-final.json"
 readiness_args=(--suite-root "${suite_root}" --out "${readiness_out}")

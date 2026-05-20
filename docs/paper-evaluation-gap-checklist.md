@@ -606,6 +606,13 @@ that must stay outside final paper claims until the matching evidence exists.
   features, the chain ID, optional exact `tx_source`, the 32-byte signing
   scalar shape, block-range values, optional live-submit contract, and the
   existing suite root before launching long real-environment commands. A
+  sanitized environment probe, `scripts/e10_env_probe.sh`, records tool
+  availability, configured E10 environment values without leaking signing
+  material, optional witness-RPC health, SP1 ELF status, and bounded local Reth
+  DB marker candidates. The final suite launcher runs this probe before the
+  readiness gate and writes `operator/e10-environment-probe-final.json`, so a
+  blocked E10 run has reproducible local-environment evidence instead of an ad
+  hoc shell search. A
   machine-readable companion gate,
   `scripts/e10_readiness_report.sh`, writes an E10 readiness JSON report for a
   supplied suite root and exits nonzero when final E10 admission is blocked. The
@@ -831,6 +838,11 @@ cargo run -p ghostpool-harness -- aggregate target/eval/<run-id>
 cargo run -p ghostpool-harness -- aggregate target/eval/<suite-root> --suite
 cargo run -p ghostpool-harness -- aggregate target/eval/<suite-root> --suite --paper-admission strict --require-complete-suite
 python3 scripts/render_paper_figures.py target/eval/<suite-root>/aggregate
+GHOSTPOOL_RETH_DB=<reth-db> \
+GHOSTPOOL_WITNESS_RPC=<rpc> \
+GHOSTPOOL_E10_SIGNING_SCALAR=<hex> \
+GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf \
+scripts/e10_env_probe.sh --suite-root target/eval/<suite-root>
 GHOSTPOOL_RETH_DB=<reth-db> \
 GHOSTPOOL_WITNESS_RPC=<rpc> \
 GHOSTPOOL_E10_SIGNING_SCALAR=<hex> \
