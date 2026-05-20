@@ -160,6 +160,15 @@ paper-evaluation flow:
   operator-produced live-submit evidence. With
   `GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf`, the SP1 ELF check passes
   and those external operator inputs remain the only readiness blockers.
+- `scripts/final_paper_suite.sh` is the checked-in end-to-end final-suite
+  launcher. It either reuses an assembled suite root or calls
+  `scripts/assemble_final_suite.sh`, runs the E10 readiness gate, executes the
+  real E10 operator workflow only when the required external inputs exist, runs
+  the strict `--require-complete-suite` aggregate, and renders paper figures
+  only after the complete E1-E10 package is admitted. Its `--prepare-only` mode
+  is explicitly partial: it may write Reth header and SP1 prepare bundles into
+  the suite root, but it skips final aggregation until live-submit evidence is
+  available.
 
 The remaining gap after the harness milestone is therefore experiment
 production, not an unresolved harness-design question: an operator must produce
@@ -951,6 +960,11 @@ Implement and validate this package first:
     may run it with `--allow-missing-live-submit` before the sidecar transcript
     has been produced, but final suite admission must be checked without that
     flag.
+    `scripts/final_paper_suite.sh` is the top-level final production command:
+    it gates readiness, runs `scripts/e10_operator_run.sh`, writes the final
+    strict aggregate, and renders figures from that aggregate. It is
+    fail-closed: if E10 readiness fails, the script stops before E10 execution;
+    if strict aggregation fails, figure rendering is skipped.
 11. Minimal artifact-mode, verifier-mode, and calibration-model ablations.
 
 This supports the paper claim that GhostPool preserves the required

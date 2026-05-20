@@ -1,0 +1,250 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<'USAGE'
+Run the final fail-closed GhostPool paper suite.
+
+Usage:
+  scripts/final_paper_suite.sh --suite-root <dir> [options]
+  scripts/final_paper_suite.sh --assemble-out <dir> [options]
+
+Required mode:
+  --suite-root <dir>             Existing E1-E9 + refreshed E5 suite root.
+  --assemble-out <dir>           Assemble a new suite root, then use it.
+
+Options:
+  --base-root <dir>              Base E1-E9 root used with --assemble-out.
+  --e5-root <dir>                Refreshed E5 root used with --assemble-out.
+  --physical-copy                Physically copy assembled runs instead of hardlinking.
+  --preflight-only               Write the E10 readiness report and exit.
+  --allow-missing-live-submit    Preflight before the live-submit transcript exists.
+                                  Only valid with --preflight-only or --prepare-only.
+  --prepare-only                 Run Reth header + SP1 prepare evidence into the
+                                  suite root, then stop before final aggregation.
+  --aggregate-out <dir>          Final strict aggregate output directory.
+                                  Default: <suite-root>/aggregate-strict-final.
+  --figures-out <dir>            Rendered figure output directory.
+                                  Default: <aggregate-out>/paper-figures.
+  --no-figures                   Skip figure rendering after final aggregation.
+  -h, --help                     Show this help.
+
+This script is fail-closed. It does not fabricate E10 evidence. A complete run
+requires the same real-environment variables as scripts/e10_operator_run.sh:
+
+  GHOSTPOOL_RETH_DB
+  GHOSTPOOL_WITNESS_RPC
+  GHOSTPOOL_E10_SIGNING_SCALAR
+  GHOSTPOOL_SP1_ELF
+  GHOSTPOOL_LIVE_SUBMIT_EVIDENCE
+
+Use --preflight-only --allow-missing-live-submit before the live-submit sidecar
+JSON exists. Use --prepare-only only when the Reth DB, witness RPC, signing
+scalar, and SP1 ELF are available and the operator intentionally wants to
+produce the header/prepare bundles before the live-submit import.
+USAGE
+}
+
+suite_root=""
+assemble_out=""
+base_root=""
+e5_root=""
+aggregate_out=""
+figures_out=""
+physical_copy=0
+preflight_only=0
+allow_missing_live_submit=0
+prepare_only=0
+render_figures=1
+
+require_value() {
+  local option="$1"
+  local value="${2:-}"
+  if [[ -z "${value}" ]]; then
+    echo "${option} requires a value" >&2
+    exit 2
+  fi
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --suite-root)
+      require_value "$1" "${2:-}"
+      suite_root="$2"
+      shift 2
+      ;;
+    --assemble-out)
+      require_value "$1" "${2:-}"
+      assemble_out="$2"
+      shift 2
+      ;;
+    --base-root)
+      require_value "$1" "${2:-}"
+      base_root="$2"
+      shift 2
+      ;;
+    --e5-root)
+      require_value "$1" "${2:-}"
+      e5_root="$2"
+      shift 2
+      ;;
+    --physical-copy)
+      physical_copy=1
+      shift
+      ;;
+    --preflight-only)
+      preflight_only=1
+      shift
+      ;;
+    --allow-missing-live-submit)
+      allow_missing_live_submit=1
+      shift
+      ;;
+    --prepare-only)
+      prepare_only=1
+      shift
+      ;;
+    --aggregate-out)
+      require_value "$1" "${2:-}"
+      aggregate_out="$2"
+      shift 2
+      ;;
+    --figures-out)
+      require_value "$1" "${2:-}"
+      figures_out="$2"
+      shift 2
+      ;;
+    --no-figures)
+      render_figures=0
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "unknown argument: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ -n "${suite_root}" && -n "${assemble_out}" ]]; then
+  echo "--suite-root and --assemble-out are mutually exclusive" >&2
+  exit 2
+fi
+
+if [[ -z "${suite_root}" && -z "${assemble_out}" ]]; then
+  echo "one of --suite-root or --assemble-out is required" >&2
+  usage >&2
+  exit 2
+fi
+
+if [[ "${allow_missing_live_submit}" -eq 1 && "${preflight_only}" -eq 0 && "${prepare_only}" -eq 0 ]]; then
+  echo "--allow-missing-live-submit is only valid with --preflight-only or --prepare-only" >&2
+  exit 2
+fi
+
+if [[ "${preflight_only}" -eq 1 && "${prepare_only}" -eq 1 ]]; then
+  echo "--preflight-only and --prepare-only are mutually exclusive" >&2
+  exit 2
+fi
+
+if [[ ! -x "scripts/e10_readiness_report.sh" ]]; then
+  echo "missing executable scripts/e10_readiness_report.sh" >&2
+  exit 2
+fi
+
+if [[ ! -x "scripts/e10_operator_run.sh" ]]; then
+  echo "missing executable scripts/e10_operator_run.sh" >&2
+  exit 2
+fi
+
+if [[ -n "${assemble_out}" ]]; then
+  assemble_args=(--out "${assemble_out}" --aggregate)
+  if [[ -n "${base_root}" ]]; then
+    assemble_args+=(--base-root "${base_root}")
+  fi
+  if [[ -n "${e5_root}" ]]; then
+    assemble_args+=(--e5-root "${e5_root}")
+  fi
+  if [[ "${physical_copy}" -eq 1 ]]; then
+    assemble_args+=(--physical-copy)
+  fi
+  scripts/assemble_final_suite.sh "${assemble_args[@]}"
+  suite_root="${assemble_out}"
+fi
+
+if [[ ! -d "${suite_root}/runs" ]]; then
+  echo "suite root must contain runs/: ${suite_root}" >&2
+  exit 2
+fi
+
+operator_dir="${suite_root}/operator"
+mkdir -p "${operator_dir}"
+
+readiness_out="${operator_dir}/e10-readiness-report-final.json"
+readiness_args=(--suite-root "${suite_root}" --out "${readiness_out}")
+if [[ "${allow_missing_live_submit}" -eq 1 || "${prepare_only}" -eq 1 ]]; then
+  readiness_args+=(--allow-missing-live-submit)
+fi
+
+scripts/e10_readiness_report.sh "${readiness_args[@]}"
+
+if [[ "${preflight_only}" -eq 1 ]]; then
+  echo "final suite preflight report: ${readiness_out}"
+  exit 0
+fi
+
+if [[ "${prepare_only}" -eq 1 ]]; then
+  echo "running E10 header/SP1 prepare path without final aggregation..."
+  GHOSTPOOL_E10_ROOT="${suite_root}" \
+    GHOSTPOOL_E10_SUITE_ROOT="" \
+    scripts/e10_operator_run.sh
+  echo "E10 prepare-only outputs written under: ${suite_root}"
+  echo "Final aggregation is intentionally skipped until live-submit evidence exists."
+  exit 0
+fi
+
+if [[ -z "${aggregate_out}" ]]; then
+  aggregate_out="${suite_root}/aggregate-strict-final"
+fi
+
+if [[ -z "${figures_out}" ]]; then
+  figures_out="${aggregate_out}/paper-figures"
+fi
+
+echo "running complete E10 workflow and final strict aggregate..."
+GHOSTPOOL_E10_SUITE_ROOT="${suite_root}" \
+  GHOSTPOOL_E10_SUITE_OUT="${aggregate_out}" \
+  scripts/e10_operator_run.sh
+
+if [[ "${render_figures}" -eq 1 ]]; then
+  python3 scripts/render_paper_figures.py "${aggregate_out}" --out "${figures_out}"
+fi
+
+completed_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+completion_report="${operator_dir}/final-paper-suite-report.json"
+if [[ "${render_figures}" -eq 1 ]]; then
+  figures_rendered_json=true
+else
+  figures_rendered_json=false
+fi
+cat >"${completion_report}" <<EOF
+{
+  "schema_version": 1,
+  "completed_at": "${completed_at}",
+  "suite_root": "${suite_root}",
+  "readiness_report": "${readiness_out}",
+  "aggregate_out": "${aggregate_out}",
+  "figures_out": "${figures_out}",
+  "figures_rendered": ${figures_rendered_json}
+}
+EOF
+
+echo "final strict aggregate: ${aggregate_out}"
+if [[ "${render_figures}" -eq 1 ]]; then
+  echo "paper figures: ${figures_out}"
+fi
+echo "completion report: ${completion_report}"

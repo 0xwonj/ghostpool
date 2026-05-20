@@ -616,6 +616,14 @@ that must stay outside final paper claims until the matching evidence exists.
   live-submit transcript exists, but the final E1-E10 admission check must run
   without that relaxation. A fixture/native prepare smoke remains a
   control-plane check only and must not be cited as ZK proof-generation evidence.
+  The top-level final production command is
+  `scripts/final_paper_suite.sh --suite-root <suite-root>`. It reuses or
+  assembles a suite root, runs the E10 readiness gate, invokes the real E10
+  operator workflow only after required external inputs exist, runs the
+  fail-closed strict aggregate, and renders paper figures only after the
+  complete E1-E10 aggregate passes. Its `--preflight-only` and
+  `--prepare-only` modes are partial workflow aids; neither mode completes the
+  paper result suite.
 - Full event-driven scenario execution for every event kind. The current
   `mempool-scale` execution consumes generated `TxArrival`, `ProofReady`,
   `VerifyReady`, `BlockSlot`, `ChainEventReady`, and trace-local `ReplayInput`
@@ -834,6 +842,12 @@ GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf \
 GHOSTPOOL_E10_SUITE_ROOT=target/eval/<suite-root> \
 GHOSTPOOL_LIVE_SUBMIT_EVIDENCE=target/eval/<suite-root>/operator/<live-submit>.json \
 scripts/e10_readiness_report.sh --suite-root target/eval/<suite-root>
+GHOSTPOOL_RETH_DB=<reth-db> \
+GHOSTPOOL_WITNESS_RPC=<rpc> \
+GHOSTPOOL_E10_SIGNING_SCALAR=<hex> \
+GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf \
+GHOSTPOOL_LIVE_SUBMIT_EVIDENCE=target/eval/<suite-root>/operator/<live-submit>.json \
+scripts/final_paper_suite.sh --suite-root target/eval/<suite-root>
 ```
 
 ## Claim Discipline
