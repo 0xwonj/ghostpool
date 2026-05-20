@@ -468,8 +468,11 @@ if [[ -f "${figures_manifest}" ]] && jq_available; then
   figure_package="$(jq -r '.paper_package // ""' "${figures_manifest}")"
   figure_allow_incomplete="$(jq -r '.allow_incomplete // false | tostring' "${figures_manifest}")"
   figure_admission_mode="$(jq -r '.suite_summary.admission_mode // "unknown"' "${figures_manifest}")"
+  figure_required_count="$(jq -r '.suite_summary.required_experiment_count // "unknown"' "${figures_manifest}")"
+  figure_paper_count="$(jq -r '.suite_summary.paper_usable_experiment_count // "unknown"' "${figures_manifest}")"
   figure_required_present="$(jq -r '.suite_summary.all_required_present // false | tostring' "${figures_manifest}")"
   figure_required_paper="$(jq -r '.suite_summary.all_required_paper_usable // false | tostring' "${figures_manifest}")"
+  figure_e10_status="$(jq -r '((.suite_summary.experiments // [])[] | select(.experiment=="E10") | .status) // "unknown"' "${figures_manifest}")"
   figure_file_failures=0
   figure_file_problem=""
   while IFS= read -r manifest_figure_path; do
@@ -501,7 +504,7 @@ if [[ -f "${figures_manifest}" ]] && jq_available; then
       fi
     fi
   done < <(jq -r '(.outputs // [])[] | .path // ""' "${figures_manifest}")
-  if [[ "${figure_count}" -gt 0 && "${figure_package}" == "${expected_figure_package:-${final_package}}" && "${figure_allow_incomplete}" == "false" && "${figure_admission_mode}" == "strict" && "${figure_required_present}" == "true" && "${figure_required_paper}" == "true" && "${figure_file_failures}" -eq 0 ]]; then
+  if [[ "${figure_count}" -gt 0 && "${figure_package}" == "${expected_figure_package:-${final_package}}" && "${figure_allow_incomplete}" == "false" && "${figure_admission_mode}" == "strict" && "${figure_required_count}" == "10" && "${figure_paper_count}" == "10" && "${figure_required_present}" == "true" && "${figure_required_paper}" == "true" && "${figure_e10_status}" == "present-paper-usable" && "${figure_file_failures}" -eq 0 ]]; then
     add_check "paper_figures" \
       "Paper figures must be rendered from the admitted final strict aggregate." \
       "${figures_manifest}" \
@@ -512,7 +515,7 @@ if [[ -f "${figures_manifest}" ]] && jq_available; then
       "Paper figures must be rendered from the admitted final strict aggregate." \
       "${figures_manifest}" \
       "fail" \
-      "unexpected figure manifest: outputs=${figure_count}, paper_package=${figure_package:-missing}, allow_incomplete=${figure_allow_incomplete}, manifest_admission_mode=${figure_admission_mode}, manifest_all_required_present=${figure_required_present}, manifest_all_required_paper_usable=${figure_required_paper}, figure_file_failures=${figure_file_failures}${figure_file_problem:+, first_problem=${figure_file_problem}}"
+      "unexpected figure manifest: outputs=${figure_count}, paper_package=${figure_package:-missing}, allow_incomplete=${figure_allow_incomplete}, manifest_admission_mode=${figure_admission_mode}, manifest_required_experiment_count=${figure_required_count}, manifest_paper_usable_experiment_count=${figure_paper_count}, manifest_all_required_present=${figure_required_present}, manifest_all_required_paper_usable=${figure_required_paper}, manifest_E10=${figure_e10_status}, figure_file_failures=${figure_file_failures}${figure_file_problem:+, first_problem=${figure_file_problem}}"
   fi
 else
   add_check "paper_figures" \

@@ -84,12 +84,16 @@ def require_complete_package(package: dict, package_path: Path, allow_incomplete
     admission_mode = suite_summary.get("admission_mode") == "strict"
     validation_passed = validation_summary.get("all_validation_passed") is True
     paper_usable = validation_summary.get("all_paper_usable") is True
+    required_count = suite_summary.get("required_experiment_count") == 10
+    paper_usable_count = suite_summary.get("paper_usable_experiment_count") == 10
     required_present = suite_summary.get("all_required_present") is True
     required_paper = suite_summary.get("all_required_paper_usable") is True
     if (
         admission_mode
         and validation_passed
         and paper_usable
+        and required_count
+        and paper_usable_count
         and required_present
         and required_paper
     ):
@@ -101,6 +105,8 @@ def require_complete_package(package: dict, package_path: Path, allow_incomplete
         f"{package_path} is incomplete "
         f"(admission_mode={suite_summary.get('admission_mode')}, "
         f"validation={validation_passed}, paper={paper_usable}, "
+        f"required_experiment_count={suite_summary.get('required_experiment_count')}, "
+        f"paper_usable_experiment_count={suite_summary.get('paper_usable_experiment_count')}, "
         f"all_required_present={required_present}, "
         f"all_required_paper_usable={required_paper}). "
         "Use --allow-incomplete only for diagnostic smoke figures."
