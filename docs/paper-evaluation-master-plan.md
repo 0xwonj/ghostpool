@@ -2,9 +2,10 @@
 
 Date: 2026-05-18
 
-Status: implementation entrypoint. This document consolidates the paper
-experiment plan, ideal harness design, evidence contract, and benchmark boundary
-into one execution plan for building the paper-complete evaluation harness.
+Status: harness-structure milestone complete as of the 2026-05-20 checkpoint.
+This document consolidates the paper experiment plan, ideal harness design,
+evidence contract, and benchmark boundary into the source-of-truth plan for
+using the paper-complete evaluation harness.
 
 ## Source-Of-Truth Order
 
@@ -44,9 +45,10 @@ The required design inputs are now present:
 - `logical-delay`, `modeled-queue`, and `proof-corpus-replay` are internal
   calibrated verifier models, not top-level paper modes.
 
-What remains before implementation is not more research design. The remaining
-work is to turn these requirements into code, schemas, commands, metrics, and
-validation gates.
+The harness-structure implementation now turns these requirements into code,
+schemas, commands, metrics, and validation gates. No remaining harness-design
+ambiguity is known at this checkpoint. Remaining work is experiment production:
+operator E10 evidence, final strict aggregation, and paper-grade figure review.
 
 Implementation status is tracked in
 [`paper-evaluation-gap-checklist.md`](./paper-evaluation-gap-checklist.md).
@@ -253,8 +255,8 @@ Disallowed claim classes remain disallowed until separate evidence exists:
 
 ### Harness Completion Slices
 
-The following slices define the remaining harness-structure work. Each slice
-must follow the same cycle:
+The following slices are the completed harness-structure work record. Future
+changes to this milestone area should continue to follow the same cycle:
 
 1. Plan: state the claim/fairness risk the slice closes.
 2. Implement: update code, schemas, presets, or docs with the smallest durable
@@ -265,6 +267,8 @@ must follow the same cycle:
    experiment-production gap.
 
 #### Slice H1. Fairness And Claim Contract
+
+Status: implemented.
 
 Goal: make the fair experiment protocol the center of the harness milestone.
 
@@ -291,6 +295,8 @@ rg -n "100k real|live Reth|proof-corpus|modeled-queue|claim" docs/paper-evaluati
 ```
 
 #### Slice H2. Fair Matrix Design
+
+Status: implemented.
 
 Goal: ensure the experiment matrices encode fair comparisons.
 
@@ -320,6 +326,8 @@ cargo test -p ghostpool-harness aggregate_suite_requires_e5_modeled_matrix_and_r
 ```
 
 #### Slice H3. Reproducibility Surface
+
+Status: implemented.
 
 Goal: make the next clean experiment session operationally simple.
 
@@ -352,6 +360,8 @@ cargo run -p ghostpool-harness -- preset e5 --scale paper --out target/eval/<e5-
 ```
 
 #### Slice H4. Minimal Claim Admission Gates
+
+Status: implemented.
 
 Goal: prevent only the paper-dangerous promotions.
 
@@ -391,6 +401,8 @@ cargo test -p ghostpool-harness aggregate_keeps_dirty_runs_out_of_paper_usable_o
 
 #### Slice H5. Harness Milestone Review And Handoff
 
+Status: implemented.
+
 Goal: close the harness milestone and leave only experiment production.
 
 Implementation:
@@ -428,6 +440,21 @@ This harness milestone is complete when:
   pass in the current checkout, or any skipped test has a concrete reason;
 - `git diff --check` passes;
 - the checkpoint is committed.
+
+As of the 2026-05-20 checkpoint, these exit criteria are satisfied for the
+harness-structure milestone. The final paper-result milestone is intentionally
+not complete: it still requires a real validation-passing E10 operator/Reth
+live-submit bundle, a final strict E1-E10 aggregate, and paper figure rendering
+from the admitted aggregate outputs.
+
+Verification run for the checkpoint:
+
+```text
+cargo test -p ghostpool-harness
+cargo clippy -p ghostpool-harness --all-targets -- -D warnings
+cargo fmt --all -- --check
+git diff --check
+```
 
 This milestone is not the full paper-complete evaluation. The full evaluation
 is complete only after a later clean experiment session imports a real E10
