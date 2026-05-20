@@ -6742,6 +6742,7 @@ impl PaperPackageFigureInput {
 #[derive(Debug, Clone, Serialize)]
 struct PaperPackageFigureBundle {
     figure_input: String,
+    header_hash: String,
     path: String,
     source_count: usize,
     row_count: usize,
@@ -8326,52 +8327,73 @@ fn write_paper_figure_bundles(
 
     let mut bundles = Vec::new();
     for (figure_input, inputs) in grouped {
-        let path = dir.join(format!("{figure_input}.csv"));
-        let mut file = BufWriter::new(File::create(&path)?);
-        let mut expected_source_header = None::<Vec<String>>;
-        let mut row_count = 0usize;
-
-        for input in &inputs {
+        let mut variants = Vec::<(Vec<String>, Vec<PaperFigureSourceCsv<'_>>)>::new();
+        for input in inputs {
             let source_csv = fs::read_to_string(&input.path)?;
             let mut records = parse_csv_records(&source_csv)?;
             if records.is_empty() {
                 return Err(format!("figure input source is empty: {}", input.path).into());
             }
             let source_header = records.remove(0);
-            if let Some(expected) = expected_source_header.as_ref() {
-                if expected != &source_header {
-                    return Err(format!(
-                        "figure input {} has incompatible CSV header in {}",
-                        figure_input, input.path
-                    )
-                    .into());
-                }
+            let source = PaperFigureSourceCsv { input, records };
+            if let Some((_, sources)) = variants
+                .iter_mut()
+                .find(|(header, _)| header == &source_header)
+            {
+                sources.push(source);
             } else {
-                let mut header = figure_bundle_metadata_header();
-                header.extend(source_header.clone());
-                write_csv_record(&mut file, &header)?;
-                expected_source_header = Some(source_header);
-            }
-
-            for record in records {
-                if record.iter().all(|field| field.is_empty()) {
-                    continue;
-                }
-                let mut row = figure_bundle_metadata_row(input);
-                row.extend(record);
-                write_csv_record(&mut file, &row)?;
-                row_count += 1;
+                variants.push((source_header, vec![source]));
             }
         }
 
-        bundles.push(PaperPackageFigureBundle {
-            figure_input,
-            path: path_string(&path),
-            source_count: inputs.len(),
-            row_count,
-        });
+        let split_by_header = variants.len() > 1;
+        for (source_header, sources) in variants {
+            let header_hash = figure_bundle_header_hash(&source_header);
+            let bundle_stem = if split_by_header {
+                format!("{figure_input}-{header_hash}")
+            } else {
+                figure_input.clone()
+            };
+            let path = dir.join(format!("{bundle_stem}.csv"));
+            let mut file = BufWriter::new(File::create(&path)?);
+            let mut header = figure_bundle_metadata_header();
+            header.extend(source_header);
+            write_csv_record(&mut file, &header)?;
+
+            let mut row_count = 0usize;
+            for source in &sources {
+                for record in &source.records {
+                    if record.iter().all(|field| field.is_empty()) {
+                        continue;
+                    }
+                    let mut row = figure_bundle_metadata_row(source.input);
+                    row.extend(record.clone());
+                    write_csv_record(&mut file, &row)?;
+                    row_count += 1;
+                }
+            }
+
+            bundles.push(PaperPackageFigureBundle {
+                figure_input: figure_input.clone(),
+                header_hash,
+                path: path_string(&path),
+                source_count: sources.len(),
+                row_count,
+            });
+        }
     }
     Ok(bundles)
+}
+
+struct PaperFigureSourceCsv<'a> {
+    input: &'a PaperPackageFigureInput,
+    records: Vec<Vec<String>>,
+}
+
+fn figure_bundle_header_hash(header: &[String]) -> String {
+    let bytes = serde_json::to_vec(header).unwrap_or_default();
+    let hash = keccak256(bytes).to_string();
+    hash.trim_start_matches("0x").chars().take(12).collect()
 }
 
 fn figure_bundle_metadata_header() -> Vec<String> {
@@ -11807,6 +11829,57 @@ mod tests {
             counts_bundle.contains("fixture-or-reference-only,pass,true,pass,plots/counts.csv")
         );
         assert!(counts_bundle.contains("\"submitted,quoted\",2"));
+    }
+
+    #[test]
+    fn aggregate_splits_figure_bundles_by_csv_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let suite_root = dir.path().join("suite");
+        let runs_root = suite_root.join("runs");
+        let run_a = runs_root.join("run-a");
+        let run_b = runs_root.join("run-b");
+        fs::create_dir_all(run_a.join("plots")).unwrap();
+        fs::create_dir_all(run_b.join("plots")).unwrap();
+
+        for (run_dir, run_id) in [(&run_a, "run-a"), (&run_b, "run-b")] {
+            let (_, mut manifest, summary, claims, validation) = aggregate_test_row(run_id);
+            manifest.run.run_id = run_id.into();
+            write_json(run_dir.join("manifest.json"), &manifest).unwrap();
+            write_json(run_dir.join("summary.json"), &summary).unwrap();
+            write_json(run_dir.join("claims.json"), &claims).unwrap();
+            write_json(run_dir.join("validation.json"), &validation).unwrap();
+        }
+        fs::write(
+            run_a.join("plots").join("counts.csv"),
+            "name,value\nprepared,1\n",
+        )
+        .unwrap();
+        fs::write(
+            run_b.join("plots").join("counts.csv"),
+            "name,value,unit\nsubmitted,2,count\n",
+        )
+        .unwrap();
+
+        let out = dir.path().join("aggregate");
+        aggregate_command(AggregateCommand {
+            input: suite_root,
+            out: Some(out.clone()),
+            suite: false,
+            require_complete_suite: false,
+        })
+        .unwrap();
+
+        let package: serde_json::Value = read_json(out.join("paper-package.json")).unwrap();
+        let figure_bundles = package["figure_bundles"].as_array().unwrap();
+        assert_eq!(figure_bundles.len(), 2);
+        let bundle_paths = figure_bundles
+            .iter()
+            .map(|bundle| bundle["path"].as_str().unwrap().to_owned())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(bundle_paths.len(), 2);
+        for path in bundle_paths {
+            assert!(Path::new(&path).is_file(), "missing figure bundle {path}");
+        }
     }
 
     #[test]
