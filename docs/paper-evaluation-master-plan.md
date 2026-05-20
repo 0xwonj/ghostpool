@@ -95,7 +95,11 @@ The harness is organized as a five-stage evidence pipeline:
    reproducibility.
 4. `aggregate --suite` performs heterogeneous E1-E10 coverage admission and
    writes `paper-package.json`, `summary.csv`, `claims.csv`, `validation.csv`,
-   `figures.csv`, and plot-ready per-figure CSV bundles.
+   `figures.csv`, and plot-ready per-figure CSV bundles. The default
+   `--paper-admission development` mode keeps fixture/native proof evidence
+   usable for fast harness development; `--paper-admission strict` is the final
+   paper-claim gate and requires the E10 Reth prepare tier to include real SP1
+   compressed proof evidence.
 5. The paper consumes only validation-passing, paper-usable figure inputs whose
    claim labels match the evidence class.
 
@@ -118,7 +122,10 @@ paper-evaluation flow:
   merging heterogeneous sources;
 - E10 suite admission already requires three distinct evidence pieces:
   canonical Reth headers, exact-witness prepare-only evidence, and
-  live-submit/include/confirm evidence;
+  live-submit/include/confirm evidence; the suite summary now records the
+  observed E10 evidence tiers (`reth-header`, `reth-exact-witness-prepare`,
+  `reth-sp1-prepare`, `reth-live-submit-operator`) and the active admission
+  mode;
 - E10 presets export operator schemas and operator action templates for those
   external evidence-production steps, while the executable run matrix remains
   limited to rows that can run without fake placeholder inputs.
@@ -159,6 +166,24 @@ but it is not allowed to overstate the result. Fixture/native proof-shaped
 artifacts remain non-ZK evidence; SP1 compressed artifacts are real proof-backend
 evidence, but still not production-admission ZK completion or on-chain
 deployment evidence unless a future admission-grade deployment path exists.
+
+The implementation deliberately separates fast harness iteration from final
+paper admission:
+
+- `aggregate --suite` or `aggregate --suite --paper-admission development`
+  accepts fixture/native prepare evidence for E10 wiring, artifact-shape,
+  schema, aggregation, and figure-input development;
+- `aggregate --suite --paper-admission strict --require-complete-suite`
+  requires the same E10 structure plus the `reth-sp1-prepare` tier: the
+  prepare bundle must be Reth-backed, exact-witness, `prover_mode=real`,
+  `proof_backend=sp1-compressed`, retain passing `txs.jsonl`,
+  `witnesses.jsonl`, and `replay_inputs.jsonl`, and carry an SP1 prover report
+  with proof identity fields.
+
+This split is required for engineering velocity. Fixture/native E10 rows may
+complete the development suite, but they are explicitly classified as
+development evidence and cannot satisfy strict paper admission for the
+Reth-anchored proof-generation claim.
 
 ### Fairness Contract
 
@@ -329,12 +354,17 @@ Implementation:
 
 - keep bundle validation fail-closed on dirty worktree or unknown revision;
 - keep `aggregate --suite --require-complete-suite` failing unless all E1-E10
-  required coverage passes;
+  required coverage passes under the selected admission mode;
+- keep `aggregate --suite --paper-admission development` as the fast harness
+  gate and `aggregate --suite --paper-admission strict --require-complete-suite`
+  as the final paper-claim gate;
 - keep E5 incomplete unless both the full modeled-queue matrix and 1k
   proof-corpus-replay anchor matrix satisfy calibration/corpus metadata gates;
 - keep E10 incomplete unless canonical headers, exact-witness prepare-only
   evidence, and live submit/include/confirm evidence all validate and share a
   canonical Reth anchor;
+- in strict admission, keep E10 incomplete unless the prepare evidence reaches
+  the `reth-sp1-prepare` tier;
 - keep figure bundles restricted to validation-passing, paper-usable plot
   sources.
 
@@ -348,6 +378,7 @@ Verification:
 
 ```text
 cargo test -p ghostpool-harness aggregate_suite_requires_e10_reth_live_submission_package
+cargo test -p ghostpool-harness aggregate_suite_strict_e10_requires_sp1_prepare_tier
 cargo test -p ghostpool-harness aggregate_require_complete_suite_fails_after_writing_incomplete_package
 cargo test -p ghostpool-harness aggregate_keeps_dirty_runs_out_of_paper_usable_outputs
 ```

@@ -674,6 +674,17 @@ Paper use:
 > backend, it may also support a Reth-anchored proof-generation claim for that
 > client path.
 
+Admission:
+
+- `aggregate --suite --paper-admission development` is the fast harness gate and
+  may accept fixture/native prepare evidence for E10 control-plane wiring;
+- `aggregate --suite --paper-admission strict --require-complete-suite` is the
+  paper-claim gate and requires the E10 prepare bundle to reach the
+  `reth-sp1-prepare` tier: real prover mode, SP1 compressed backend, retained
+  passing prepare artifacts, and an SP1 prover report in `witnesses.jsonl`;
+- live submission, inclusion, confirmation, and latency claims still require a
+  validation-passing operator-produced `reth-live-submit` bundle.
+
 Limitations:
 
 - Reth anchor lookup alone is not txpool or builder integration;

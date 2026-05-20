@@ -549,6 +549,13 @@ integration evidence. Reth-anchored proof generation strengthens the
 client-preparation evidence, but it is still not on-chain GhostPool state
 mutation or production deployment unless a separate deployed integration exists.
 
+Suite aggregation exposes two admission modes for this boundary. Development
+admission accepts exact-witness prepare evidence with fixture/native proof
+backends so the harness, schema, and figure pipeline can be developed quickly.
+Strict paper admission requires the `reth-sp1-prepare` evidence tier before the
+Reth-anchored proof-generation claim is admitted; the live-submit claim remains
+dependent on an operator-produced `reth-live-submit` bundle.
+
 ## Metrics Schema
 
 The harness should emit both raw time series and summarized tables.
@@ -750,7 +757,7 @@ series.
 | E7 Adversarial workloads | invalid mix generator, pre-proof and post-proof rejection metrics, candidate pollution check. |
 | E8 Retention and reorg | block-indexed nullifier store metrics, pruning controls, deterministic reorg injection. |
 | E9 Bandwidth and artifact size | envelope/proof/public-input size extraction, backend-specific size summaries. |
-| E10 Reth/live integration | exact-block live witness path, event recorder, live-submit source attestation import, replay path, explicit live/replay claim labels. |
+| E10 Reth/live integration | exact-block live witness path, event recorder, SP1 prepare evidence tier for strict admission, live-submit source attestation import, replay path, explicit live/replay claim labels. |
 
 ## Verification Gates
 

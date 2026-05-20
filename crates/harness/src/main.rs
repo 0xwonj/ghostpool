@@ -480,9 +480,33 @@ struct AggregateCommand {
     /// Build a heterogeneous E1-E10 suite index instead of a homogeneous aggregate only.
     #[arg(long)]
     suite: bool,
+    /// Suite admission policy: fast development wiring or strict paper-claim evidence.
+    #[arg(long, value_enum, default_value = "development", requires = "suite")]
+    paper_admission: PaperAdmissionArg,
     /// Fail after writing the package unless all required E1-E10 suite entries are paper-usable.
     #[arg(long, requires = "suite")]
     require_complete_suite: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum PaperAdmissionArg {
+    /// Fast harness-development admission. Fixture/native proof evidence may satisfy wiring checks.
+    Development,
+    /// Final paper-claim admission. E10 Reth prepare evidence must carry real SP1 proof evidence.
+    Strict,
+}
+
+impl PaperAdmissionArg {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Development => "development",
+            Self::Strict => "strict",
+        }
+    }
+
+    fn is_strict(self) -> bool {
+        self == Self::Strict
+    }
 }
 
 #[derive(Debug, ClapArgs)]
@@ -4071,7 +4095,7 @@ fn build_suite_preset_rows(
             }
         }
     }
-    push_suite_aggregate_row(&mut rows, root, experiment_id);
+    push_suite_aggregate_row(&mut rows, root, experiment_id, command.scale);
     Ok(rows)
 }
 
@@ -4159,11 +4183,16 @@ fn push_preset_row(
     });
 }
 
-fn push_suite_aggregate_row(rows: &mut Vec<ExperimentMatrixRow>, root: &Path, experiment_id: &str) {
+fn push_suite_aggregate_row(
+    rows: &mut Vec<ExperimentMatrixRow>,
+    root: &Path,
+    experiment_id: &str,
+    scale: PresetScaleArg,
+) {
     let run_id = format!("{experiment_id}-aggregate-suite");
     let out_dir = root.join("aggregate");
     let out_dir_label = out_dir.display().to_string();
-    let args = vec![
+    let mut args = vec![
         "cargo".into(),
         "run".into(),
         "-p".into(),
@@ -4175,6 +4204,18 @@ fn push_suite_aggregate_row(rows: &mut Vec<ExperimentMatrixRow>, root: &Path, ex
         "--out".into(),
         out_dir_label.clone(),
     ];
+    match scale {
+        PresetScaleArg::Smoke => {
+            args.extend(["--paper-admission".into(), "development".into()]);
+        }
+        PresetScaleArg::Paper => {
+            args.extend([
+                "--paper-admission".into(),
+                "strict".into(),
+                "--require-complete-suite".into(),
+            ]);
+        }
+    }
     rows.push(ExperimentMatrixRow {
         index: rows.len(),
         run_id,
@@ -4733,6 +4774,7 @@ fn preset_notes(command: &PresetCommand) -> Vec<String> {
     match command.experiment {
         PaperPresetArg::Suite => vec![
             "The suite preset expands E1-E10 rows into one runs/ tree and appends a final aggregate --suite row.".into(),
+            "Smoke suite plans append --paper-admission development for fast harness iteration; paper suite plans append --paper-admission strict --require-complete-suite as the final claim gate.".into(),
             "When --calibration-source is not supplied, E5 calibrated rows reference the suite-local E3 verifier calibration artifact.".into(),
             "The E10 row remains dry-run until an operator supplies --reth-db through a concrete reth-live execution.".into(),
         ],
@@ -5789,6 +5831,9 @@ fn aggregate_command(command: AggregateCommand) -> Result<(), Box<dyn std::error
     if command.require_complete_suite && !command.suite {
         return Err("--require-complete-suite requires --suite".into());
     }
+    if command.paper_admission.is_strict() && !command.suite {
+        return Err("--paper-admission strict requires --suite".into());
+    }
     let run_dirs = discover_run_dirs(&command.input)?;
     if run_dirs.is_empty() {
         return Err(format!(
@@ -5815,7 +5860,13 @@ fn aggregate_command(command: AggregateCommand) -> Result<(), Box<dyn std::error
     write_aggregate_summary(out.join("summary.csv"), &rows)?;
     write_aggregate_claims(out.join("claims.csv"), &rows)?;
     write_aggregate_validation(out.join("validation.csv"), &rows)?;
-    let mut paper_package = build_paper_package_index(&command.input, &out, &rows, command.suite);
+    let mut paper_package = build_paper_package_index(
+        &command.input,
+        &out,
+        &rows,
+        command.suite,
+        command.paper_admission,
+    );
     write_paper_figure_inputs(out.join("figures.csv"), &paper_package.figure_inputs)?;
     let figure_bundle_inputs = paper_package
         .figure_inputs
@@ -6751,6 +6802,7 @@ struct PaperPackageCompatibility {
 #[derive(Debug, Serialize)]
 struct PaperSuiteSummary {
     enabled: bool,
+    admission_mode: String,
     required_experiment_count: usize,
     present_experiment_count: usize,
     paper_usable_experiment_count: usize,
@@ -6764,6 +6816,7 @@ struct PaperSuiteExperimentStatus {
     experiment: String,
     title: String,
     expected_scenario: String,
+    evidence_tiers: Vec<String>,
     observed_run_count: usize,
     paper_usable_run_count: usize,
     observed_run_ids: Vec<String>,
@@ -7018,6 +7071,7 @@ fn build_paper_package_index(
     output_root: &Path,
     rows: &[AggregateRow],
     suite_mode: bool,
+    paper_admission: PaperAdmissionArg,
 ) -> PaperPackageIndex {
     let first = rows
         .first()
@@ -7163,7 +7217,8 @@ fn build_paper_package_index(
                     .map(|(_, manifest, _, _, _)| manifest.run.protocol_version),
             ),
         },
-        suite_summary: suite_mode.then(|| build_paper_suite_summary(rows)),
+        suite_summary: suite_mode
+            .then(|| build_paper_suite_summary_with_admission(rows, paper_admission)),
         validation_summary: PaperPackageValidationSummary {
             run_count: rows.len(),
             passing_run_count,
@@ -7256,7 +7311,15 @@ struct RequiredPaperExperiment {
     missing_blocker: &'static str,
 }
 
+#[cfg(test)]
 fn build_paper_suite_summary(rows: &[AggregateRow]) -> PaperSuiteSummary {
+    build_paper_suite_summary_with_admission(rows, PaperAdmissionArg::Development)
+}
+
+fn build_paper_suite_summary_with_admission(
+    rows: &[AggregateRow],
+    paper_admission: PaperAdmissionArg,
+) -> PaperSuiteSummary {
     let experiments = required_paper_experiments()
         .iter()
         .map(|experiment| {
@@ -7272,7 +7335,16 @@ fn build_paper_suite_summary(rows: &[AggregateRow]) -> PaperSuiteSummary {
                 .iter()
                 .map(|(_, manifest, _, _, _)| manifest.run.run_id.clone())
                 .collect::<Vec<_>>();
-            let coverage_requirements = (experiment.coverage)(&observed);
+            let coverage_requirements = if experiment.id == "E10" {
+                suite_coverage_e10_reth_live_with_admission(&observed, paper_admission)
+            } else {
+                (experiment.coverage)(&observed)
+            };
+            let evidence_tiers = if experiment.id == "E10" {
+                suite_e10_evidence_tiers(&observed)
+            } else {
+                Vec::new()
+            };
             let coverage_pass = coverage_requirements
                 .iter()
                 .all(|requirement| requirement.status == "pass");
@@ -7298,6 +7370,7 @@ fn build_paper_suite_summary(rows: &[AggregateRow]) -> PaperSuiteSummary {
                 experiment: experiment.id.into(),
                 title: experiment.title.into(),
                 expected_scenario: experiment.expected_scenario.into(),
+                evidence_tiers,
                 observed_run_count: observed.len(),
                 paper_usable_run_count,
                 observed_run_ids,
@@ -7317,6 +7390,7 @@ fn build_paper_suite_summary(rows: &[AggregateRow]) -> PaperSuiteSummary {
         .count();
     PaperSuiteSummary {
         enabled: true,
+        admission_mode: paper_admission.as_str().into(),
         required_experiment_count: experiments.len(),
         present_experiment_count,
         paper_usable_experiment_count,
@@ -7679,10 +7753,18 @@ fn suite_coverage_e9_bandwidth(rows: &[&AggregateRow]) -> Vec<PaperSuiteCoverage
 }
 
 fn suite_coverage_e10_reth_live(rows: &[&AggregateRow]) -> Vec<PaperSuiteCoverageRequirement> {
+    suite_coverage_e10_reth_live_with_admission(rows, PaperAdmissionArg::Development)
+}
+
+fn suite_coverage_e10_reth_live_with_admission(
+    rows: &[&AggregateRow],
+    paper_admission: PaperAdmissionArg,
+) -> Vec<PaperSuiteCoverageRequirement> {
     let mut observed = BTreeSet::new();
     let mut header_anchors = BTreeSet::new();
     let mut prepare_anchors = BTreeSet::new();
     let mut submit_anchors = BTreeSet::new();
+    let mut observed_prepare_tiers = BTreeSet::new();
     for row in rows {
         let aggregate = *row;
         if !aggregate_row_paper_usable(aggregate)
@@ -7701,8 +7783,11 @@ fn suite_coverage_e10_reth_live(rows: &[&AggregateRow]) -> Vec<PaperSuiteCoverag
             observed.insert("reth-live-canonical-new-block-events".to_owned());
             header_anchors.extend(anchors.iter().cloned());
         }
-        if suite_e10_prepare_only_ready(aggregate, new_block_events) {
-            observed.insert("reth-live-exact-witness-prepare-only".to_owned());
+        if let Some(tier) = suite_e10_prepare_evidence_tier(aggregate, new_block_events) {
+            observed_prepare_tiers.insert(tier.to_owned());
+            if !paper_admission.is_strict() || tier == "reth-sp1-prepare" {
+                observed.insert("reth-live-exact-witness-prepare-only".to_owned());
+            }
             prepare_anchors.extend(anchors.iter().cloned());
         }
         if suite_e10_live_submission_ready(aggregate, new_block_events) {
@@ -7718,9 +7803,19 @@ fn suite_coverage_e10_reth_live(rows: &[&AggregateRow]) -> Vec<PaperSuiteCoverag
         }
     }
 
-    vec![
+    let prepare_details = if paper_admission.is_strict() {
+        "Reth live package with canonical headers, SP1 real-proof exact-witness client preparation, and live submit/include/confirm latency evidence"
+    } else {
+        "Reth live package with canonical headers, exact-witness client preparation, and live submit/include/confirm latency evidence"
+    };
+    let expected_prepare_tiers = if paper_admission.is_strict() {
+        BTreeSet::from(["reth-sp1-prepare".to_owned()])
+    } else {
+        BTreeSet::from(["reth-exact-witness-prepare".to_owned()])
+    };
+    let mut requirements = vec![
         suite_required_values(
-            "Reth live package with canonical headers, exact-witness client preparation, and live submit/include/confirm latency evidence",
+            prepare_details,
             BTreeSet::from([
                 "reth-live-canonical-new-block-events".to_owned(),
                 "reth-live-exact-witness-prepare-only".to_owned(),
@@ -7728,23 +7823,124 @@ fn suite_coverage_e10_reth_live(rows: &[&AggregateRow]) -> Vec<PaperSuiteCoverag
             ]),
             observed,
         ),
+        suite_required_values(
+            "E10 prepare evidence tier required by suite admission mode",
+            expected_prepare_tiers,
+            observed_prepare_tiers,
+        ),
         suite_e10_shared_anchor_requirement(&header_anchors, &prepare_anchors, &submit_anchors),
-    ]
+    ];
+    if !paper_admission.is_strict() {
+        requirements[1].details.push_str(
+            "; development admission accepts fixture/native proof evidence for harness wiring, not final ZK claims",
+        );
+    }
+    requirements
 }
 
-fn suite_e10_prepare_only_ready(row: &AggregateRow, new_block_events: usize) -> bool {
+fn suite_e10_prepare_evidence_tier(
+    row: &AggregateRow,
+    new_block_events: usize,
+) -> Option<&'static str> {
     let manifest = &row.1;
-    manifest.run.scenario == "reth-live-prepare"
+    let evidence = row.0.join("evidence");
+    let prepare_ready = manifest.run.scenario == "reth-live-prepare"
         && new_block_events > 0
         && manifest.run.backend_capabilities.exact_block_witnesses
         && suite_count(&row.4, "prepared") > 0
         && suite_count(&row.4, "submitted") == 0
-        && suite_jsonl_row_count(&row.0.join("evidence").join("witnesses.jsonl")).unwrap_or(0) > 0
-        && suite_jsonl_row_count(&row.0.join("evidence").join("replay_inputs.jsonl")).unwrap_or(0)
-            > 0
+        && suite_jsonl_row_count(&evidence.join("txs.jsonl")).unwrap_or(0) > 0
+        && suite_jsonl_row_count(&evidence.join("witnesses.jsonl")).unwrap_or(0) > 0
+        && suite_jsonl_row_count(&evidence.join("replay_inputs.jsonl")).unwrap_or(0) > 0
         && validation_artifact_status(&row.4, "evidence/events.jsonl") == "pass"
+        && validation_artifact_status(&row.4, "evidence/txs.jsonl") == "pass"
         && validation_artifact_status(&row.4, "evidence/witnesses.jsonl") == "pass"
-        && validation_artifact_status(&row.4, "evidence/replay_inputs.jsonl") == "pass"
+        && validation_artifact_status(&row.4, "evidence/replay_inputs.jsonl") == "pass";
+    if !prepare_ready {
+        return None;
+    }
+    if manifest.run.prover_mode == "real"
+        && manifest.run.proof_backend == "sp1-compressed"
+        && manifest.run.proof_backend_kind == ghostpool_proof_types::ProofBackendKind::Sp1
+        && manifest.run.proof_mode == ghostpool_proof_types::ProofMode::Sp1Compressed
+        && suite_e10_sp1_witness_prover_report_ready(&evidence.join("witnesses.jsonl"))
+    {
+        Some("reth-sp1-prepare")
+    } else {
+        Some("reth-exact-witness-prepare")
+    }
+}
+
+fn suite_e10_evidence_tiers(rows: &[&AggregateRow]) -> Vec<String> {
+    let mut tiers = BTreeSet::new();
+    for row in rows {
+        let aggregate = *row;
+        if !aggregate_row_paper_usable(aggregate)
+            || aggregate.1.run.chain_backend_kind != ChainBackendKind::Reth
+            || aggregate.1.run.event_source != "reth-live"
+        {
+            continue;
+        }
+        let events_path = aggregate.0.join("evidence").join("events.jsonl");
+        let anchors = suite_reth_live_new_block_anchors(&events_path);
+        let new_block_events = anchors.len();
+        if aggregate.1.run.scenario == "reth-live"
+            && new_block_events > 0
+            && validation_artifact_status(&aggregate.4, "evidence/events.jsonl") == "pass"
+        {
+            tiers.insert("reth-header".to_owned());
+        }
+        if let Some(tier) = suite_e10_prepare_evidence_tier(aggregate, new_block_events) {
+            tiers.insert(tier.to_owned());
+        }
+        if suite_e10_live_submission_ready(aggregate, new_block_events) {
+            tiers.insert("reth-live-submit-operator".to_owned());
+        }
+    }
+    tiers.into_iter().collect()
+}
+
+fn suite_e10_sp1_witness_prover_report_ready(path: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(path) else {
+        return false;
+    };
+    text.lines()
+        .filter(|line| !line.trim().is_empty())
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .any(|record| {
+            let Some(report) = record.get("prover_report") else {
+                return false;
+            };
+            let proof_size = report
+                .get("proof_size_bytes")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or_default();
+            report
+                .get("backend_kind")
+                .and_then(serde_json::Value::as_str)
+                == Some("Sp1")
+                && report.get("proof_mode").and_then(serde_json::Value::as_str)
+                    == Some("Sp1Compressed")
+                && proof_size > 0
+                && report
+                    .get("manifest_hash")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(is_nonzero_hex_string)
+                && report
+                    .get("protocol_hash")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(is_nonzero_hex_string)
+                && report
+                    .get("public_input_hash")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(is_nonzero_hex_string)
+        })
+}
+
+fn is_nonzero_hex_string(value: &str) -> bool {
+    value.starts_with("0x")
+        && value.len() > 2
+        && value.trim_start_matches("0x").chars().any(|ch| ch != '0')
 }
 
 fn suite_e10_live_submission_ready(row: &AggregateRow, new_block_events: usize) -> bool {
@@ -10141,6 +10337,8 @@ mod tests {
                 .command
                 .contains("--out target/eval/suite-smoke/aggregate")
         );
+        assert!(aggregate.command.contains("--paper-admission development"));
+        assert!(!aggregate.command.contains("--require-complete-suite"));
         let e10 = rows
             .iter()
             .find(|row| row.scenario == "reth-live")
@@ -10163,6 +10361,22 @@ mod tests {
         assert!(e5.command.contains(
             "--calibration-source target/eval/suite-smoke/runs/suite-smoke-e3-verifier-calibration-concurrency-1-seed-0-rep-0/calibration/verifier-calibration.json"
         ));
+    }
+
+    #[test]
+    fn suite_paper_preset_appends_strict_final_aggregate_gate() {
+        let mut rows = Vec::new();
+        push_suite_aggregate_row(
+            &mut rows,
+            Path::new("target/eval/suite-paper"),
+            "suite-paper",
+            PresetScaleArg::Paper,
+        );
+        let aggregate = rows.first().expect("aggregate row");
+
+        assert!(aggregate.command.contains("--suite"));
+        assert!(aggregate.command.contains("--paper-admission strict"));
+        assert!(aggregate.command.contains("--require-complete-suite"));
     }
 
     #[cfg(feature = "sp1")]
@@ -11451,6 +11665,11 @@ mod tests {
         fs::create_dir_all(run_dir.join("evidence")).unwrap();
         write_reth_live_event(&run_dir);
         fs::write(
+            run_dir.join("evidence").join("txs.jsonl"),
+            serde_json::json!({"stage": "prepared", "status": "ok"}).to_string() + "\n",
+        )
+        .unwrap();
+        fs::write(
             run_dir.join("evidence").join("witnesses.jsonl"),
             serde_json::json!({"user_label": "reth-live-user-0"}).to_string() + "\n",
         )
@@ -11481,6 +11700,10 @@ mod tests {
                 "status": "pass"
             }),
             serde_json::json!({
+                "path": "evidence/txs.jsonl",
+                "status": "pass"
+            }),
+            serde_json::json!({
                 "path": "evidence/witnesses.jsonl",
                 "status": "pass"
             }),
@@ -11489,6 +11712,45 @@ mod tests {
                 "status": "pass"
             }),
         ]);
+        row
+    }
+
+    fn aggregate_reth_live_sp1_prepare_row(root: &Path, run_id: &str) -> AggregateRow {
+        let mut row = aggregate_reth_live_prepare_row(root, run_id);
+        row.1.run.prover_mode = "real".into();
+        row.1.run.verifier_mode = "real".into();
+        row.1.run.proof_backend = "sp1-compressed".into();
+        row.1.run.proof_backend_kind = ghostpool_proof_types::ProofBackendKind::Sp1;
+        row.1.run.proof_mode = ghostpool_proof_types::ProofMode::Sp1Compressed;
+        row.1.run.proof_manifest_hash = B256::repeat_byte(0x81);
+        fs::write(
+            row.0.join("evidence").join("witnesses.jsonl"),
+            serde_json::json!({
+                "privacy_class": "restricted-diagnostic",
+                "user_label": "reth-live-user-0",
+                "nullifier": B256::repeat_byte(0x71).to_string(),
+                "witness_report": {"provider_kind": "json-rpc-exact-block"},
+                "prover_report": {
+                    "backend_kind": "Sp1",
+                    "proof_mode": "Sp1Compressed",
+                    "manifest_hash": B256::repeat_byte(0x81).to_string(),
+                    "protocol_hash": B256::repeat_byte(0x82).to_string(),
+                    "public_input_hash": B256::repeat_byte(0x83).to_string(),
+                    "proof_size_bytes": 1272804,
+                    "proving_time": {"secs": 1, "nanos": 0},
+                    "privacy_profile": {
+                        "local_prover": true,
+                        "remote_witness_disclosure": false,
+                        "witness_disclosure": "local sp1 test prover"
+                    },
+                    "warnings": []
+                }
+            })
+            .to_string()
+                + "\n",
+        )
+        .unwrap();
+        row.3["zk_evidence_label"] = serde_json::json!("sp1-compressed");
         row
     }
 
@@ -11996,6 +12258,7 @@ mod tests {
             input: run_dir,
             out: Some(out.clone()),
             suite: false,
+            paper_admission: PaperAdmissionArg::Development,
             require_complete_suite: false,
         })
         .unwrap();
@@ -12071,6 +12334,7 @@ mod tests {
             input: suite_root,
             out: Some(out.clone()),
             suite: false,
+            paper_admission: PaperAdmissionArg::Development,
             require_complete_suite: false,
         })
         .unwrap();
@@ -12112,6 +12376,7 @@ mod tests {
             input: run_dir,
             out: Some(out.clone()),
             suite: false,
+            paper_admission: PaperAdmissionArg::Development,
             require_complete_suite: false,
         })
         .unwrap();
@@ -12151,6 +12416,7 @@ mod tests {
             input: run_dir,
             out: Some(out.clone()),
             suite: false,
+            paper_admission: PaperAdmissionArg::Development,
             require_complete_suite: false,
         })
         .unwrap();
@@ -12220,6 +12486,7 @@ mod tests {
             input: suite_root,
             out: Some(out.clone()),
             suite: true,
+            paper_admission: PaperAdmissionArg::Development,
             require_complete_suite: false,
         })
         .unwrap();
@@ -12267,12 +12534,28 @@ mod tests {
             input: PathBuf::from("unused"),
             out: None,
             suite: false,
+            paper_admission: PaperAdmissionArg::Development,
             require_complete_suite: true,
         })
         .unwrap_err()
         .to_string();
 
         assert!(err.contains("--require-complete-suite requires --suite"));
+    }
+
+    #[test]
+    fn aggregate_paper_admission_strict_requires_suite_mode() {
+        let err = aggregate_command(AggregateCommand {
+            input: PathBuf::from("unused"),
+            out: None,
+            suite: false,
+            paper_admission: PaperAdmissionArg::Strict,
+            require_complete_suite: false,
+        })
+        .unwrap_err()
+        .to_string();
+
+        assert!(err.contains("--paper-admission strict requires --suite"));
     }
 
     #[test]
@@ -12290,6 +12573,7 @@ mod tests {
             input: suite_root,
             out: Some(out.clone()),
             suite: true,
+            paper_admission: PaperAdmissionArg::Development,
             require_complete_suite: true,
         })
         .unwrap_err()
@@ -12325,6 +12609,7 @@ mod tests {
             input: suite_root,
             out: Some(out.clone()),
             suite: true,
+            paper_admission: PaperAdmissionArg::Development,
             require_complete_suite: true,
         })
         .unwrap();
@@ -12960,6 +13245,16 @@ mod tests {
         let complete_summary = build_paper_suite_summary(&complete_rows);
         let complete_e10 = suite_experiment(&complete_summary, "E10");
         assert_eq!(complete_e10.status.as_str(), "present-paper-usable");
+        assert!(
+            complete_e10
+                .evidence_tiers
+                .contains(&"reth-exact-witness-prepare".to_owned())
+        );
+        assert!(
+            complete_e10
+                .evidence_tiers
+                .contains(&"reth-live-submit-operator".to_owned())
+        );
         assert!(complete_e10.blocker.is_none());
         assert_eq!(
             complete_e10.coverage_requirements[0].status.as_str(),
@@ -12971,6 +13266,58 @@ mod tests {
         );
         assert_eq!(complete_e10.paper_usable_run_count, 3);
         assert_eq!(complete_summary.paper_usable_experiment_count, 1);
+    }
+
+    #[test]
+    fn aggregate_suite_strict_e10_requires_sp1_prepare_tier() {
+        let dir = tempfile::tempdir().unwrap();
+        let development_rows = vec![
+            aggregate_reth_live_row(dir.path(), "e10-dev-header", true),
+            aggregate_reth_live_prepare_row(dir.path(), "e10-dev-prepare"),
+            aggregate_reth_live_submission_row(dir.path(), "e10-dev-submit"),
+        ];
+        let development_summary = build_paper_suite_summary(&development_rows);
+        let development_e10 = suite_experiment(&development_summary, "E10");
+        assert_eq!(development_summary.admission_mode, "development");
+        assert_eq!(development_e10.status.as_str(), "present-paper-usable");
+        assert!(
+            development_e10
+                .evidence_tiers
+                .contains(&"reth-exact-witness-prepare".to_owned())
+        );
+        assert!(
+            !development_e10
+                .evidence_tiers
+                .contains(&"reth-sp1-prepare".to_owned())
+        );
+
+        let strict_summary =
+            build_paper_suite_summary_with_admission(&development_rows, PaperAdmissionArg::Strict);
+        let strict_e10 = suite_experiment(&strict_summary, "E10");
+        assert_eq!(strict_summary.admission_mode, "strict");
+        assert_eq!(strict_e10.status.as_str(), "present-incomplete");
+        assert!(
+            strict_e10
+                .blocker
+                .as_ref()
+                .is_some_and(|blocker| blocker.contains("reth-sp1-prepare"))
+        );
+
+        let strict_rows = vec![
+            aggregate_reth_live_row(dir.path(), "e10-strict-header", true),
+            aggregate_reth_live_sp1_prepare_row(dir.path(), "e10-strict-prepare"),
+            aggregate_reth_live_submission_row(dir.path(), "e10-strict-submit"),
+        ];
+        let strict_complete_summary =
+            build_paper_suite_summary_with_admission(&strict_rows, PaperAdmissionArg::Strict);
+        let strict_complete_e10 = suite_experiment(&strict_complete_summary, "E10");
+        assert_eq!(strict_complete_e10.status.as_str(), "present-paper-usable");
+        assert!(
+            strict_complete_e10
+                .evidence_tiers
+                .contains(&"reth-sp1-prepare".to_owned())
+        );
+        assert!(strict_complete_e10.blocker.is_none());
     }
 
     #[test]
@@ -13003,7 +13350,8 @@ mod tests {
         let e10 = suite_experiment(&summary, "E10");
         assert_eq!(e10.status.as_str(), "present-incomplete");
         assert_eq!(e10.coverage_requirements[0].status.as_str(), "pass");
-        assert_eq!(e10.coverage_requirements[1].status.as_str(), "fail");
+        assert_eq!(e10.coverage_requirements[1].status.as_str(), "pass");
+        assert_eq!(e10.coverage_requirements[2].status.as_str(), "fail");
         assert!(e10.blocker.as_ref().is_some_and(|blocker| {
             blocker.contains("missing a block_number:block_hash anchor common")
         }));

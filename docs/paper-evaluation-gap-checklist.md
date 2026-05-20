@@ -231,9 +231,10 @@ support stronger claims than its label allows.
   range must match a contiguous recorded Reth `new-block` event stream.
   Header-only and prepare-only bundles therefore cannot complete E10 by
   themselves. Suite
-  aggregation also supports `--require-complete-suite`, which writes the
-  diagnostic package first and then exits nonzero unless every required E1-E10
-  experiment is present and paper-usable.
+  aggregation also supports `--paper-admission development|strict` and
+  `--require-complete-suite`, which writes the diagnostic package first and then
+  exits nonzero unless every required E1-E10 experiment is present and
+  paper-usable under the selected admission mode.
 - `ExperimentOrchestrator` matrix expansion for seed lists, measured
   repetitions, warmup runs, nested `runs/<run-id>/` and `warmups/<run-id>/`
   output directories, row-specific commands, `experiment.toml`,
@@ -242,8 +243,10 @@ support stronger claims than its label allows.
   E1-E10. Presets write `experiment.toml`, `run-matrix.json`,
   `reproduce.sh`, `preset.json`, and checked-in planning schemas under
   `planning-schemas/`. The `suite` preset expands E1-E10 into
-  one nested `runs/` tree, appends a final `aggregate --suite` row, and points
-  E5 default calibrated rows at the suite-local E3 verifier calibration
+  one nested `runs/` tree, appends a final `aggregate --suite` row, uses
+  `--paper-admission development` for smoke plans and
+  `--paper-admission strict --require-complete-suite` for paper plans, and
+  points E5 default calibrated rows at the suite-local E3 verifier calibration
   artifact unless `--calibration-source` is supplied. E10 now has an executable
   feature-gated `run reth-live --backend reth --reth-db <path>` canonical
   header-observation slice, plus an opt-in `reth-live-prepare` prepare-only
@@ -661,16 +664,23 @@ support stronger claims than its label allows.
   `figures/<figure-input>.csv` plot-ready bundles for compatible run groups,
   and `aggregate --suite` now accepts heterogeneous families and writes an
   E1-E10 `suite_summary` with explicit coverage requirements for every
-  experiment family. E10's suite requirement is now fail-closed across Reth
-  headers, exact-witness preparation, and live submit/include/confirm latency
-  evidence with `live_submission_transport=true`, confirmed-nullifier event
-  artifacts, lifecycle artifact files, required latency steps, and operator
-  source attestation present, so
+  experiment family. Suite admission is split into the default
+  `--paper-admission development` mode and the final
+  `--paper-admission strict` mode. Development admission keeps fixture/native
+  E10 prepare evidence usable for fast wiring and artifact development; strict
+  admission requires the `reth-sp1-prepare` tier before the E10 prepare path can
+  support the Reth-anchored proof-generation claim. The suite summary records
+  the selected admission mode and E10 evidence tiers. E10's suite requirement is
+  now fail-closed across Reth headers, exact-witness preparation, and live
+  submit/include/confirm latency evidence with `live_submission_transport=true`,
+  confirmed-nullifier event artifacts, lifecycle artifact files, required
+  latency steps, and operator source attestation present, so
   header-only and prepare-only artifacts are incomplete by design.
   `aggregate --suite --require-complete-suite` is now the fail-closed final
-  package gate: it leaves `paper-package.json` and the blocker summary behind
-  for diagnosis, then fails unless the suite summary is complete. The latest
-  local clean package at
+  package gate for the selected admission mode; for paper claims it must be run
+  as `aggregate --suite --paper-admission strict --require-complete-suite`. It
+  leaves `paper-package.json` and the blocker summary behind for diagnosis, then
+  fails unless the suite summary is complete. The latest local clean package at
   `target/eval/combined-e1-e9-plus-e5-28ee3c9-20260520/aggregate-f07fcfc`
   reaches 9/10 paper-usable experiments, and the required-suite gate fails only
   on E10. The top-level `preset suite` command now plans the full suite and final
@@ -729,7 +739,7 @@ cargo run -p ghostpool-harness -- measure envelope-size --samples 100 --run-id e
 cargo run -p ghostpool-harness -- aggregate target/eval/e9-envelope-size-paper-precheck --suite --out target/eval/e9-envelope-size-paper-precheck-aggregate
 cargo run -p ghostpool-harness -- aggregate target/eval/<run-id>
 cargo run -p ghostpool-harness -- aggregate target/eval/<suite-root> --suite
-cargo run -p ghostpool-harness -- aggregate target/eval/<suite-root> --suite --require-complete-suite
+cargo run -p ghostpool-harness -- aggregate target/eval/<suite-root> --suite --paper-admission strict --require-complete-suite
 ```
 
 ## Claim Discipline
