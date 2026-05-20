@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<'USAGE'
+Run the focused verification gate for the GhostPool paper-evaluation harness milestone.
+
+Usage:
+  scripts/verify_harness_structure.sh [--suite-root <dir>]
+
+Options:
+  --suite-root <dir>  Final-suite-ready root to audit.
+                      Default: target/eval/final-suite-ready-e10-9891326-20260521
+  -h, --help          Show this help.
+
+This launcher verifies the harness structure only. It expects the full paper
+goal audit to remain blocked until real E10 Reth/operator evidence, final strict
+aggregation, and paper figures exist.
+USAGE
+}
+
+suite_root="${GHOSTPOOL_HARNESS_SUITE_ROOT:-target/eval/final-suite-ready-e10-9891326-20260521}"
+paper_goal_audit=""
+harness_audit=""
+
+require_value() {
+  local option="$1"
+  local value="${2:-}"
+  if [[ -z "${value}" ]]; then
+    echo "${option} requires a value" >&2
+    exit 2
+  fi
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --suite-root)
+      require_value "$1" "${2:-}"
+      suite_root="$2"
+      shift 2
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "unknown argument: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+paper_goal_audit="${suite_root}/operator/paper-goal-completion-audit.json"
+harness_audit="${suite_root}/operator/harness-structure-completion-audit.json"
+
+run() {
+  echo "+ $*"
+  "$@"
+}
+
+require_command() {
+  local command="$1"
+  if ! command -v "${command}" >/dev/null 2>&1; then
+    echo "required command not found: ${command}" >&2
+    exit 2
+  fi
+}
+
+require_command cargo
+require_command git
+require_command jq
+
+required_tests=(
+  "tests::aggregate_suite_accepts_complete_e4_fixture_matrix"
+  "tests::aggregate_suite_requires_e5_modeled_matrix_and_replay_anchor_metadata"
+  "tests::aggregate_suite_audits_e5_calibration_source_files"
+  "tests::aggregate_suite_requires_e10_reth_live_submission_package"
+  "tests::aggregate_suite_strict_e10_requires_sp1_prepare_tier"
+  "tests::aggregate_suite_rejects_e10_without_shared_reth_anchor"
+  "tests::aggregate_suite_rejects_e10_without_shared_chain_domain"
+  "tests::aggregate_suite_rejects_e10_without_shared_tx_lineage"
+  "tests::aggregate_suite_does_not_promote_dirty_runs_to_paper_usable"
+  "tests::aggregate_keeps_dirty_runs_out_of_paper_usable_outputs"
+)
+
+test_list="$(mktemp)"
+trap 'rm -f "${test_list}"' EXIT
+
+echo "+ cargo test -p ghostpool-harness -- --list"
+cargo test -p ghostpool-harness -- --list >"${test_list}"
+for test_name in "${required_tests[@]}"; do
+  if ! grep -Fxq "${test_name}: test" "${test_list}"; then
+    echo "required focused harness test is missing from cargo test -- --list: ${test_name}" >&2
+    exit 1
+  fi
+done
+
+run cargo fmt --all -- --check
+run cargo test -p ghostpool-harness aggregate_suite
+run cargo test -p ghostpool-harness dirty_runs
+run bash -n scripts/audit_paper_goal_completion.sh
+run bash -n scripts/audit_harness_structure_completion.sh
+run git diff --check
+
+echo "+ bash scripts/audit_paper_goal_completion.sh --suite-root ${suite_root}"
+set +e
+bash scripts/audit_paper_goal_completion.sh --suite-root "${suite_root}"
+paper_goal_status=$?
+set -e
+if [[ "${paper_goal_status}" -ne 0 && "${paper_goal_status}" -ne 1 ]]; then
+  echo "paper-goal audit exited with unexpected status ${paper_goal_status}" >&2
+  exit "${paper_goal_status}"
+fi
+paper_goal_report_status="$(jq -r '.status // "missing"' "${paper_goal_audit}")"
+if [[ "${paper_goal_report_status}" != "blocked" && "${paper_goal_report_status}" != "complete" ]]; then
+  echo "paper-goal audit wrote unexpected report status: ${paper_goal_report_status}" >&2
+  exit 1
+fi
+
+run bash scripts/audit_harness_structure_completion.sh --suite-root "${suite_root}"
+harness_report_status="$(jq -r '.status // "missing"' "${harness_audit}")"
+if [[ "${harness_report_status}" != "complete" ]]; then
+  echo "harness-structure audit did not complete: ${harness_report_status}" >&2
+  exit 1
+fi

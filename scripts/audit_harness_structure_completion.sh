@@ -160,6 +160,26 @@ check_executable "e10_live_submit_packer" \
 check_executable "final_suite_launcher" \
   "Harness must expose one fail-closed final suite launcher." \
   "scripts/final_paper_suite.sh"
+check_executable "harness_verification_launcher" \
+  "Harness must expose a focused verification launcher that cannot pass through stale zero-test filters." \
+  "scripts/verify_harness_structure.sh"
+if grep -q -- '-- --list' "scripts/verify_harness_structure.sh" \
+  && grep -q 'aggregate_suite_requires_e10_reth_live_submission_package' "scripts/verify_harness_structure.sh" \
+  && grep -q 'aggregate_suite_audits_e5_calibration_source_files' "scripts/verify_harness_structure.sh" \
+  && grep -q 'aggregate_suite_accepts_complete_e4_fixture_matrix' "scripts/verify_harness_structure.sh" \
+  && grep -q 'aggregate_keeps_dirty_runs_out_of_paper_usable_outputs' "scripts/verify_harness_structure.sh"; then
+  add_check "harness_verification_test_name_gate" \
+    "Focused harness verification must prove the required test filters still map to real tests." \
+    "scripts/verify_harness_structure.sh" \
+    "pass" \
+    "verification launcher checks cargo test -- --list for E4, E5, E10, and dirty-provenance tests before running filtered gates"
+else
+  add_check "harness_verification_test_name_gate" \
+    "Focused harness verification must prove the required test filters still map to real tests." \
+    "scripts/verify_harness_structure.sh" \
+    "fail" \
+    "verification launcher does not visibly guard against stale zero-test cargo filters"
+fi
 if grep -q 'completion_audit_passed' "scripts/final_paper_suite.sh" \
   && grep -q 'final paper suite audit did not pass' "scripts/final_paper_suite.sh" \
   && grep -q -- '--no-figures' "scripts/final_paper_suite.sh"; then

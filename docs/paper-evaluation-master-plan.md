@@ -217,6 +217,13 @@ paper-evaluation flow:
   diagnostic, concrete E10 handoff templates, readiness boundary, and full-goal
   audit blocker set. It is deliberately not a substitute for the full
   paper-result audit.
+- `scripts/verify_harness_structure.sh` is the focused operator verification
+  launcher for the harness milestone. It first checks that the required E4, E5,
+  E10, and dirty-provenance test names are still present in
+  `cargo test -- --list`, then runs the actual filtered test gates, shell
+  syntax checks, whitespace check, full-goal audit, and harness-structure audit.
+  This prevents a stale cargo test filter from looking like a successful
+  focused verification run after running zero tests.
 - `scripts/e10_live_submit_pack.sh` packages operator-produced E10 live-submit
   source, user, step, and lifecycle record files into the checked-in
   `reth-live-submit-evidence.schema.json` input shape. It accepts JSON arrays or
@@ -545,6 +552,10 @@ Verification:
 
 ```text
 cargo fmt --all -- --check
+cargo test -p ghostpool-harness -- --list
+cargo test -p ghostpool-harness aggregate_suite
+cargo test -p ghostpool-harness dirty_runs
+scripts/verify_harness_structure.sh --suite-root target/eval/final-suite-ready-e10-9891326-20260521
 git diff --check
 ```
 
