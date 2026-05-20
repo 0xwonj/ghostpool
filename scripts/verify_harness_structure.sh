@@ -86,8 +86,10 @@ required_tests=(
 )
 
 tmp_files=()
+tmp_dirs=()
 cleanup() {
   rm -f "${tmp_files[@]}"
+  rm -rf "${tmp_dirs[@]}"
 }
 test_list="$(mktemp)"
 tmp_files+=("${test_list}")
@@ -107,7 +109,33 @@ run cargo test -p ghostpool-harness aggregate_suite
 run cargo test -p ghostpool-harness dirty_runs
 run bash -n scripts/audit_paper_goal_completion.sh
 run bash -n scripts/audit_harness_structure_completion.sh
+run bash -n scripts/e10_operator_provenance.sh
 run git diff --check
+
+provenance_tmp="$(mktemp -d)"
+tmp_dirs+=("${provenance_tmp}")
+mkdir -p "${provenance_tmp}/transcript" "${provenance_tmp}/reth-db"
+printf '%s\n' 'ghostpool operator command --redacted' >"${provenance_tmp}/operator-command.txt"
+printf '%s\n' '{"method":"eth_getProof","params":"redacted"}' >"${provenance_tmp}/transcript/rpc.jsonl"
+printf '%s\n' 'fake mdbx marker for provenance helper smoke' >"${provenance_tmp}/reth-db/mdbx.dat"
+run scripts/e10_operator_provenance.sh \
+  --command-file "${provenance_tmp}/operator-command.txt" \
+  --transcript "${provenance_tmp}/transcript" \
+  --reth-db "${provenance_tmp}/reth-db" \
+  --witness-rpc "http://user:secret@127.0.0.1:8545/path?token=redacted" \
+  --submission-endpoint "local-sidecar://operator-submit" \
+  --out "${provenance_tmp}/source-provenance.json"
+if ! jq -e '
+  (.source_json_fields.source_command_hash | test("^0x[0-9a-f]{64}$"))
+  and (.source_json_fields.operator_transcript_hash | test("^0x[0-9a-f]{64}$"))
+  and (.source_json_fields.witness_rpc_fingerprint | contains("secret") | not)
+  and (.source_json_fields.witness_rpc_fingerprint | contains("token") | not)
+  and (.inputs.transcript_kind == "directory-manifest")
+' "${provenance_tmp}/source-provenance.json" >/dev/null; then
+  echo "E10 operator provenance smoke output is malformed or leaks endpoint secrets" >&2
+  cat "${provenance_tmp}/source-provenance.json" >&2
+  exit 1
+fi
 
 pre_e10_aggregate="${suite_root}/aggregate-strict-pre-e10"
 diagnostic_figures="${pre_e10_aggregate}/diagnostic-paper-figures"

@@ -127,6 +127,7 @@ mkdir -p "${out}"
 
 env_template="${out}/env.template"
 commands_sh="${out}/commands.sh"
+provenance_sh="${out}/compute-provenance.sh"
 pack_sh="${out}/pack-live-submit.sh"
 readme="${out}/README.md"
 manifest="${out}/handoff-manifest.json"
@@ -135,6 +136,9 @@ claim_checklist="${out}/claim-boundary-checklist.md"
 templates_dir="${out}/templates"
 raw_evidence="${suite_root}/operator/reth-live-submit-evidence.raw.json"
 patched_evidence="${suite_root}/operator/reth-live-submit-evidence.patched.json"
+provenance_json="${suite_root}/operator/source-provenance.json"
+operator_command_file="${suite_root}/operator/operator-command.txt"
+operator_transcript="${suite_root}/operator/raw-transcript"
 generated_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 template_tx_source="${tx_source:-<operator-tx-source-label>}"
 suite_root_shell="$(shell_quote "${suite_root}")"
@@ -143,6 +147,9 @@ block_count_shell="$(shell_quote "${block_count}")"
 sp1_elf_shell="$(shell_quote "${sp1_elf}")"
 patched_evidence_shell="$(shell_quote "${patched_evidence}")"
 raw_evidence_shell="$(shell_quote "${raw_evidence}")"
+provenance_json_shell="$(shell_quote "${provenance_json}")"
+operator_command_file_shell="$(shell_quote "${operator_command_file}")"
+operator_transcript_shell="$(shell_quote "${operator_transcript}")"
 operator_input_dir_shell="$(shell_quote "${suite_root}/operator")"
 
 mkdir -p "${templates_dir}"
@@ -165,6 +172,10 @@ export GHOSTPOOL_E10_SIGNING_SCALAR=$(shell_quote "<32-byte-disposable-hex-scala
 export GHOSTPOOL_SP1_ELF=${sp1_elf_shell}
 export GHOSTPOOL_LIVE_SUBMIT_EVIDENCE=${patched_evidence_shell}
 export GHOSTPOOL_E10_OPERATOR_INPUT_DIR=${operator_input_dir_shell}
+export GHOSTPOOL_E10_OPERATOR_COMMAND_FILE=${operator_command_file_shell}
+export GHOSTPOOL_E10_OPERATOR_TRANSCRIPT=${operator_transcript_shell}
+export GHOSTPOOL_E10_PROVENANCE_JSON=${provenance_json_shell}
+export GHOSTPOOL_E10_SUBMISSION_ENDPOINT=$(shell_quote "<live-sidecar-submission-endpoint-or-label>")
 EOF
 
 if [[ -n "${tx_source}" ]]; then
@@ -201,6 +212,37 @@ scripts/final_paper_suite.sh --suite-root "${GHOSTPOOL_E10_SUITE_ROOT}" --rpc-ti
 scripts/audit_paper_goal_completion.sh --suite-root "${GHOSTPOOL_E10_SUITE_ROOT}"
 EOF
 chmod +x "${commands_sh}"
+
+cat >"${provenance_sh}" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ -z "${GHOSTPOOL_E10_SUITE_ROOT:-}" ]]; then
+  echo "source env.template first" >&2
+  exit 2
+fi
+
+input_dir="${GHOSTPOOL_E10_OPERATOR_INPUT_DIR:-${GHOSTPOOL_E10_SUITE_ROOT}/operator}"
+command_file="${GHOSTPOOL_E10_OPERATOR_COMMAND_FILE:-${input_dir}/operator-command.txt}"
+transcript="${GHOSTPOOL_E10_OPERATOR_TRANSCRIPT:-${input_dir}/raw-transcript}"
+out_json="${GHOSTPOOL_E10_PROVENANCE_JSON:-${input_dir}/source-provenance.json}"
+
+if [[ -z "${GHOSTPOOL_RETH_DB:-}" || -z "${GHOSTPOOL_WITNESS_RPC:-}" || -z "${GHOSTPOOL_E10_SUBMISSION_ENDPOINT:-}" ]]; then
+  echo "GHOSTPOOL_RETH_DB, GHOSTPOOL_WITNESS_RPC, and GHOSTPOOL_E10_SUBMISSION_ENDPOINT must be set" >&2
+  exit 2
+fi
+
+scripts/e10_operator_provenance.sh \
+  --command-file "${command_file}" \
+  --transcript "${transcript}" \
+  --reth-db "${GHOSTPOOL_RETH_DB}" \
+  --witness-rpc "${GHOSTPOOL_WITNESS_RPC}" \
+  --submission-endpoint "${GHOSTPOOL_E10_SUBMISSION_ENDPOINT}" \
+  --out "${out_json}"
+
+echo "Copy source_json_fields from ${out_json} into ${input_dir}/source.json before running pack-live-submit.sh."
+EOF
+chmod +x "${provenance_sh}"
 
 cat >"${pack_sh}" <<EOF
 #!/usr/bin/env bash
@@ -296,12 +338,12 @@ cat >"${templates_dir}/source.template.json" <<EOF
   "tx_source": "$(json_escape "${template_tx_source}")",
   "sidecar_run_id": "<operator-sidecar-run-id>",
   "source_commit": "<git-commit-used-by-operator-sidecar>",
-  "source_command_hash": "0x<nonzero-sha256-of-operator-command>",
-  "operator_transcript_hash": "0x<nonzero-sha256-of-raw-sidecar-transcript>",
+  "source_command_hash": "0x<source_command_hash-from-source-provenance.json>",
+  "operator_transcript_hash": "0x<operator_transcript_hash-from-source-provenance.json>",
   "evidence_records_hash": "0x0000000000000000000000000000000000000000000000000000000000000000",
-  "reth_database_fingerprint": "<sanitized-reth-db-fingerprint>",
-  "witness_rpc_fingerprint": "<sanitized-witness-rpc-fingerprint>",
-  "submission_endpoint_fingerprint": "<sanitized-submission-endpoint-fingerprint>",
+  "reth_database_fingerprint": "<reth_database_fingerprint-from-source-provenance.json>",
+  "witness_rpc_fingerprint": "<witness_rpc_fingerprint-from-source-provenance.json>",
+  "submission_endpoint_fingerprint": "<submission_endpoint_fingerprint-from-source-provenance.json>",
   "capture_start_block": "<first-captured-reth-block-number>",
   "capture_start_block_hash": "0x<first-captured-reth-block-hash>",
   "capture_end_block": "<last-captured-reth-block-number>",
@@ -367,6 +409,7 @@ cat >"${required_inputs}" <<EOF
   "suite_root": "$(json_escape "${suite_root}")",
   "operator_input_dir": "$(json_escape "${suite_root}/operator")",
   "pack_command": "$(json_escape "${pack_sh}")",
+  "provenance_command": "$(json_escape "${provenance_sh}")",
   "required_inputs": [
     {"path": "source.json", "template": "templates/source.template.json", "schema": "crates/harness/schemas/reth-live-submit-evidence.schema.json#/source", "purpose": "operator source attestation, sanitized provenance, and capture range"},
     {"path": "users.jsonl", "template": "templates/users.template.jsonl", "schema": "crates/harness/schemas/users.schema.json", "purpose": "restricted diagnostic user labels and tx_source binding"},
@@ -400,7 +443,9 @@ artifacts, not from templates or placeholders.
   readiness, prepare, final launcher, and operator preflight commands.
 - \`source_command_hash\`, \`operator_transcript_hash\`, Reth DB fingerprint,
   witness RPC fingerprint, and submission endpoint fingerprint are nonempty
-  sanitized provenance values.
+  sanitized provenance values copied from \`source-provenance.json\` after
+  running \`compute-provenance.sh\` on the real operator command/config and raw
+  sidecar/RPC transcript.
 - \`evidence_records_hash\` is the value written by
   \`scripts/e10_live_submit_pack.sh\`, not a hand-filled placeholder.
 - Prepare and live-submit rows share the same chain id, canonical anchor,
@@ -433,6 +478,9 @@ evidence, start Reth, or submit transactions.
 
 - \`env.template\`: environment variables for the real Reth/SP1/operator run.
 - \`commands.sh\`: ordered preflight, prepare, final-run, and audit commands.
+- \`compute-provenance.sh\`: hashes the operator command/config and raw
+  sidecar/RPC transcript into source provenance fields without contacting RPC
+  endpoints or creating evidence.
 - \`pack-live-submit.sh\`: packages operator-produced lifecycle records into
   \`${patched_evidence}\`.
 - \`required-inputs.json\`: exact required operator input filenames, templates,
@@ -459,6 +507,10 @@ evidence, start Reth, or submit transactions.
 - SP1 leaf ELF.
 - Operator live-submit source, users, steps, events, txs, witnesses,
   replay-inputs, filtering, inclusion-candidates, and inclusions files.
+- Operator command/config file at \`${operator_command_file}\` and raw transcript
+  file or directory at \`${operator_transcript}\`; \`compute-provenance.sh\`
+  writes \`${provenance_json}\`, whose \`source_json_fields\` must be copied
+  into \`source.json\` before packaging.
 
 The required operator files live under \`${suite_root}/operator\`. They may be
 produced directly by the sidecar or created from the templates in
@@ -470,6 +522,7 @@ placeholder has been replaced with real operator output.
 \`\`\`text
 source $(shell_quote "${env_template}")
 $(shell_quote "${commands_sh}")
+$(shell_quote "${provenance_sh}")
 $(shell_quote "${pack_sh}")
 scripts/final_paper_suite.sh --suite-root ${suite_root_shell} --rpc-timeout "\${GHOSTPOOL_E10_RPC_TIMEOUT:-2}"
 scripts/audit_paper_goal_completion.sh --suite-root ${suite_root_shell}
@@ -493,6 +546,7 @@ cat >"${manifest}" <<EOF
   "files": {
     "env_template": "$(json_escape "${env_template}")",
     "commands": "$(json_escape "${commands_sh}")",
+    "compute_provenance": "$(json_escape "${provenance_sh}")",
     "pack_live_submit": "$(json_escape "${pack_sh}")",
     "readme": "$(json_escape "${readme}")",
     "required_inputs": "$(json_escape "${required_inputs}")",
@@ -514,6 +568,7 @@ cat >"${manifest}" <<EOF
   "final_commands": [
     "$(json_escape "source $(shell_quote "${env_template}")")",
     "$(json_escape "$(shell_quote "${commands_sh}")")",
+    "$(json_escape "$(shell_quote "${provenance_sh}")")",
     "$(json_escape "$(shell_quote "${pack_sh}")")",
     "$(json_escape "scripts/final_paper_suite.sh --suite-root ${suite_root_shell} --rpc-timeout \"\${GHOSTPOOL_E10_RPC_TIMEOUT:-2}\"")",
     "$(json_escape "scripts/audit_paper_goal_completion.sh --suite-root ${suite_root_shell}")"

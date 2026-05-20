@@ -228,6 +228,12 @@ paper-evaluation flow:
   This prevents a stale cargo test filter from looking like a successful
   focused verification run after running zero tests, and prevents figure
   renderer readiness from being inferred only from code inspection.
+- `scripts/e10_operator_provenance.sh` computes the operator-side source
+  provenance fields required by the live-submit source attestation from real
+  operator-supplied files: the exact command/config file, the raw transcript
+  file or transcript directory, the Reth DB marker, and sanitized endpoint
+  labels. The focused harness verifier smoke-tests this helper with a temporary
+  transcript directory and checks hash shape plus endpoint secret redaction.
 - `scripts/e10_live_submit_pack.sh` packages operator-produced E10 live-submit
   source, user, step, and lifecycle record files into the checked-in
   `reth-live-submit-evidence.schema.json` input shape. It accepts JSON arrays or
@@ -249,14 +255,19 @@ paper-evaluation flow:
   `GHOSTPOOL_E10_RPC_TIMEOUT` setting used by the final launcher.
 - `scripts/e10_operator_handoff.sh` writes a concrete operator handoff bundle
   for a suite root: `env.template`, ordered commands, a live-submit packaging
-  command, `required-inputs.json`, operator JSON/JSONL templates, a
-  claim-boundary checklist, README, and `handoff-manifest.json`. Generated
-  commands use shell-safe quoted paths. The generated pack script fails with
-  file-by-file template guidance when operator inputs are absent and rejects
-  placeholder-bearing copied templates before packaging evidence. The bundle is
-  metadata only and explicitly says that E10 claims still require real operator
-  evidence, strict final aggregation, and a complete audit. The handoff also
-  includes the checked scalar-generation command
+  command, a provenance-hashing command, `required-inputs.json`, operator
+  JSON/JSONL templates, a claim-boundary checklist, README, and
+  `handoff-manifest.json`. Generated commands use shell-safe quoted paths. The
+  generated pack script fails with file-by-file template guidance when operator
+  inputs are absent and rejects placeholder-bearing copied templates before
+  packaging evidence. The generated provenance command calls
+  `scripts/e10_operator_provenance.sh` to hash the operator command/config and
+  raw sidecar/RPC transcript, redact endpoint credentials/query strings, and
+  produce `source-provenance.json` fields to copy into `source.json`; it does
+  not contact endpoints or create evidence. The bundle is metadata only and
+  explicitly says that E10 claims still require real operator evidence, strict
+  final aggregation, and a complete audit. The handoff also includes the checked
+  scalar-generation command
   `cargo run -q -p ghostpool-harness -- measure signing-scalar --output env` so
   the disposable E10 prepare key is generated through the same scalar parser the
   harness uses for Reth prepare. Readiness, environment probing, and operator

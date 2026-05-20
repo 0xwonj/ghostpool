@@ -157,6 +157,9 @@ check_executable "e10_operator_handoff" \
 check_executable "e10_live_submit_packer" \
   "Harness must package operator live-submit records without manual JSON assembly." \
   "scripts/e10_live_submit_pack.sh"
+check_executable "e10_operator_provenance_helper" \
+  "Harness must compute source provenance fields from operator-supplied command and transcript files without fabricating evidence." \
+  "scripts/e10_operator_provenance.sh"
 check_executable "final_suite_launcher" \
   "Harness must expose one fail-closed final suite launcher." \
   "scripts/final_paper_suite.sh"
@@ -230,6 +233,22 @@ else
     "scripts/verify_harness_structure.sh" \
     "fail" \
     "verification launcher does not visibly exercise diagnostic figure rendering and incomplete-suite rejection"
+fi
+
+if grep -q 'scripts/e10_operator_provenance.sh' "scripts/verify_harness_structure.sh" \
+  && grep -q 'source-provenance.json' "scripts/verify_harness_structure.sh" \
+  && grep -q 'leaks endpoint secrets' "scripts/verify_harness_structure.sh"; then
+  add_check "e10_operator_provenance_smoke_gate" \
+    "Focused harness verification must exercise source-provenance hashing and endpoint redaction." \
+    "scripts/verify_harness_structure.sh" \
+    "pass" \
+    "verification launcher runs the operator provenance helper and checks hash shape plus endpoint secret redaction"
+else
+  add_check "e10_operator_provenance_smoke_gate" \
+    "Focused harness verification must exercise source-provenance hashing and endpoint redaction." \
+    "scripts/verify_harness_structure.sh" \
+    "fail" \
+    "verification launcher does not visibly smoke test the E10 operator provenance helper"
 fi
 
 if grep -q 'GHOSTPOOL_LIVE_SUBMIT_EVIDENCE=""' "scripts/final_paper_suite.sh" \
@@ -450,10 +469,11 @@ handoff_dir="${suite_root}/operator/e10-operator-handoff"
 handoff_inputs="${handoff_dir}/required-inputs.json"
 handoff_checklist="${handoff_dir}/claim-boundary-checklist.md"
 handoff_pack="${handoff_dir}/pack-live-submit.sh"
+handoff_provenance="${handoff_dir}/compute-provenance.sh"
 handoff_readme="${handoff_dir}/README.md"
 handoff_env="${handoff_dir}/env.template"
 handoff_commands="${handoff_dir}/commands.sh"
-if [[ -x "${handoff_pack}" && -x "${handoff_commands}" && -f "${handoff_inputs}" && -f "${handoff_checklist}" && -f "${handoff_readme}" && -f "${handoff_env}" && -d "${handoff_dir}/templates" ]] && jq_available; then
+if [[ -x "${handoff_pack}" && -x "${handoff_provenance}" && -x "${handoff_commands}" && -f "${handoff_inputs}" && -f "${handoff_checklist}" && -f "${handoff_readme}" && -f "${handoff_env}" && -d "${handoff_dir}/templates" ]] && jq_available; then
   handoff_required_count="$(jq -r '(.required_inputs // []) | length' "${handoff_inputs}")"
   handoff_missing_templates=0
   while IFS= read -r template_path; do
@@ -479,18 +499,23 @@ if [[ -x "${handoff_pack}" && -x "${handoff_commands}" && -f "${handoff_inputs}"
   handoff_scalar_helper_misses=0
   grep -q 'measure signing-scalar' "${handoff_env}" || handoff_scalar_helper_misses=$((handoff_scalar_helper_misses + 1))
   grep -q 'measure signing-scalar' "${handoff_readme}" || handoff_scalar_helper_misses=$((handoff_scalar_helper_misses + 1))
-  if [[ "${handoff_required_count}" == "10" && "${handoff_missing_templates}" == "0" && "${handoff_reth_gate_misses}" == "0" && "${handoff_rpc_gate_misses}" == "0" && "${handoff_rpc_timeout_misses}" == "0" && "${handoff_scalar_helper_misses}" == "0" ]]; then
+  handoff_provenance_misses=0
+  grep -q 'e10_operator_provenance.sh' "${handoff_provenance}" || handoff_provenance_misses=$((handoff_provenance_misses + 1))
+  grep -q 'source-provenance.json' "${handoff_checklist}" || handoff_provenance_misses=$((handoff_provenance_misses + 1))
+  grep -q 'compute-provenance.sh' "${handoff_readme}" || handoff_provenance_misses=$((handoff_provenance_misses + 1))
+  grep -q 'source_json_fields' "${handoff_readme}" || handoff_provenance_misses=$((handoff_provenance_misses + 1))
+  if [[ "${handoff_required_count}" == "10" && "${handoff_missing_templates}" == "0" && "${handoff_reth_gate_misses}" == "0" && "${handoff_rpc_gate_misses}" == "0" && "${handoff_rpc_timeout_misses}" == "0" && "${handoff_scalar_helper_misses}" == "0" && "${handoff_provenance_misses}" == "0" ]]; then
     add_check "e10_operator_handoff_bundle" \
       "E10 handoff must provide concrete operator inputs, templates, and claim-boundary guidance." \
       "${handoff_inputs}" \
       "pass" \
-      "handoff bundle contains ${handoff_required_count} required input templates, the Reth canonical DB-open readiness gate, the exact eth_getProof RPC readiness gate, RPC timeout control, and the disposable scalar generation command"
+      "handoff bundle contains ${handoff_required_count} required input templates, the Reth canonical DB-open readiness gate, the exact eth_getProof RPC readiness gate, RPC timeout control, the disposable scalar generation command, and provenance hashing guidance"
   else
     add_check "e10_operator_handoff_bundle" \
       "E10 handoff must provide concrete operator inputs, templates, and claim-boundary guidance." \
       "${handoff_inputs}" \
       "fail" \
-      "unexpected handoff state: required_inputs=${handoff_required_count}, missing_templates=${handoff_missing_templates}, missing_reth_gate_mentions=${handoff_reth_gate_misses}, missing_rpc_gate_mentions=${handoff_rpc_gate_misses}, missing_rpc_timeout_mentions=${handoff_rpc_timeout_misses}, missing_scalar_helper_mentions=${handoff_scalar_helper_misses}"
+      "unexpected handoff state: required_inputs=${handoff_required_count}, missing_templates=${handoff_missing_templates}, missing_reth_gate_mentions=${handoff_reth_gate_misses}, missing_rpc_gate_mentions=${handoff_rpc_gate_misses}, missing_rpc_timeout_mentions=${handoff_rpc_timeout_misses}, missing_scalar_helper_mentions=${handoff_scalar_helper_misses}, missing_provenance_mentions=${handoff_provenance_misses}"
   fi
 else
   add_check "e10_operator_handoff_bundle" \
