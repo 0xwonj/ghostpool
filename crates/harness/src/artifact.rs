@@ -309,23 +309,21 @@ else:
     fail(str(artifact_path), f"unsupported artifact format {artifact_format}")
 "#;
 
-const EXTERNAL_JSON_SCHEMA_TEXT_VALIDATOR: &str = r#"
+const EXTERNAL_JSON_VALUE_SCHEMA_TEXT_VALIDATOR: &str = r#"
 import json
 import sys
-from pathlib import Path
 
 from jsonschema.validators import validator_for
 
-artifact_path = Path(sys.argv[1])
+instance_label = sys.argv[1]
 
-schema = json.loads(sys.stdin.read())
+payload = json.loads(sys.stdin.read())
+schema = payload["schema"]
+instance = payload["instance"]
 
 validator_cls = validator_for(schema)
 validator_cls.check_schema(schema)
 validator = validator_cls(schema)
-
-with artifact_path.open("r", encoding="utf-8") as handle:
-    instance = json.load(handle)
 
 errors = sorted(validator.iter_errors(instance), key=lambda error: list(error.path))
 if errors:
@@ -336,21 +334,62 @@ if errors:
             path += f"[{part}]"
         else:
             path += f".{part}"
-    print(f"{path}: {error.message}", file=sys.stderr)
+    print(f"{instance_label}{path}: {error.message}", file=sys.stderr)
     raise SystemExit(1)
 "#;
+
+pub fn checked_in_artifact_schema_text(schema: &str) -> Option<&'static str> {
+    checked_in_schema_text(schema)
+}
 
 pub fn validate_json_file_against_schema_text(
     schema_name: &str,
     schema_text: &str,
     artifact_path: &Path,
 ) -> Result<(), String> {
+    let instance: serde_json::Value =
+        serde_json::from_reader(File::open(artifact_path).map_err(|err| {
+            format!(
+                "external draft-2020-12 schema validator failed to open {}: {err}",
+                artifact_path.display()
+            )
+        })?)
+        .map_err(|err| {
+            format!(
+                "external draft-2020-12 schema validator failed to parse {}: {err}",
+                artifact_path.display()
+            )
+        })?;
+    validate_json_value_against_schema_text(
+        schema_name,
+        schema_text,
+        &artifact_path.display().to_string(),
+        &instance,
+    )
+}
+
+pub fn validate_json_value_against_schema_text(
+    schema_name: &str,
+    schema_text: &str,
+    instance_label: &str,
+    instance: &serde_json::Value,
+) -> Result<(), String> {
+    let schema: serde_json::Value = serde_json::from_str(schema_text).map_err(|err| {
+        format!("external draft-2020-12 schema validator failed to parse {schema_name}: {err}")
+    })?;
+    let payload = serde_json::json!({
+        "schema": schema,
+        "instance": instance,
+    });
+    let payload = serde_json::to_vec(&payload).map_err(|err| {
+        format!("external draft-2020-12 schema validator failed to encode {schema_name}: {err}")
+    })?;
     let python =
         std::env::var("GHOSTPOOL_HARNESS_JSONSCHEMA_PYTHON").unwrap_or_else(|_| "python3".into());
     let mut child = Command::new(&python)
         .arg("-c")
-        .arg(EXTERNAL_JSON_SCHEMA_TEXT_VALIDATOR)
-        .arg(artifact_path)
+        .arg(EXTERNAL_JSON_VALUE_SCHEMA_TEXT_VALIDATOR)
+        .arg(instance_label)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -366,7 +405,7 @@ pub fn validate_json_file_against_schema_text(
         .ok_or_else(|| {
             format!("external draft-2020-12 schema validator stdin unavailable for {schema_name}")
         })?
-        .write_all(schema_text.as_bytes())
+        .write_all(&payload)
         .map_err(|err| {
             format!("external draft-2020-12 schema validator failed to read {schema_name}: {err}")
         })?;
@@ -385,9 +424,7 @@ pub fn validate_json_file_against_schema_text(
         };
         return Err(format!(
             "external draft-2020-12 schema validation failed for {} against {}: {}",
-            artifact_path.display(),
-            schema_name,
-            detail
+            instance_label, schema_name, detail
         ));
     }
     Ok(())

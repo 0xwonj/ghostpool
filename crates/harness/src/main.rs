@@ -48,7 +48,8 @@ use ghostpool_harness::{
     BlockLifecycleRecord, ErrorRecord, FilteringRecord, HarnessUserManifest,
     InclusionCandidateRecord, InclusionRecord, OpenedPayloadDiagnosticRecord,
     OpeningLifecycleRecord, PoolMetricsRecord, ProjectionLinkRecord, RethLiveSubmitSourceRecord,
-    SchedulerDecisionRecord, validate_json_file_against_schema_text,
+    SchedulerDecisionRecord, checked_in_artifact_schema_text,
+    validate_json_file_against_schema_text, validate_json_value_against_schema_text,
 };
 #[cfg(feature = "reth")]
 use ghostpool_harness::{RethHarnessBackend, RethLiveConfig, RethLiveScenario};
@@ -3084,6 +3085,73 @@ fn validate_reth_live_submit_source_input(
 }
 
 #[cfg(feature = "reth")]
+const RETH_LIVE_SUBMIT_RECORD_SCHEMA_FIELDS: &[(&str, &str)] = &[
+    ("events", "events.schema.json"),
+    ("workload_events", "workload-events.schema.json"),
+    ("txs", "txs.schema.json"),
+    ("witnesses", "witnesses.schema.json"),
+    ("replay_inputs", "replay-inputs.schema.json"),
+    ("openings", "openings.schema.json"),
+    (
+        "opened_payload_diagnostics",
+        "opened-payload-diagnostics.schema.json",
+    ),
+    ("errors", "errors.schema.json"),
+    ("filtering", "filtering.schema.json"),
+    ("blocks", "blocks.schema.json"),
+    ("scheduler", "scheduler.schema.json"),
+    ("inclusion_candidates", "inclusion-candidates.schema.json"),
+    ("inclusions", "inclusions.schema.json"),
+    ("projection_links", "projection-links.schema.json"),
+    ("account_state", "account-state.schema.json"),
+    ("pool_metrics", "pool-metrics.schema.json"),
+    ("verifier_queue", "verifier-queue.schema.json"),
+];
+
+#[cfg(feature = "reth")]
+fn validate_reth_live_submit_record_arrays_against_artifact_schemas(
+    evidence_label: &str,
+    evidence_value: &serde_json::Value,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let records = evidence_value
+        .get("records")
+        .and_then(serde_json::Value::as_object)
+        .ok_or("reth live submit evidence records must be a JSON object")?;
+    for (field, schema_name) in RETH_LIVE_SUBMIT_RECORD_SCHEMA_FIELDS {
+        let Some(array_value) = records.get(*field) else {
+            continue;
+        };
+        if !array_value.is_array() {
+            return Err(
+                format!("reth live submit evidence records.{field} must be an array").into(),
+            );
+        }
+        let schema_text = checked_in_artifact_schema_text(schema_name)
+            .ok_or_else(|| format!("checked-in artifact schema {schema_name} is missing"))?;
+        let schema_document: serde_json::Value = serde_json::from_str(schema_text)?;
+        let array_schema = serde_json::json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "array",
+            "items": schema_document
+        });
+        let array_schema_text = serde_json::to_string(&array_schema)?;
+        let instance_label = format!("{evidence_label}:records.{field}");
+        validate_json_value_against_schema_text(
+            schema_name,
+            &array_schema_text,
+            &instance_label,
+            array_value,
+        )
+        .map_err(|err| {
+            format!(
+                "reth live submit evidence records.{field} failed checked-in artifact schema validation: {err}"
+            )
+        })?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "reth")]
 async fn execute_reth_live_submit_import_row(
     args: &RethLiveRunArgs,
     row: &ExperimentMatrixRow,
@@ -3111,8 +3179,13 @@ async fn execute_reth_live_submit_import_row(
         evidence_path,
     )
     .map_err(|err| format!("reth live submit evidence input failed schema validation: {err}"))?;
+    let evidence_value: serde_json::Value = read_json(evidence_path)?;
+    validate_reth_live_submit_record_arrays_against_artifact_schemas(
+        &evidence_path.display().to_string(),
+        &evidence_value,
+    )?;
 
-    let evidence: RethLiveSubmitEvidenceInput = read_json(evidence_path)?;
+    let evidence: RethLiveSubmitEvidenceInput = serde_json::from_value(evidence_value)?;
     let RethLiveSubmitEvidenceInput {
         schema_version,
         source,
@@ -9074,6 +9147,21 @@ mod tests {
         .unwrap_err();
         assert!(err.contains("external draft-2020-12 schema validation failed"));
         assert!(err.contains("unknown_lifecycle_file"));
+    }
+
+    #[cfg(feature = "reth")]
+    #[test]
+    fn reth_live_submit_input_schema_rejects_untyped_lifecycle_rows() {
+        let evidence = minimal_reth_live_submit_schema_value();
+
+        let err = validate_reth_live_submit_record_arrays_against_artifact_schemas(
+            "operator-evidence.json",
+            &evidence,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("records.events"));
+        assert!(err.contains("event_kind"));
     }
 
     #[cfg(feature = "json-rpc")]

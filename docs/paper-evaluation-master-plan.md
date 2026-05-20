@@ -448,8 +448,9 @@ Implement and validate this package first:
     exact-witness prepare-only client evidence, and live submit/include/confirm
     latency evidence imported from operator-produced real sidecar/Reth runs
     when operator infrastructure is available. The import path validates the
-    operator JSON against the checked-in draft-2020-12 input schema, and E10
-    and suite preset artifacts include that schema under
+    operator JSON against the checked-in draft-2020-12 input schema and
+    validates supplied lifecycle arrays against the checked-in artifact schemas;
+    E10 and suite preset artifacts include the operator schema under
     `operator-input-schemas/` so the imported evidence contract is explicit
     before execution.
 11. Minimal artifact-mode, verifier-mode, and calibration-model ablations.

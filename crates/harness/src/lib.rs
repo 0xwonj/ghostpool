@@ -28,8 +28,9 @@ pub use artifact::{
     ProjectionLinkRecord, RecordedBlockEventRecord, ReplayEnvelopeExpectation, ReplayInputRecord,
     RethLiveSubmitSourceRecord, SchedulerDecisionRecord, StepMeasurement, TxLifecycleRecord,
     ValidationGate, ValidationReport, ValidationStatus, VerifierQueueRecord,
-    WitnessLifecycleRecord, WorkloadEventRecord, build_metrics, structured_claims, validate_bundle,
-    validate_json_file_against_schema_text, write_artifact_bundle,
+    WitnessLifecycleRecord, WorkloadEventRecord, build_metrics, checked_in_artifact_schema_text,
+    structured_claims, validate_bundle, validate_json_file_against_schema_text,
+    validate_json_value_against_schema_text, write_artifact_bundle,
 };
 pub use backend::{
     AnchorPolicy, BackendCapabilities, ChainBackendKind, HarnessBackend, LocalBackend, LocalEnv,

@@ -652,7 +652,8 @@ Workload:
 - imported live submit/include/confirm evidence only when the operator JSON
   carries a source attestation that the harness preserves as
   `evidence/live_submission_source.json` and passes the checked-in
-  draft-2020-12 operator input schema; E10 and suite presets write that schema at
+  draft-2020-12 operator input schema plus the checked-in artifact schemas for
+  supplied lifecycle arrays; E10 and suite presets write that schema at
   `operator-input-schemas/reth-live-submit-evidence.schema.json`.
 
 Metrics:
