@@ -16,7 +16,8 @@ Options:
   --search-root <dir>     Root to search for Reth DB markers. Default: $HOME.
   --max-depth <n>         Search depth for Reth DB markers. Default: 6.
   --skip-search           Do not scan the local filesystem for Reth DB markers.
-  --rpc-timeout <sec>     curl timeout for optional witness RPC probe. Default: 2.
+  --rpc-timeout <sec>     curl timeout for optional witness RPC probe.
+                          Default: 2, or GHOSTPOOL_E10_RPC_TIMEOUT when set.
   -h, --help              Show this help.
 
 The probe does not start Reth, download chain data, or reveal private material.
@@ -33,7 +34,7 @@ out=""
 search_root="${HOME:-.}"
 max_depth=6
 skip_search=0
-rpc_timeout=2
+rpc_timeout="${GHOSTPOOL_E10_RPC_TIMEOUT:-2}"
 
 require_value() {
   local option="$1"

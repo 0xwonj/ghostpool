@@ -158,6 +158,7 @@ cat >"${env_template}" <<EOF
 export GHOSTPOOL_E10_SUITE_ROOT=${suite_root_shell}
 export GHOSTPOOL_E10_CHAIN_ID=${chain_id_shell}
 export GHOSTPOOL_E10_BLOCK_COUNT=${block_count_shell}
+export GHOSTPOOL_E10_RPC_TIMEOUT=2
 export GHOSTPOOL_RETH_DB=$(shell_quote "<reth-mdbx-db-directory-containing-mdbx.dat>")
 export GHOSTPOOL_WITNESS_RPC=$(shell_quote "<eip-1898-witness-rpc-url>")
 export GHOSTPOOL_E10_SIGNING_SCALAR=$(shell_quote "<32-byte-disposable-hex-scalar>")
@@ -181,21 +182,22 @@ if [[ -z "${GHOSTPOOL_E10_SUITE_ROOT:-}" ]]; then
   echo "source env.template first" >&2
   exit 2
 fi
+rpc_timeout="${GHOSTPOOL_E10_RPC_TIMEOUT:-2}"
 
-scripts/e10_env_probe.sh --suite-root "${GHOSTPOOL_E10_SUITE_ROOT}"
+scripts/e10_env_probe.sh --suite-root "${GHOSTPOOL_E10_SUITE_ROOT}" --rpc-timeout "${rpc_timeout}"
 
 # This readiness report opens GHOSTPOOL_RETH_DB through the harness Reth
 # provider, probes GHOSTPOOL_WITNESS_RPC with exact-block eth_getProof, and
 # requires canonical-header access before E10 can be ready.
-scripts/e10_readiness_report.sh --suite-root "${GHOSTPOOL_E10_SUITE_ROOT}" --allow-missing-live-submit
+scripts/e10_readiness_report.sh --suite-root "${GHOSTPOOL_E10_SUITE_ROOT}" --allow-missing-live-submit --rpc-timeout "${rpc_timeout}"
 
 # Produces canonical-header and SP1 prepare evidence. This intentionally stops
 # before final aggregation unless GHOSTPOOL_LIVE_SUBMIT_EVIDENCE is readable.
-scripts/final_paper_suite.sh --suite-root "${GHOSTPOOL_E10_SUITE_ROOT}" --prepare-only
+scripts/final_paper_suite.sh --suite-root "${GHOSTPOOL_E10_SUITE_ROOT}" --prepare-only --rpc-timeout "${rpc_timeout}"
 
 # After pack-live-submit.sh has produced GHOSTPOOL_LIVE_SUBMIT_EVIDENCE, run:
-scripts/e10_readiness_report.sh --suite-root "${GHOSTPOOL_E10_SUITE_ROOT}"
-scripts/final_paper_suite.sh --suite-root "${GHOSTPOOL_E10_SUITE_ROOT}"
+scripts/e10_readiness_report.sh --suite-root "${GHOSTPOOL_E10_SUITE_ROOT}" --rpc-timeout "${rpc_timeout}"
+scripts/final_paper_suite.sh --suite-root "${GHOSTPOOL_E10_SUITE_ROOT}" --rpc-timeout "${rpc_timeout}"
 scripts/audit_paper_goal_completion.sh --suite-root "${GHOSTPOOL_E10_SUITE_ROOT}"
 EOF
 chmod +x "${commands_sh}"
@@ -394,6 +396,8 @@ artifacts, not from templates or placeholders.
   marker check.
 - The configured witness RPC passes the active readiness/preflight probe for
   \`eth_chainId\`, \`eth_blockNumber\`, and exact-block \`eth_getProof\`.
+- \`GHOSTPOOL_E10_RPC_TIMEOUT\` is the timeout used by environment probe,
+  readiness, prepare, final launcher, and operator preflight commands.
 - \`source_command_hash\`, \`operator_transcript_hash\`, Reth DB fingerprint,
   witness RPC fingerprint, and submission endpoint fingerprint are nonempty
   sanitized provenance values.
@@ -446,6 +450,9 @@ evidence, start Reth, or submit transactions.
   The readiness and operator preflight commands actively probe \`eth_chainId\`,
   \`eth_blockNumber\`, and exact-block \`eth_getProof\`; a reachable URL that
   cannot return an account proof is not E10-ready.
+- RPC timeout for those probes through \`GHOSTPOOL_E10_RPC_TIMEOUT\`; keep the
+  same value across environment probe, readiness, prepare, final launcher, and
+  operator preflight commands.
 - Disposable 32-byte secp256k1 signing scalar. Generate it with
   \`cargo run -q -p ghostpool-harness -- measure signing-scalar --output env\`,
   and never reuse it for funded accounts or production keys.
@@ -464,7 +471,7 @@ placeholder has been replaced with real operator output.
 source $(shell_quote "${env_template}")
 $(shell_quote "${commands_sh}")
 $(shell_quote "${pack_sh}")
-scripts/final_paper_suite.sh --suite-root ${suite_root_shell}
+scripts/final_paper_suite.sh --suite-root ${suite_root_shell} --rpc-timeout "\${GHOSTPOOL_E10_RPC_TIMEOUT:-2}"
 scripts/audit_paper_goal_completion.sh --suite-root ${suite_root_shell}
 \`\`\`
 
@@ -508,7 +515,7 @@ cat >"${manifest}" <<EOF
     "$(json_escape "source $(shell_quote "${env_template}")")",
     "$(json_escape "$(shell_quote "${commands_sh}")")",
     "$(json_escape "$(shell_quote "${pack_sh}")")",
-    "$(json_escape "scripts/final_paper_suite.sh --suite-root ${suite_root_shell}")",
+    "$(json_escape "scripts/final_paper_suite.sh --suite-root ${suite_root_shell} --rpc-timeout \"\${GHOSTPOOL_E10_RPC_TIMEOUT:-2}\"")",
     "$(json_escape "scripts/audit_paper_goal_completion.sh --suite-root ${suite_root_shell}")"
   ],
   "claim_boundary": "handoff metadata only; paper E10 claims require real operator evidence, strict final aggregate, and complete audit"

@@ -240,7 +240,9 @@ paper-evaluation flow:
   full-goal audits inspect the generated
   `operator/e10-environment-probe-final.json` report for the expected
   tool/environment/search fields and redacted scalar status, rather than
-  accepting script existence as sufficient evidence.
+  accepting script existence as sufficient evidence. The witness-RPC probe
+  timeout is controlled by the same `--rpc-timeout`/
+  `GHOSTPOOL_E10_RPC_TIMEOUT` setting used by the final launcher.
 - `scripts/e10_operator_handoff.sh` writes a concrete operator handoff bundle
   for a suite root: `env.template`, ordered commands, a live-submit packaging
   command, `required-inputs.json`, operator JSON/JSONL templates, a
@@ -257,7 +259,9 @@ paper-evaluation flow:
   preflight validate supplied scalar values through that parser as nonzero
   secp256k1 scalars, not only as 32-byte hex strings. The handoff also exposes
   the exact-block `eth_getProof` witness-RPC readiness gate in the environment
-  template, command sequence, README, and claim-boundary checklist.
+  template, command sequence, README, and claim-boundary checklist, and exposes
+  the shared `GHOSTPOOL_E10_RPC_TIMEOUT` control so operators can tune slow
+  witness RPC probes without bypassing `scripts/final_paper_suite.sh`.
 
 The remaining gap after the harness milestone is therefore experiment
 production, not an unresolved harness-design question: an operator must produce
@@ -1054,7 +1058,10 @@ Implement and validate this package first:
     checks pass, warn, or fail without fabricating operator evidence. The
     readiness and operator preflight paths actively probe the configured witness
     RPC for `eth_chainId`, `eth_blockNumber`, and exact-block `eth_getProof`, so
-    an E10 run cannot pass readiness merely because a URL was supplied.
+    an E10 run cannot pass readiness merely because a URL was supplied. The
+    same `--rpc-timeout`/`GHOSTPOOL_E10_RPC_TIMEOUT` setting is threaded through
+    the environment probe, readiness report, operator preflight, prepare run,
+    and final run.
     Operators may run it with `--allow-missing-live-submit` before the sidecar
     transcript has been produced, but final suite admission must be checked
     without that flag.
@@ -1063,7 +1070,10 @@ Implement and validate this package first:
     runs `scripts/e10_operator_run.sh`, writes the final strict aggregate, and
     renders figures from that aggregate. It is fail-closed: if E10 readiness or
     operator preflight fails, the script stops before E10 execution; if strict
-    aggregation fails, figure rendering is skipped.
+    aggregation fails, figure rendering is skipped. It also exposes
+    `--rpc-timeout` as the top-level control for launcher-managed witness RPC
+    probes instead of requiring operators to invoke lower-level scripts directly
+    to tune slow endpoints.
     `scripts/e10_live_submit_pack.sh` is the operator-side packaging helper for
     the live-submit JSON consumed by that workflow; it composes source/users/
     steps/records files, patches the evidence-record hash through the harness,
@@ -1078,7 +1088,8 @@ Implement and validate this package first:
     placeholder rejection needed to produce Reth header, SP1 prepare,
     live-submit packaging, final aggregate, and completion-audit artifacts. The
     handoff text mirrors the active readiness gate that requires exact-block
-    `eth_getProof`, not just a reachable witness URL.
+    `eth_getProof`, not just a reachable witness URL, and carries the same
+    `GHOSTPOOL_E10_RPC_TIMEOUT` setting through the generated command sequence.
     `scripts/audit_harness_structure_completion.sh` is the explicit
     harness-milestone gate. It returns complete only when the harness,
     final-suite-ready E1-E9 artifacts, E10 handoff bundle, readiness boundary,

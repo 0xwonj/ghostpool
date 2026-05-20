@@ -23,6 +23,7 @@ Optional environment:
   GHOSTPOOL_E10_TX_SOURCE           Optional exact live-submit tx_source label.
   GHOSTPOOL_E10_BLOCK_COUNT         Canonical Reth blocks to observe. Default: 1.
   GHOSTPOOL_E10_START_BLOCK         Optional first canonical block number.
+  GHOSTPOOL_E10_RPC_TIMEOUT         Witness RPC probe timeout. Default: 2.
   GHOSTPOOL_LIVE_SUBMIT_EVIDENCE    Operator live-submit JSON to hash and import.
   GHOSTPOOL_E10_SUITE_ROOT          Existing E1-E9/E10 suite root to receive E10 outputs and aggregate.
   GHOSTPOOL_E10_SUITE_OUT           Strict aggregate output path.
@@ -30,7 +31,8 @@ Optional environment:
 Options:
   --preflight-only                  Check environment, Reth DB canonical-header access, witness RPC,
                                       and live-submit evidence contract, then exit.
-  --rpc-timeout <sec>               curl timeout for the witness RPC probe. Default: 2.
+  --rpc-timeout <sec>               curl timeout for the witness RPC probe.
+                                      Default: 2, or GHOSTPOOL_E10_RPC_TIMEOUT when set.
   -h, --help                        Show this help.
 
 The script does not fabricate E10 live-submit evidence. If
@@ -45,7 +47,7 @@ USAGE
 }
 
 preflight_only=0
-rpc_timeout=2
+rpc_timeout="${GHOSTPOOL_E10_RPC_TIMEOUT:-2}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --help|-h)

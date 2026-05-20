@@ -249,6 +249,26 @@ else
     "one or more E10 preflight scripts do not call measure signing-scalar --check"
 fi
 
+if grep -Fq 'GHOSTPOOL_E10_RPC_TIMEOUT' "scripts/final_paper_suite.sh" \
+  && grep -q 'e10_env_probe.sh.*--rpc-timeout' "scripts/final_paper_suite.sh" \
+  && grep -q 'readiness_args=.*--rpc-timeout' "scripts/final_paper_suite.sh" \
+  && grep -q 'e10_operator_run.sh .*--rpc-timeout' "scripts/final_paper_suite.sh" \
+  && grep -Fq 'rpc_timeout="${GHOSTPOOL_E10_RPC_TIMEOUT:-2}"' "scripts/e10_env_probe.sh" \
+  && grep -Fq 'rpc_timeout="${GHOSTPOOL_E10_RPC_TIMEOUT:-2}"' "scripts/e10_readiness_report.sh" \
+  && grep -Fq 'rpc_timeout="${GHOSTPOOL_E10_RPC_TIMEOUT:-2}"' "scripts/e10_operator_run.sh"; then
+  add_check "e10_rpc_timeout_launcher_gate" \
+    "E10 RPC probe timeout must be controlled from the final launcher and propagated to every readiness/preflight path." \
+    "scripts/final_paper_suite.sh" \
+    "pass" \
+    "final_paper_suite exposes GHOSTPOOL_E10_RPC_TIMEOUT/--rpc-timeout and passes it to env probe, readiness, and operator preflight/run"
+else
+  add_check "e10_rpc_timeout_launcher_gate" \
+    "E10 RPC probe timeout must be controlled from the final launcher and propagated to every readiness/preflight path." \
+    "scripts/final_paper_suite.sh" \
+    "fail" \
+    "top-level E10 RPC timeout control is not visibly propagated through all launcher-managed readiness paths"
+fi
+
 if grep -q 'capture end block must be a confirmed-nullifier Reth event' "crates/harness/src/main.rs" \
   && grep -q 'capture end block must be a confirmed-nullifier Reth event' "crates/harness/src/artifact.rs"; then
   add_check "e10_live_submit_confirmed_capture_end_gate" \
@@ -366,21 +386,26 @@ if [[ -x "${handoff_pack}" && -x "${handoff_commands}" && -f "${handoff_inputs}"
   grep -q 'eth_getProof' "${handoff_readme}" || handoff_rpc_gate_misses=$((handoff_rpc_gate_misses + 1))
   grep -q 'eth_getProof' "${handoff_env}" || handoff_rpc_gate_misses=$((handoff_rpc_gate_misses + 1))
   grep -q 'eth_getProof' "${handoff_commands}" || handoff_rpc_gate_misses=$((handoff_rpc_gate_misses + 1))
+  handoff_rpc_timeout_misses=0
+  grep -q 'GHOSTPOOL_E10_RPC_TIMEOUT' "${handoff_env}" || handoff_rpc_timeout_misses=$((handoff_rpc_timeout_misses + 1))
+  grep -q -- '--rpc-timeout' "${handoff_commands}" || handoff_rpc_timeout_misses=$((handoff_rpc_timeout_misses + 1))
+  grep -q 'GHOSTPOOL_E10_RPC_TIMEOUT' "${handoff_checklist}" || handoff_rpc_timeout_misses=$((handoff_rpc_timeout_misses + 1))
+  grep -q 'GHOSTPOOL_E10_RPC_TIMEOUT' "${handoff_readme}" || handoff_rpc_timeout_misses=$((handoff_rpc_timeout_misses + 1))
   handoff_scalar_helper_misses=0
   grep -q 'measure signing-scalar' "${handoff_env}" || handoff_scalar_helper_misses=$((handoff_scalar_helper_misses + 1))
   grep -q 'measure signing-scalar' "${handoff_readme}" || handoff_scalar_helper_misses=$((handoff_scalar_helper_misses + 1))
-  if [[ "${handoff_required_count}" == "10" && "${handoff_missing_templates}" == "0" && "${handoff_reth_gate_misses}" == "0" && "${handoff_rpc_gate_misses}" == "0" && "${handoff_scalar_helper_misses}" == "0" ]]; then
+  if [[ "${handoff_required_count}" == "10" && "${handoff_missing_templates}" == "0" && "${handoff_reth_gate_misses}" == "0" && "${handoff_rpc_gate_misses}" == "0" && "${handoff_rpc_timeout_misses}" == "0" && "${handoff_scalar_helper_misses}" == "0" ]]; then
     add_check "e10_operator_handoff_bundle" \
       "The concrete suite root must carry operator input templates and claim-boundary guidance." \
       "${handoff_inputs}" \
       "pass" \
-      "handoff bundle contains ${handoff_required_count} required input templates, a claim-boundary checklist, the Reth canonical DB-open readiness gate, the exact eth_getProof RPC readiness gate, and the disposable scalar generation command"
+      "handoff bundle contains ${handoff_required_count} required input templates, a claim-boundary checklist, the Reth canonical DB-open readiness gate, the exact eth_getProof RPC readiness gate, RPC timeout control, and the disposable scalar generation command"
   else
     add_check "e10_operator_handoff_bundle" \
       "The concrete suite root must carry operator input templates and claim-boundary guidance." \
       "${handoff_inputs}" \
       "fail" \
-      "unexpected handoff template state: required_inputs=${handoff_required_count}, missing_templates=${handoff_missing_templates}, missing_reth_gate_mentions=${handoff_reth_gate_misses}, missing_rpc_gate_mentions=${handoff_rpc_gate_misses}, missing_scalar_helper_mentions=${handoff_scalar_helper_misses}"
+      "unexpected handoff template state: required_inputs=${handoff_required_count}, missing_templates=${handoff_missing_templates}, missing_reth_gate_mentions=${handoff_reth_gate_misses}, missing_rpc_gate_mentions=${handoff_rpc_gate_misses}, missing_rpc_timeout_mentions=${handoff_rpc_timeout_misses}, missing_scalar_helper_mentions=${handoff_scalar_helper_misses}"
   fi
 else
   add_check "e10_operator_handoff_bundle" \

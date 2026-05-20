@@ -26,6 +26,9 @@ Options:
                                   Default: <suite-root>/aggregate-strict-final.
   --figures-out <dir>            Rendered figure output directory.
                                   Default: <aggregate-out>/paper-figures.
+  --rpc-timeout <sec>            curl timeout for witness RPC readiness and
+                                  operator preflight probes. Default: 2, or
+                                  GHOSTPOOL_E10_RPC_TIMEOUT when set.
   --no-figures                   Skip figure rendering after final aggregation.
                                   The completion audit still runs and will
                                   block final completion on missing figures.
@@ -71,6 +74,7 @@ preflight_only=0
 allow_missing_live_submit=0
 prepare_only=0
 render_figures=1
+rpc_timeout="${GHOSTPOOL_E10_RPC_TIMEOUT:-2}"
 
 require_value() {
   local option="$1"
@@ -139,6 +143,11 @@ while [[ $# -gt 0 ]]; do
       figures_out="$2"
       shift 2
       ;;
+    --rpc-timeout)
+      require_value "$1" "${2:-}"
+      rpc_timeout="$2"
+      shift 2
+      ;;
     --no-figures)
       render_figures=0
       shift
@@ -173,6 +182,11 @@ fi
 
 if [[ "${preflight_only}" -eq 1 && "${prepare_only}" -eq 1 ]]; then
   echo "--preflight-only and --prepare-only are mutually exclusive" >&2
+  exit 2
+fi
+
+if [[ ! "${rpc_timeout}" =~ ^[0-9]+$ || "${rpc_timeout}" == "0" ]]; then
+  echo "--rpc-timeout must be a positive integer: ${rpc_timeout}" >&2
   exit 2
 fi
 
@@ -215,12 +229,12 @@ operator_dir="${suite_root}/operator"
 mkdir -p "${operator_dir}"
 
 env_probe_out="${operator_dir}/e10-environment-probe-final.json"
-if ! scripts/e10_env_probe.sh --suite-root "${suite_root}" --out "${env_probe_out}"; then
+if ! scripts/e10_env_probe.sh --suite-root "${suite_root}" --out "${env_probe_out}" --rpc-timeout "${rpc_timeout}"; then
   echo "E10 environment probe is blocked; readiness gate will report required fixes."
 fi
 
 readiness_out="${operator_dir}/e10-readiness-report-final.json"
-readiness_args=(--suite-root "${suite_root}" --out "${readiness_out}")
+readiness_args=(--suite-root "${suite_root}" --out "${readiness_out}" --rpc-timeout "${rpc_timeout}")
 if [[ "${allow_missing_live_submit}" -eq 1 || "${prepare_only}" -eq 1 ]]; then
   readiness_args+=(--allow-missing-live-submit)
 fi
@@ -232,10 +246,10 @@ if [[ "${preflight_only}" -eq 1 ]]; then
   if [[ "${allow_missing_live_submit}" -eq 1 && ( -z "${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE:-}" || ! -r "${GHOSTPOOL_LIVE_SUBMIT_EVIDENCE}" ) ]]; then
     GHOSTPOOL_LIVE_SUBMIT_EVIDENCE="" \
       GHOSTPOOL_E10_SUITE_ROOT="${suite_root}" \
-      scripts/e10_operator_run.sh --preflight-only
+      scripts/e10_operator_run.sh --preflight-only --rpc-timeout "${rpc_timeout}"
   else
     GHOSTPOOL_E10_SUITE_ROOT="${suite_root}" \
-      scripts/e10_operator_run.sh --preflight-only
+      scripts/e10_operator_run.sh --preflight-only --rpc-timeout "${rpc_timeout}"
   fi
   echo "final suite preflight report: ${readiness_out}"
   exit 0
@@ -248,12 +262,12 @@ if [[ "${prepare_only}" -eq 1 ]]; then
   GHOSTPOOL_E10_ROOT="${suite_root}" \
     GHOSTPOOL_E10_SUITE_ROOT="" \
     GHOSTPOOL_LIVE_SUBMIT_EVIDENCE="" \
-    scripts/e10_operator_run.sh --preflight-only
+    scripts/e10_operator_run.sh --preflight-only --rpc-timeout "${rpc_timeout}"
   echo "running E10 header/SP1 prepare path without final aggregation..."
   GHOSTPOOL_E10_ROOT="${suite_root}" \
     GHOSTPOOL_E10_SUITE_ROOT="" \
     GHOSTPOOL_LIVE_SUBMIT_EVIDENCE="" \
-    scripts/e10_operator_run.sh
+    scripts/e10_operator_run.sh --rpc-timeout "${rpc_timeout}"
   echo "E10 prepare-only outputs written under: ${suite_root}"
   echo "Final aggregation is intentionally skipped until live-submit evidence exists."
   exit 0
@@ -270,12 +284,12 @@ fi
 echo "running E10 operator preflight..."
 GHOSTPOOL_E10_SUITE_ROOT="${suite_root}" \
   GHOSTPOOL_E10_SUITE_OUT="${aggregate_out}" \
-  scripts/e10_operator_run.sh --preflight-only
+  scripts/e10_operator_run.sh --preflight-only --rpc-timeout "${rpc_timeout}"
 
 echo "running complete E10 workflow and final strict aggregate..."
 GHOSTPOOL_E10_SUITE_ROOT="${suite_root}" \
   GHOSTPOOL_E10_SUITE_OUT="${aggregate_out}" \
-  scripts/e10_operator_run.sh
+  scripts/e10_operator_run.sh --rpc-timeout "${rpc_timeout}"
 
 if [[ "${render_figures}" -eq 1 ]]; then
   python3 scripts/render_paper_figures.py "${aggregate_out}" --out "${figures_out}"

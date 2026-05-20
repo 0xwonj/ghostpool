@@ -18,7 +18,7 @@ Options:
                                   is absent. Useful before the operator has
                                   produced the live-submit JSON.
   --rpc-timeout <sec>             curl timeout for the witness RPC probe.
-                                  Default: 2.
+                                  Default: 2, or GHOSTPOOL_E10_RPC_TIMEOUT when set.
   -h, --help                      Show this help.
 
 The report does not fabricate evidence. It only checks local readiness for the
@@ -38,7 +38,7 @@ USAGE
 suite_root="${GHOSTPOOL_E10_SUITE_ROOT:-}"
 out=""
 allow_missing_live_submit=0
-rpc_timeout=2
+rpc_timeout="${GHOSTPOOL_E10_RPC_TIMEOUT:-2}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
