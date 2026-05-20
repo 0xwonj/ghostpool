@@ -210,6 +210,22 @@ else
     "confirmed capture-end validation is not visible in both the operator input preflight and normalized artifact validation"
 fi
 
+if grep -q 'validate_reth_live_submit_evidence_as_bundle' "crates/harness/src/main.rs" \
+  && grep -q 'write_artifact_bundle(tmp.path(), &manifest, &summary, &records)' "crates/harness/src/main.rs" \
+  && grep -q 'no matching selected candidate' "crates/harness/src/main.rs"; then
+  add_check "e10_live_submit_semantic_preflight_gate" \
+    "E10 operator preflight must run normalized bundle semantics before long Reth/SP1 work." \
+    "crates/harness/src/main.rs" \
+    "pass" \
+    "reth-live-submit evidence check builds a temporary normalized bundle and rejects cross-file semantic drift"
+else
+  add_check "e10_live_submit_semantic_preflight_gate" \
+    "E10 operator preflight must run normalized bundle semantics before long Reth/SP1 work." \
+    "crates/harness/src/main.rs" \
+    "fail" \
+    "reth-live-submit evidence check does not visibly run normalized bundle validation or test semantic drift rejection"
+fi
+
 if [[ -d "${suite_root}/runs" ]]; then
   run_count="$(find "${suite_root}/runs" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
   add_check "suite_root" \

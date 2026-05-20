@@ -6060,6 +6060,7 @@ fn measure_reth_live_submit_evidence_check(
     let records: LifecycleRecords = evidence.records.clone().into();
     let evidence_records_hash =
         reth_live_submit_evidence_records_hash(&evidence.users, &evidence.steps, &records);
+    validate_reth_live_submit_evidence_as_bundle(&evidence, &args.input, evidence_records_hash)?;
     let source_hash_status = if evidence.source.evidence_records_hash == evidence_records_hash {
         "matched"
     } else {
@@ -6081,6 +6082,177 @@ fn measure_reth_live_submit_evidence_check(
         source_hash_status
     );
     Ok(())
+}
+
+#[cfg(feature = "reth")]
+fn validate_reth_live_submit_evidence_as_bundle(
+    evidence: &RethLiveSubmitEvidenceInput,
+    evidence_path: &Path,
+    evidence_records_hash: B256,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let domain = ghostpool_primitives::DomainBinding::new(evidence.source.chain_id);
+    let fallback_prover = InsecureNativeProver::for_domain(&domain)?;
+    let workload = evidence.workload.clone().unwrap_or_else(|| {
+        format!(
+            "reth-live:operator-submit-include-confirm:{}",
+            evidence_path.display()
+        )
+    });
+    let mut source = evidence.source.clone();
+    source.evidence_records_hash = evidence_records_hash;
+    let tx_source = source.tx_source.clone();
+    let mut records: LifecycleRecords = evidence.records.clone().into();
+    records.live_submission_source = Some(source);
+    let proof_backend_kind = records
+        .witnesses
+        .first()
+        .map(|witness| witness.prover_report.backend_kind.clone())
+        .unwrap_or_else(|| fallback_prover.manifest().backend_kind.clone());
+    let proof_mode = records
+        .witnesses
+        .first()
+        .map(|witness| witness.prover_report.proof_mode.clone())
+        .unwrap_or_else(|| fallback_prover.manifest().proof_mode.clone());
+    let proof_manifest_hash = records
+        .witnesses
+        .first()
+        .map(|witness| witness.prover_report.manifest_hash)
+        .unwrap_or_else(|| fallback_prover.manifest().manifest_hash());
+    let proof_backend =
+        reth_live_submit_preflight_proof_backend_label(&proof_backend_kind, &proof_mode);
+    let proof_mode_label = reth_live_submit_preflight_proof_mode_label(&proof_mode);
+    let run = HarnessRunDescriptor {
+        run_id: "reth-live-submit-evidence-check".into(),
+        scenario: "reth-live-submit".into(),
+        profile: "evidence".into(),
+        artifact_mode: "full".into(),
+        workload: workload.clone(),
+        stream_config: None,
+        chain_backend: "reth".into(),
+        chain_backend_kind: ChainBackendKind::Reth,
+        backend_capabilities: BackendCapabilities {
+            chain_events: true,
+            exact_block_witnesses: true,
+            live_submission_transport: true,
+            local_projection_appender: false,
+            confirmed_nullifier_events: true,
+        },
+        event_source: "reth-live".into(),
+        tx_source,
+        prover_mode: proof_mode_label.into(),
+        verifier_mode: proof_mode_label.into(),
+        proof_backend,
+        calibration_model: None,
+        calibration_source: None,
+        proof_corpus_hash: None,
+        proof_corpus_manifest_hash: None,
+        proof_corpus_size: None,
+        proof_corpus_sampling: None,
+        proof_corpus_binding: None,
+        opening_source: "none".into(),
+        confirmation_source: "reth-live-submit".into(),
+        chain_id: domain.chain_id,
+        protocol_version: domain.version,
+        admission_domain_id: domain.admission_domain_id,
+        proof_manifest_hash,
+        proof_backend_kind,
+        proof_mode,
+        commitment_suite_id: fallback_prover.manifest().commitment_suite_id.clone(),
+        nullifier_h2c_suite_id: fallback_prover.manifest().nullifier_h2c_suite_id.clone(),
+        encryption_binding_suite_id: fallback_prover
+            .manifest()
+            .encryption_binding_suite_id
+            .clone(),
+        users: evidence.users.clone(),
+    };
+    let mut manifest = HarnessManifest::from_descriptor(
+        vec![
+            "ghostpool-harness".into(),
+            "measure".into(),
+            "reth-live-submit-evidence-check".into(),
+            "--input".into(),
+            evidence_path.display().to_string(),
+        ],
+        run,
+        &records,
+    );
+    // This temporary bundle validates operator evidence semantics only. The real
+    // import and final suite still record concrete checkout provenance.
+    manifest.dirty_worktree = false;
+    if manifest.code_revision == "unknown" {
+        manifest.code_revision = "reth-live-submit-evidence-check".into();
+    }
+    let summary = HarnessSummary {
+        runs: 1,
+        successful_runs: 1,
+        reports: vec![ScenarioReport {
+            scenario: "reth-live-submit".into(),
+            workload,
+            status: "completed".into(),
+            steps: evidence.steps.clone(),
+        }],
+    };
+    let tmp = tempfile::tempdir()?;
+    write_artifact_bundle(tmp.path(), &manifest, &summary, &records)?;
+    ensure_passing_validation(tmp.path(), "reth-live submit evidence preflight")?;
+    Ok(())
+}
+
+#[cfg(feature = "reth")]
+fn reth_live_submit_preflight_proof_backend_label(
+    backend_kind: &ghostpool_proof_types::ProofBackendKind,
+    proof_mode: &ghostpool_proof_types::ProofMode,
+) -> String {
+    match (backend_kind, proof_mode) {
+        (
+            ghostpool_proof_types::ProofBackendKind::Sp1,
+            ghostpool_proof_types::ProofMode::Sp1Compressed,
+        ) => "sp1-compressed".into(),
+        (
+            ghostpool_proof_types::ProofBackendKind::Sp1,
+            ghostpool_proof_types::ProofMode::Sp1Core,
+        ) => "sp1-core".into(),
+        (
+            ghostpool_proof_types::ProofBackendKind::Sp1,
+            ghostpool_proof_types::ProofMode::Sp1Groth16,
+        ) => "sp1-groth16".into(),
+        (
+            ghostpool_proof_types::ProofBackendKind::Sp1,
+            ghostpool_proof_types::ProofMode::Sp1Plonk,
+        ) => "sp1-plonk".into(),
+        (
+            ghostpool_proof_types::ProofBackendKind::Risc0,
+            ghostpool_proof_types::ProofMode::Risc0Composite,
+        ) => "risc0-composite".into(),
+        (
+            ghostpool_proof_types::ProofBackendKind::Risc0,
+            ghostpool_proof_types::ProofMode::Risc0Succinct,
+        ) => "risc0-succinct".into(),
+        (
+            ghostpool_proof_types::ProofBackendKind::Risc0,
+            ghostpool_proof_types::ProofMode::Risc0Groth16,
+        ) => "risc0-groth16".into(),
+        (
+            ghostpool_proof_types::ProofBackendKind::Risc0,
+            ghostpool_proof_types::ProofMode::Risc0DevFake,
+        ) => "risc0-dev-fake".into(),
+        (ghostpool_proof_types::ProofBackendKind::Native, _) => "native-reference".into(),
+        (ghostpool_proof_types::ProofBackendKind::Fixture, _)
+        | (_, ghostpool_proof_types::ProofMode::Fixture) => "insecure-native".into(),
+        _ => "custom".into(),
+    }
+}
+
+#[cfg(feature = "reth")]
+fn reth_live_submit_preflight_proof_mode_label(
+    proof_mode: &ghostpool_proof_types::ProofMode,
+) -> &'static str {
+    match proof_mode {
+        ghostpool_proof_types::ProofMode::Fixture
+        | ghostpool_proof_types::ProofMode::NativeReference
+        | ghostpool_proof_types::ProofMode::Risc0DevFake => "fixture",
+        _ => "real",
+    }
 }
 
 #[cfg(feature = "reth")]
@@ -10752,6 +10924,8 @@ mod tests {
                 Some(B256::repeat_byte(0x77)),
                 Some(ghostpool_primitives::TxCommit::from_raw(tx_commit)),
             );
+        let confirmation_artifact_hash = confirmed_artifact.artifact_hash();
+        let signed_tx_hash = keccak256([0x01]);
         let anchor = serde_json::json!({
             "block_number": 1,
             "block_hash": block_hash,
@@ -10794,34 +10968,37 @@ mod tests {
             },
             "warnings": []
         });
+        let tx_record = serde_json::json!({
+            "privacy_class": "restricted-diagnostic",
+            "stage": "prepared",
+            "status": "ok",
+            "user_label": "operator-user-0",
+            "tx_source": "operator-sidecar",
+            "sender": "0x1111111111111111111111111111111111111111",
+            "nonce": 0,
+            "signed_tx_len": 1,
+            "nullifier": nullifier,
+            "tx_commit": tx_commit,
+            "anchor": anchor,
+            "payload_commitment": payload_commitment,
+            "ciphertext_commitment": ciphertext_commitment,
+            "ciphertext_hash": ciphertext_hash,
+            "ciphertext_len": 1,
+            "encryption_label": "test-encryption",
+            "encryption_randomness": "deterministic-local-fixed-rng"
+        });
+        let mut submitted_tx_record = tx_record.clone();
+        submitted_tx_record["stage"] = serde_json::json!("submitted");
         evidence["records"] = serde_json::json!({
             "events": [
                 serde_json::to_value(reth_live_event_record(
                     1,
                     block_hash,
-                    vec![confirmed_artifact],
+                    vec![confirmed_artifact.clone()],
                 ))
                 .unwrap()
             ],
-            "txs": [{
-                "privacy_class": "restricted-diagnostic",
-                "stage": "prepared",
-                "status": "ok",
-                "user_label": "operator-user-0",
-                "tx_source": "operator-sidecar",
-                "sender": "0x1111111111111111111111111111111111111111",
-                "nonce": 0,
-                "signed_tx_len": 1,
-                "nullifier": nullifier,
-                "tx_commit": tx_commit,
-                "anchor": anchor,
-                "payload_commitment": payload_commitment,
-                "ciphertext_commitment": ciphertext_commitment,
-                "ciphertext_hash": ciphertext_hash,
-                "ciphertext_len": 1,
-                "encryption_label": "test-encryption",
-                "encryption_randomness": "deterministic-local-fixed-rng"
-            }],
+            "txs": [tx_record, submitted_tx_record],
             "witnesses": [{
                 "privacy_class": "restricted-diagnostic",
                 "user_label": "operator-user-0",
@@ -10838,7 +11015,7 @@ mod tests {
                 "anchor": anchor,
                 "signed_tx": "0x01",
                 "signed_tx_len": 1,
-                "signed_tx_hash": B256::repeat_byte(0x76),
+                "signed_tx_hash": signed_tx_hash,
                 "account_proof": {
                     "account_rlp": null,
                     "proof_nodes": []
@@ -10851,7 +11028,7 @@ mod tests {
                 "source": "reth-live-submit",
                 "confirmation_block_number": 1,
                 "confirmation_block_hash": block_hash,
-                "confirmed_artifacts": [],
+                "confirmed_artifacts": [serde_json::to_value(confirmed_artifact).unwrap()],
                 "candidate_count_before": 1,
                 "candidate_count_after": 1,
                 "pool_size_before": 1,
@@ -10881,7 +11058,7 @@ mod tests {
                 "tx_commit": tx_commit,
                 "ciphertext_commitment": ciphertext_commitment,
                 "inclusion_policy": "reth-live-submit",
-                "confirmation_artifact_hash": B256::repeat_byte(0x77)
+                "confirmation_artifact_hash": confirmation_artifact_hash
             }]
         });
         evidence
@@ -11239,6 +11416,20 @@ mod tests {
             allow_hash_patch: true,
         })
         .unwrap();
+
+        let mut semantic_drift = evidence.clone();
+        semantic_drift["records"]["inclusions"][0]["tx_commit"] =
+            serde_json::json!(B256::repeat_byte(0x99));
+        write_json(&input, &semantic_drift).unwrap();
+        let err = measure_reth_live_submit_evidence_check(RethLiveSubmitEvidenceCheckArgs {
+            input: input.clone(),
+            chain_id: 31337,
+            tx_source: Some("operator-sidecar".into()),
+            allow_hash_patch: true,
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("no matching selected candidate"));
 
         let mut out_of_order = evidence.clone();
         out_of_order["steps"][0]["started_at_unix_ms"] = serde_json::json!(10);
