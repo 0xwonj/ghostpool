@@ -628,21 +628,26 @@ that must stay outside final paper claims until the matching evidence exists.
   probe report for the expected tool/environment/search fields and redacted
   signing-scalar status instead of treating the probe script alone as evidence.
   `scripts/e10_operator_handoff.sh` writes the concrete
-  operator bundle for a suite root: `env.template`, shell-safe ordered
-  commands, the live-submit packaging command, `required-inputs.json`, operator
-  templates, README, claim-boundary checklist, and a machine-readable handoff
-  manifest. Its generated pack script reports missing operator files with their
-  matching templates and rejects placeholder-bearing copied templates before
-  packaging evidence. The generated README, env template, command script, and
-  claim checklist explicitly require the Reth canonical DB-open readiness gate,
-  and both completion audits check that the generated handoff has not regressed
-  to a marker-only `mdbx.dat` instruction. A
+  operator bundle for a suite root: `env.template`, an idempotent `commands.sh`
+  driver, the live-submit packaging command, the provenance-hashing command,
+  `required-inputs.json`, operator templates, README, claim-boundary checklist,
+  and a machine-readable handoff manifest. The generated driver records the
+  environment probe without stopping on the expected pre-live-submit blocked
+  status, runs prepare-only when patched live-submit evidence is absent, and
+  runs the final strict aggregate, figure rendering, and completion audit after
+  patched live-submit evidence exists. Its generated pack script reports
+  missing operator files with their matching templates and rejects
+  placeholder-bearing copied templates before packaging evidence. The generated
+  README, env template, command script, and claim checklist explicitly require
+  the Reth canonical DB-open readiness gate, and both completion audits check
+  that the generated handoff has not regressed to a marker-only `mdbx.dat`
+  instruction or ambiguous prepare/final sequencing. A
   machine-readable companion gate,
   `scripts/e10_readiness_report.sh`, writes an E10 readiness JSON report for a
   supplied suite root and exits nonzero when final E10 admission is blocked. The
   report keeps already-satisfied suite checks separate from missing external
   operator inputs. Against
-  `target/eval/final-suite-ready-e10-9891326-20260521`, it currently passes the
+  `target/eval/final-suite-official-e3-s1000-890914d-20260521`, it currently passes the
   suite root, assembly manifest, operator wrapper, pre-E10 aggregate, and
   fail-closed aggregate checks, then blocks because the local shell lacks the
   real Reth MDBX database directory containing `mdbx.dat`, witness RPC, signing
@@ -825,13 +830,15 @@ that must stay outside final paper claims until the matching evidence exists.
   and E10 is absent. A standalone refreshed E5 strict package at
   `target/eval/e5-combined-refresh-85fb5a7-20260521/aggregate-strict` reports
   E5 `present-paper-usable`. `scripts/assemble_final_suite.sh` now materializes
-  a final-suite-ready root by skipping the stale E5 runs and injecting the
-  refreshed E5 package; the verified root at
-  `target/eval/final-suite-ready-e10-9891326-20260521/aggregate-strict-pre-e10`
+  a final-suite-ready root by skipping stale base E3/E5 runs and injecting the
+  refreshed E3 real SP1 verifier replay sweep plus the refreshed E5 package;
+  the verified root at
+  `target/eval/final-suite-official-e3-s1000-890914d-20260521/aggregate-strict-pre-e10`
   reports 9/10, with E1 through E9 `present-paper-usable` and E10 missing. The
   fail-closed diagnostic at
-  `target/eval/final-suite-ready-e10-9891326-20260521/aggregate-strict-require-complete-missing-e10`
-  exits nonzero and writes the same E10-only blocker package. The
+  `target/eval/final-suite-official-e3-s1000-890914d-20260521/aggregate-strict-require-complete-missing-e10-abs`
+  exits nonzero and writes the same E10-only blocker package with absolute
+  input/output provenance. The
   top-level `preset suite` command now plans the full suite and final aggregate
   command, but it still
   only produces a runnable plan; paper-ready completeness requires executing or
@@ -842,11 +849,18 @@ that must stay outside final paper claims until the matching evidence exists.
   operator-produced Reth-backed E10 live-submission bundle is supplied alongside
   the local/evidence bundles; the current `reth-live-prepare` path is
   exact-witness prepare-only evidence, not live-submission evidence.
+  `scripts/verify_harness_structure.sh --suite-root
+  target/eval/final-suite-official-e3-s1000-890914d-20260521` is the current
+  focused harness milestone gate. It verifies required test names before
+  filtered tests, shell syntax, whitespace, temporary E10 handoff regeneration
+  from the checked-in generator, E10 provenance-helper redaction, diagnostic
+  pre-E10 figure rendering, incomplete-suite figure rejection, the full-goal
+  audit blocker set, and the harness-structure audit.
 
 ## Current Verification Commands
 
 ```text
-cargo fmt --check
+cargo fmt --all -- --check
 cargo check -p ghostpool-harness
 cargo test -p ghostpool-harness
 cargo check -p ghostpool-harness --features sp1
@@ -934,6 +948,7 @@ GHOSTPOOL_SP1_ELF=target/sp1/ghostpool-sp1-leaf \
 GHOSTPOOL_LIVE_SUBMIT_EVIDENCE=target/eval/<suite-root>/operator/<live-submit>.json \
 scripts/final_paper_suite.sh --suite-root target/eval/<suite-root>
 scripts/audit_paper_goal_completion.sh --suite-root target/eval/<suite-root>
+scripts/verify_harness_structure.sh --suite-root target/eval/final-suite-official-e3-s1000-890914d-20260521
 ```
 
 ## Claim Discipline
