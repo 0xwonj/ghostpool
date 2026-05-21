@@ -97,6 +97,21 @@ json_escape() {
   printf '%s' "${value}"
 }
 
+canonical_existing_dir() {
+  local path="$1"
+  (cd "${path}" && pwd -P)
+}
+
+canonical_output_path() {
+  local path="$1"
+  local dir
+  local base
+  dir="$(dirname "${path}")"
+  base="$(basename "${path}")"
+  mkdir -p "${dir}"
+  printf '%s/%s\n' "$(canonical_existing_dir "${dir}")" "${base}"
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --suite-root)
@@ -235,6 +250,7 @@ if [[ ! -d "${suite_root}/runs" ]]; then
   exit 2
 fi
 
+suite_root="$(canonical_existing_dir "${suite_root}")"
 operator_dir="${suite_root}/operator"
 mkdir -p "${operator_dir}"
 
@@ -286,10 +302,12 @@ fi
 if [[ -z "${aggregate_out}" ]]; then
   aggregate_out="${suite_root}/aggregate-strict-final"
 fi
+aggregate_out="$(canonical_output_path "${aggregate_out}")"
 
 if [[ -z "${figures_out}" ]]; then
   figures_out="${aggregate_out}/paper-figures"
 fi
+figures_out="$(canonical_output_path "${figures_out}")"
 
 echo "running E10 operator preflight..."
 GHOSTPOOL_E10_SUITE_ROOT="${suite_root}" \
