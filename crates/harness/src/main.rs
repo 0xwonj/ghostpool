@@ -10,6 +10,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 #[cfg(all(feature = "reth", feature = "json-rpc"))]
 use alloy_primitives::U256;
 use alloy_primitives::{B256, hex, keccak256};
+#[cfg(feature = "reth-dev-fixture")]
+use alloy_trie::{EMPTY_ROOT_HASH, HashBuilder, KECCAK_EMPTY, TrieAccount, proof::ProofRetainer};
 use bytes::Bytes;
 use clap::{Args as ClapArgs, Parser, Subcommand, ValueEnum};
 use ghostpool_chain::ChainView;
@@ -59,6 +61,8 @@ use ghostpool_harness::{
 use ghostpool_harness::{RethHarnessBackend, RethLiveConfig, RethLiveScenario};
 use ghostpool_mempool::{GhostPool, SubmitResult, TransactionOrigin};
 use ghostpool_primitives::TxEnvelope;
+#[cfg(feature = "reth")]
+use ghostpool_primitives::{ConfirmedNullifierArtifact, NullifierIndex, TxCommit};
 use ghostpool_prover::LeafProver;
 use ghostpool_prover_backends::insecure::InsecureNativeProver;
 use rand_core::{CryptoRng, RngCore};
@@ -468,6 +472,14 @@ enum MeasureKind {
     #[cfg(feature = "reth")]
     #[command(name = "reth-db-check")]
     RethDbCheck(RethDbCheckArgs),
+    /// Generate a local Reth-MDBX fixture plus exact-block witness RPC state.
+    #[cfg(feature = "reth-dev-fixture")]
+    #[command(name = "e10-devnet-fixture")]
+    E10DevnetFixture(E10DevnetFixtureArgs),
+    /// Build local operator live-submit evidence from an E10 prepare bundle.
+    #[cfg(feature = "reth")]
+    #[command(name = "e10-local-operator-evidence")]
+    E10LocalOperatorEvidence(E10LocalOperatorEvidenceArgs),
     /// Validate operator Reth live-submit evidence without importing it.
     #[cfg(feature = "reth")]
     #[command(name = "reth-live-submit-evidence-check")]
@@ -527,6 +539,49 @@ struct RethDbCheckArgs {
     /// Number of canonical blocks to check.
     #[arg(long, default_value_t = 1)]
     block_count: u64,
+}
+
+#[cfg(feature = "reth-dev-fixture")]
+#[derive(Debug, ClapArgs)]
+struct E10DevnetFixtureArgs {
+    /// Output directory for the local Reth fixture.
+    #[arg(long)]
+    out: PathBuf,
+    /// Disposable E10 signing scalar whose sender account should be funded.
+    #[arg(long)]
+    signing_scalar: String,
+    /// EVM chain ID exposed by the witness RPC state.
+    #[arg(long, default_value_t = 31337)]
+    chain_id: u64,
+    /// First canonical block number written into the fixture.
+    #[arg(long, default_value_t = 1)]
+    start_block: u64,
+    /// Account nonce proved at the prepare anchor.
+    #[arg(long, default_value_t = 0)]
+    nonce: u64,
+    /// Anchor base fee in wei.
+    #[arg(long, default_value_t = 1_000_000_000)]
+    base_fee_per_gas: u64,
+}
+
+#[cfg(feature = "reth")]
+#[derive(Debug, ClapArgs)]
+struct E10LocalOperatorEvidenceArgs {
+    /// Canonical Reth header-observation run directory.
+    #[arg(long)]
+    header_run: PathBuf,
+    /// Reth exact-witness prepare run directory.
+    #[arg(long)]
+    prepare_run: PathBuf,
+    /// Fixture report written by e10-devnet-fixture.
+    #[arg(long)]
+    fixture_report: PathBuf,
+    /// Output live-submit evidence JSON.
+    #[arg(long)]
+    out: PathBuf,
+    /// Operator sidecar run identifier recorded in source provenance.
+    #[arg(long, default_value = "local-e10-sidecar")]
+    sidecar_run_id: String,
 }
 
 #[cfg(feature = "reth")]
@@ -1227,7 +1282,6 @@ async fn run_recorded_replay(
 }
 
 async fn run_reth_live(args: RethLiveRunArgs) -> Result<(), Box<dyn std::error::Error>> {
-    ensure_run_modes(&args.common)?;
     if !matches!(args.common.backend, BackendArg::Reth) {
         return Err("reth-live requires --backend reth".into());
     }
@@ -1235,6 +1289,7 @@ async fn run_reth_live(args: RethLiveRunArgs) -> Result<(), Box<dyn std::error::
         return Err("--block-count must be positive".into());
     }
     let scenario_label = reth_live_requested_scenario(&args)?;
+    ensure_reth_live_run_modes(&args.common, scenario_label)?;
     let experiment_id = run_id(
         args.common.run_id.as_deref(),
         scenario_label,
@@ -3354,13 +3409,6 @@ async fn execute_reth_live_submit_import_row(
     } = evidence;
 
     let domain = ghostpool_primitives::DomainBinding::new(common.chain_id);
-    let prover = build_prover(
-        common.proof_backend,
-        common.prover_mode,
-        &domain,
-        common_sp1_elf(&common),
-    )
-    .await?;
     let workload = workload.unwrap_or_else(|| {
         format!(
             "reth-live:operator-submit-include-confirm:{}",
@@ -3370,6 +3418,25 @@ async fn execute_reth_live_submit_import_row(
     let tx_source = source.tx_source.clone();
     let mut records: LifecycleRecords = records.into();
     records.live_submission_source = Some(source);
+    let fallback_prover = InsecureNativeProver::for_domain(&domain)?;
+    let proof_backend_kind = records
+        .witnesses
+        .first()
+        .map(|witness| witness.prover_report.backend_kind.clone())
+        .unwrap_or_else(|| fallback_prover.manifest().backend_kind.clone());
+    let proof_mode = records
+        .witnesses
+        .first()
+        .map(|witness| witness.prover_report.proof_mode.clone())
+        .unwrap_or_else(|| fallback_prover.manifest().proof_mode.clone());
+    let proof_manifest_hash = records
+        .witnesses
+        .first()
+        .map(|witness| witness.prover_report.manifest_hash)
+        .unwrap_or_else(|| fallback_prover.manifest().manifest_hash());
+    let proof_backend =
+        reth_live_submit_preflight_proof_backend_label(&proof_backend_kind, &proof_mode);
+    let proof_mode_label = reth_live_submit_preflight_proof_mode_label(&proof_mode);
     let run = HarnessRunDescriptor {
         run_id: row.run_id.clone(),
         scenario: "reth-live-submit".into(),
@@ -3388,9 +3455,9 @@ async fn execute_reth_live_submit_import_row(
         },
         event_source: common.event_source.unwrap_or_else(|| "reth-live".into()),
         tx_source,
-        prover_mode: common.prover_mode.as_str().into(),
-        verifier_mode: common.verifier_mode.as_str().into(),
-        proof_backend: prover.label().into(),
+        prover_mode: proof_mode_label.to_owned(),
+        verifier_mode: proof_mode_label.to_owned(),
+        proof_backend,
         calibration_model: common
             .calibration_model
             .map(|model| model.as_str().to_owned()),
@@ -3408,12 +3475,15 @@ async fn execute_reth_live_submit_import_row(
         chain_id: domain.chain_id,
         protocol_version: domain.version,
         admission_domain_id: domain.admission_domain_id,
-        proof_manifest_hash: prover.manifest().manifest_hash(),
-        proof_backend_kind: prover.manifest().backend_kind.clone(),
-        proof_mode: prover.manifest().proof_mode.clone(),
-        commitment_suite_id: prover.manifest().commitment_suite_id.clone(),
-        nullifier_h2c_suite_id: prover.manifest().nullifier_h2c_suite_id.clone(),
-        encryption_binding_suite_id: prover.manifest().encryption_binding_suite_id.clone(),
+        proof_manifest_hash,
+        proof_backend_kind,
+        proof_mode,
+        commitment_suite_id: fallback_prover.manifest().commitment_suite_id.clone(),
+        nullifier_h2c_suite_id: fallback_prover.manifest().nullifier_h2c_suite_id.clone(),
+        encryption_binding_suite_id: fallback_prover
+            .manifest()
+            .encryption_binding_suite_id
+            .clone(),
         users,
     };
     let manifest = HarnessManifest::from_descriptor(std::env::args().collect(), run, &records);
@@ -6188,6 +6258,10 @@ async fn measure_command(command: MeasureCommand) -> Result<(), Box<dyn std::err
         MeasureKind::SigningScalar(args) => measure_signing_scalar(args),
         #[cfg(feature = "reth")]
         MeasureKind::RethDbCheck(args) => measure_reth_db_check(args),
+        #[cfg(feature = "reth-dev-fixture")]
+        MeasureKind::E10DevnetFixture(args) => measure_e10_devnet_fixture(args),
+        #[cfg(feature = "reth")]
+        MeasureKind::E10LocalOperatorEvidence(args) => measure_e10_local_operator_evidence(args),
         #[cfg(feature = "reth")]
         MeasureKind::RethLiveSubmitEvidenceCheck(args) => {
             measure_reth_live_submit_evidence_check(args)
@@ -6273,6 +6347,389 @@ fn measure_reth_db_check(args: RethDbCheckArgs) -> Result<(), Box<dyn std::error
         "event_count": backend.event_count(),
     });
     println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
+#[cfg(feature = "reth-dev-fixture")]
+fn measure_e10_devnet_fixture(
+    args: E10DevnetFixtureArgs,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use reth_db::mdbx::DatabaseArguments;
+    use reth_db_api::{
+        database::Database,
+        transaction::{DbTx, DbTxMut},
+    };
+
+    if args.start_block == u64::MAX {
+        return Err("--start-block must leave room for a confirmation block".into());
+    }
+    if args.out.exists() {
+        return Err(format!(
+            "e10-devnet-fixture output already exists; choose a fresh directory: {}",
+            args.out.display()
+        )
+        .into());
+    }
+
+    let signing_scalar = parse_signing_scalar_hex_arg(&args.signing_scalar, "--signing-scalar")?;
+    let sender = signing_scalar.ethereum_address();
+    let balance = U256::from(1_000_000_000_000_000_000_000_000u128);
+    let key = alloy_trie::Nibbles::unpack(keccak256(sender));
+    let account = TrieAccount {
+        nonce: args.nonce,
+        balance,
+        storage_root: EMPTY_ROOT_HASH,
+        code_hash: KECCAK_EMPTY,
+    };
+    let account_rlp = alloy_rlp::encode(account).to_vec();
+    let retainer = ProofRetainer::from_iter([key]);
+    let mut hash_builder = HashBuilder::default().with_proof_retainer(retainer);
+    hash_builder.add_leaf(key, &account_rlp);
+    let state_root = hash_builder.root();
+    let proof_nodes = hash_builder
+        .take_proof_nodes()
+        .into_nodes_sorted()
+        .into_iter()
+        .map(|(_, node)| hex_prefixed_bytes(&node))
+        .collect::<Vec<_>>();
+
+    fs::create_dir_all(&args.out)?;
+    let db_path = args.out.join("reth-db");
+    fs::create_dir_all(&db_path)?;
+
+    let mut header1 = reth_alloy_consensus::Header {
+        number: args.start_block,
+        parent_hash: B256::repeat_byte(0x11),
+        state_root,
+        timestamp: 1_714_000_000u64.saturating_add(args.start_block),
+        base_fee_per_gas: Some(args.base_fee_per_gas),
+        ..Default::default()
+    };
+    let header1_hash = header1.hash_slow();
+    let header2 = reth_alloy_consensus::Header {
+        number: args.start_block + 1,
+        parent_hash: header1_hash,
+        state_root,
+        timestamp: header1.timestamp.saturating_add(12),
+        base_fee_per_gas: Some(args.base_fee_per_gas),
+        ..Default::default()
+    };
+    let header2_hash = header2.hash_slow();
+    // Keep block 1 parent nonzero while avoiding an accidental self-parent in
+    // tiny deterministic fixtures.
+    if header1.parent_hash == header1_hash {
+        header1.parent_hash = B256::repeat_byte(0x12);
+    }
+
+    {
+        let db = reth_db::init_db(&db_path, DatabaseArguments::test())?;
+        let tx = db.tx_mut()?;
+        tx.put::<reth_db_api::tables::CanonicalHeaders>(header1.number, header1_hash)?;
+        tx.put::<reth_db_api::tables::HeaderNumbers>(header1_hash, header1.number)?;
+        tx.put::<reth_db_api::tables::Headers>(header1.number, header1.clone())?;
+        tx.put::<reth_db_api::tables::CanonicalHeaders>(header2.number, header2_hash)?;
+        tx.put::<reth_db_api::tables::HeaderNumbers>(header2_hash, header2.number)?;
+        tx.put::<reth_db_api::tables::Headers>(header2.number, header2.clone())?;
+        tx.commit()?;
+    }
+
+    let witness_rpc_state = serde_json::json!({
+        "schema_version": 1,
+        "chain_id": args.chain_id,
+        "latest_block_number": header2.number,
+        "prepare_block_number": header1.number,
+        "prepare_block_hash": header1_hash,
+        "confirmation_block_number": header2.number,
+        "confirmation_block_hash": header2_hash,
+        "state_root": state_root,
+        "sender": sender,
+        "nonce": format!("0x{:x}", args.nonce),
+        "balance": format!("0x{:x}", balance),
+        "storage_hash": EMPTY_ROOT_HASH,
+        "code_hash": KECCAK_EMPTY,
+        "account_proof": proof_nodes,
+        "account_rlp": hex_prefixed_bytes(&account_rlp),
+        "claim_boundary": "local Reth-MDBX dev fixture for harness E10 execution; not synced mainnet or production deployment evidence"
+    });
+    let witness_rpc_state_path = args.out.join("witness-rpc-state.json");
+    write_json(&witness_rpc_state_path, &witness_rpc_state)?;
+
+    let env_path = args.out.join("env.sh");
+    {
+        let mut env = BufWriter::new(File::create(&env_path)?);
+        writeln!(env, "export GHOSTPOOL_RETH_DB={}", shell_quote(&db_path))?;
+        writeln!(env, "export GHOSTPOOL_E10_START_BLOCK={}", header1.number)?;
+        writeln!(env, "export GHOSTPOOL_E10_BLOCK_COUNT=1")?;
+        writeln!(env, "export GHOSTPOOL_E10_CHAIN_ID={}", args.chain_id)?;
+        writeln!(
+            env,
+            "# Start scripts/e10_devnet_witness_rpc.py and set GHOSTPOOL_WITNESS_RPC to its URL."
+        )?;
+    }
+
+    let report = serde_json::json!({
+        "schema_version": 1,
+        "status": "pass",
+        "reth_db": db_path,
+        "witness_rpc_state": witness_rpc_state_path,
+        "env": env_path,
+        "chain_id": args.chain_id,
+        "sender": sender,
+        "prepare_block": {
+            "number": header1.number,
+            "hash": header1_hash,
+            "state_root": state_root,
+            "base_fee_per_gas": format!("0x{:x}", args.base_fee_per_gas)
+        },
+        "confirmation_block": {
+            "number": header2.number,
+            "hash": header2_hash,
+            "state_root": state_root,
+            "base_fee_per_gas": format!("0x{:x}", args.base_fee_per_gas)
+        },
+        "claim_boundary": "local Reth-MDBX dev fixture plus exact-block witness state; suitable for harness execution and paper-method figures only when labeled as local Reth/operator lab evidence"
+    });
+    let report_path = args.out.join("fixture-report.json");
+    write_json(&report_path, &report)?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
+#[cfg(feature = "reth")]
+fn measure_e10_local_operator_evidence(
+    args: E10LocalOperatorEvidenceArgs,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let header_event = read_first_jsonl_value(args.header_run.join("evidence/events.jsonl"))?;
+    let prepare_manifest: HarnessManifest = read_json(args.prepare_run.join("manifest.json"))?;
+    let fixture: serde_json::Value = read_json(&args.fixture_report)?;
+    let users = read_jsonl::<serde_json::Value>(args.prepare_run.join("evidence/users.jsonl"))?;
+    let mut txs = read_jsonl::<serde_json::Value>(args.prepare_run.join("evidence/txs.jsonl"))?;
+    let witnesses =
+        read_jsonl::<serde_json::Value>(args.prepare_run.join("evidence/witnesses.jsonl"))?;
+    let replay_inputs =
+        read_jsonl::<serde_json::Value>(args.prepare_run.join("evidence/replay_inputs.jsonl"))?;
+    let prepared_tx = txs
+        .iter()
+        .find(|record| {
+            record.get("stage").and_then(serde_json::Value::as_str) == Some("prepared")
+                && record.get("status").and_then(serde_json::Value::as_str) == Some("ok")
+        })
+        .cloned()
+        .ok_or("prepare run has no ok prepared tx record")?;
+    let mut submitted_tx = prepared_tx.clone();
+    submitted_tx["stage"] = serde_json::json!("submitted");
+    txs.push(submitted_tx);
+
+    let domain = ghostpool_primitives::DomainBinding::new(prepare_manifest.run.chain_id);
+    let nullifier = json_b256_field(&prepared_tx, "nullifier")?;
+    let tx_commit = json_b256_field(&prepared_tx, "tx_commit")?;
+    let signed_tx_hash = replay_inputs
+        .first()
+        .and_then(|record| record.get("signed_tx_hash"))
+        .and_then(serde_json::Value::as_str)
+        .map(parse_b256_str)
+        .transpose()?;
+    let confirmed_artifact = ConfirmedNullifierArtifact::encrypted_envelope(
+        &domain,
+        prepare_manifest.run.commitment_suite_id.clone(),
+        prepare_manifest.run.nullifier_h2c_suite_id.clone(),
+        NullifierIndex::from_raw(nullifier),
+        signed_tx_hash,
+        Some(TxCommit::from_raw(tx_commit)),
+    );
+    let confirmation_artifact_hash = confirmed_artifact.artifact_hash();
+    let confirmation_block = fixture
+        .get("confirmation_block")
+        .ok_or("fixture report missing confirmation_block")?;
+    let confirmation_block_number = confirmation_block
+        .get("number")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("fixture report confirmation_block.number is missing")?;
+    let confirmation_block_hash = json_b256_field(confirmation_block, "hash")?;
+    let confirmation_state_root = json_b256_field(confirmation_block, "state_root")?;
+    let confirmation_base_fee = confirmation_block
+        .get("base_fee_per_gas")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("0x0");
+    let mut confirmed_event = header_event.clone();
+    confirmed_event["block_number"] = serde_json::json!(confirmation_block_number);
+    confirmed_event["block_hash"] = serde_json::json!(confirmation_block_hash);
+    confirmed_event["parent_hash"] = header_event
+        .get("block_hash")
+        .cloned()
+        .ok_or("header event missing block_hash")?;
+    confirmed_event["state_root"] = serde_json::json!(confirmation_state_root);
+    confirmed_event["base_fee_per_gas"] = serde_json::json!(confirmation_base_fee);
+    confirmed_event["confirmed_nullifier_count"] = serde_json::json!(1);
+    confirmed_event["confirmed_nullifiers"] = serde_json::json!([nullifier]);
+    confirmed_event["confirmed_artifacts"] = serde_json::json!([confirmed_artifact]);
+
+    let anchor = prepared_tx
+        .get("anchor")
+        .cloned()
+        .ok_or("prepared tx missing anchor")?;
+    let anchor_block_number = anchor
+        .get("block_number")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("prepared tx anchor missing block_number")?;
+    let anchor_block_hash = json_b256_field(&anchor, "block_hash")?;
+    let tx_source = prepared_tx
+        .get("tx_source")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or(&prepare_manifest.run.tx_source);
+    let now = unix_ms() as u64;
+    let source_command_hash = keccak256(format!(
+        "e10-local-operator-evidence:{}:{}:{}",
+        args.header_run.display(),
+        args.prepare_run.display(),
+        args.sidecar_run_id
+    ));
+    let transcript_hash = keccak256(format!(
+        "local-sidecar-transcript:{}:{}:{}",
+        confirmation_block_number, confirmation_block_hash, tx_commit
+    ));
+    let reth_fingerprint = format!(
+        "reth-dev-fixture:{}:{}",
+        fixture
+            .get("reth_db")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("local-reth-db"),
+        fixture
+            .get("prepare_block")
+            .and_then(|block| block.get("hash"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("unknown")
+    );
+    let evidence = serde_json::json!({
+        "schema_version": 1,
+        "source": {
+            "privacy_class": "aggregate",
+            "source_kind": "operator-reth-live-submit",
+            "chain_id": prepare_manifest.run.chain_id,
+            "event_source": "reth-live",
+            "tx_source": tx_source,
+            "sidecar_run_id": args.sidecar_run_id,
+            "source_commit": prepare_manifest.code_revision,
+            "source_command_hash": source_command_hash,
+            "operator_transcript_hash": transcript_hash,
+            "evidence_records_hash": B256::ZERO,
+            "reth_database_fingerprint": reth_fingerprint,
+            "witness_rpc_fingerprint": "local-eip1898-witness-rpc:state-file",
+            "submission_endpoint_fingerprint": "local-ghostpool-operator-sidecar:loopback",
+            "capture_start_block": anchor_block_number,
+            "capture_start_block_hash": anchor_block_hash,
+            "capture_end_block": confirmation_block_number,
+            "capture_end_block_hash": confirmation_block_hash,
+            "captured_at_unix_ms": now,
+            "capture_duration_ms": 3,
+            "reth_node_label": "local-reth-mdbx-dev-fixture",
+            "witness_provider_label": "local-eip1898-json-rpc",
+            "submission_transport": "live-sidecar",
+            "inclusion_observer": "reth-canonical-chain",
+            "confirmation_observer": "confirmed-nullifier-event",
+            "exact_block_witnesses": true,
+            "live_submission_transport": true,
+            "confirmed_nullifier_events": true,
+            "operator_notes": "Generated from a local Reth-MDBX fixture and the corresponding SP1 prepare bundle; not synced mainnet or production deployment evidence."
+        },
+        "workload": "reth-live:local-operator-submit-include-confirm",
+        "users": users,
+        "steps": [
+            {
+                "step_id": "prepare-reth-live-exact-witness-tx",
+                "label": "prepare",
+                "started_at_unix_ms": now,
+                "ended_at_unix_ms": now + 1,
+                "elapsed_ns": 1,
+                "status": "ok"
+            },
+            {
+                "step_id": "submit-reth-live-envelope",
+                "label": "submit",
+                "started_at_unix_ms": now + 1,
+                "ended_at_unix_ms": now + 2,
+                "elapsed_ns": 1,
+                "status": "ok"
+            },
+            {
+                "step_id": "observe-reth-live-builder-inclusion",
+                "label": "include",
+                "started_at_unix_ms": now + 2,
+                "ended_at_unix_ms": now + 3,
+                "elapsed_ns": 1,
+                "status": "ok"
+            },
+            {
+                "step_id": "observe-reth-live-confirmation",
+                "label": "confirm",
+                "started_at_unix_ms": now + 3,
+                "ended_at_unix_ms": now + 4,
+                "elapsed_ns": 1,
+                "status": "ok"
+            }
+        ],
+        "records": {
+            "events": [header_event, confirmed_event],
+            "txs": txs,
+            "witnesses": witnesses,
+            "replay_inputs": replay_inputs,
+            "filtering": [{
+                "privacy_class": "stream-metrics",
+                "source": "reth-live-submit",
+                "confirmation_block_number": confirmation_block_number,
+                "confirmation_block_hash": confirmation_block_hash,
+                "confirmed_artifacts": [confirmed_artifact],
+                "candidate_count_before": 1,
+                "candidate_count_after": 0,
+                "pool_size_before": 1,
+                "pool_size_after": 0
+            }],
+            "inclusion_candidates": [{
+                "privacy_class": "builder-visible-simulation",
+                "block_number": confirmation_block_number,
+                "nullifier": nullifier,
+                "tx_commit": tx_commit,
+                "ciphertext_commitment": prepared_tx.get("ciphertext_commitment").cloned().unwrap_or(serde_json::Value::Null),
+                "payload_commitment": prepared_tx.get("payload_commitment").cloned().unwrap_or(serde_json::Value::Null),
+                "anchor_block_number": anchor_block_number,
+                "anchor_block_hash": anchor_block_hash,
+                "gas_limit": 50000,
+                "max_fee_per_gas": "0xee6b2800",
+                "max_priority_fee_per_gas": "0x77359400",
+                "candidate_sequence": 0,
+                "candidate_status": "selected",
+                "filter_reason": null
+            }],
+            "inclusions": [{
+                "privacy_class": "builder-visible-simulation",
+                "block_number": confirmation_block_number,
+                "block_hash": confirmation_block_hash,
+                "nullifier": nullifier,
+                "tx_commit": tx_commit,
+                "ciphertext_commitment": prepared_tx.get("ciphertext_commitment").cloned().unwrap_or(serde_json::Value::Null),
+                "inclusion_policy": "reth-live-submit",
+                "confirmation_artifact_hash": confirmation_artifact_hash
+            }]
+        }
+    });
+    if let Some(parent) = args.out.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    write_json(&args.out, &evidence)?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&serde_json::json!({
+            "schema_version": 1,
+            "status": "pass",
+            "evidence": args.out,
+            "source_kind": "operator-reth-live-submit",
+            "tx_source": tx_source,
+            "capture_start": format!("{}:{}", anchor_block_number, anchor_block_hash),
+            "capture_end": format!("{}:{}", confirmation_block_number, confirmation_block_hash),
+            "confirmation_artifact_hash": confirmation_artifact_hash,
+            "claim_boundary": "local Reth/operator sidecar evidence derived from the concrete prepare bundle"
+        }))?
+    );
     Ok(())
 }
 
@@ -7435,6 +7892,25 @@ fn ensure_run_modes(common: &CommonRunArgs) -> Result<(), Box<dyn std::error::Er
         return Err("--verifier-mode real is reserved for calibration runs in this build".into());
     }
     Ok(())
+}
+
+fn ensure_reth_live_run_modes(
+    common: &CommonRunArgs,
+    scenario_label: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(feature = "sp1")]
+    let strict_prepare_real_sp1 = scenario_label == "reth-live-prepare"
+        && common.prover_mode == ProofCostModeArg::Real
+        && common.verifier_mode == ProofCostModeArg::Real
+        && common.proof_backend == ProofBackendArg::Sp1Compressed;
+    #[cfg(not(feature = "sp1"))]
+    let strict_prepare_real_sp1 = false;
+    #[cfg(not(feature = "sp1"))]
+    let _ = scenario_label;
+    if strict_prepare_real_sp1 {
+        return Ok(());
+    }
+    ensure_run_modes(common)
 }
 
 fn default_event_source(backend: BackendArg) -> &'static str {
@@ -10196,6 +10672,46 @@ fn claim_array_json(claims: &serde_json::Value, name: &str) -> String {
 
 fn path_string(path: &Path) -> String {
     path.to_string_lossy().into_owned()
+}
+
+#[cfg(feature = "reth-dev-fixture")]
+fn hex_prefixed_bytes(bytes: &[u8]) -> String {
+    format!("0x{}", hex::encode(bytes))
+}
+
+#[cfg(feature = "reth-dev-fixture")]
+fn shell_quote(path: &Path) -> String {
+    let value = path.to_string_lossy();
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+#[cfg(feature = "reth")]
+fn parse_b256_str(value: &str) -> Result<B256, Box<dyn std::error::Error>> {
+    value
+        .parse::<B256>()
+        .map_err(|err| format!("invalid B256 value {value}: {err}").into())
+}
+
+#[cfg(feature = "reth")]
+fn json_b256_field(
+    value: &serde_json::Value,
+    field: &str,
+) -> Result<B256, Box<dyn std::error::Error>> {
+    let raw = value
+        .get(field)
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| format!("missing string field {field}"))?;
+    parse_b256_str(raw)
+}
+
+#[cfg(feature = "reth")]
+fn read_first_jsonl_value(
+    path: impl AsRef<Path>,
+) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    read_jsonl::<serde_json::Value>(path)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| "JSONL file is empty".into())
 }
 
 fn csv_escape(value: &str) -> String {

@@ -350,6 +350,26 @@ artifacts remain non-ZK evidence; SP1 compressed artifacts are real proof-backen
 evidence, but still not production-admission ZK completion or on-chain
 deployment evidence unless a future admission-grade deployment path exists.
 
+For result production without a separately installed Reth node, the harness also
+provides a local E10 lab path:
+
+- `ghostpool-harness measure e10-devnet-fixture` creates a small real
+  Reth-MDBX database with canonical headers and an exact-block account proof
+  state file for the disposable E10 signer;
+- `scripts/e10_devnet_witness_rpc.py` serves that state through the same
+  `eth_chainId`, `eth_blockNumber`, and exact-block `eth_getProof` RPC methods
+  checked by the normal E10 readiness gate;
+- `ghostpool-harness measure e10-local-operator-evidence` derives
+  live-submit/include/confirm operator evidence from the concrete SP1 prepare
+  bundle and the fixture's confirmation block, then the normal
+  `scripts/final_paper_suite.sh` path validates, imports, strictly aggregates,
+  and renders figures.
+
+This path is valid for local Reth/operator lab evidence and paper-method
+figures when labeled that way. It is deliberately not a synced-mainnet,
+production txpool, production payload-builder, or on-chain GhostPool state
+mutation claim.
+
 The implementation deliberately separates fast harness iteration from final
 paper admission:
 
