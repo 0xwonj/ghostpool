@@ -191,7 +191,11 @@ paper-evaluation flow:
   partial: it clears any predeclared future `GHOSTPOOL_LIVE_SUBMIT_EVIDENCE`
   path, may write Reth header and SP1 prepare bundles into the suite root, and
   skips live-submit import plus final aggregation until live-submit evidence is
-  available.
+  available. When readiness is blocked, the launcher still writes
+  `operator/final-paper-suite-report.json` with `run_status=blocked`,
+  `blocked_stage=e10_readiness`, the readiness report path, and the planned
+  final aggregate/figure paths, so the operator handoff and next experiment
+  session have one top-level status artifact instead of only shell output.
 - `scripts/render_paper_figures.py` is fail-closed by default: it refuses to
   render paper figures unless `paper-package.json` reports passing validation,
   paper-usable rows, all required experiments present, and all required
@@ -1130,7 +1134,11 @@ Implement and validate this package first:
     runs `scripts/e10_operator_run.sh`, writes the final strict aggregate, and
     renders figures from that aggregate. It is fail-closed: if E10 readiness or
     operator preflight fails, the script stops before E10 execution; if strict
-    aggregation fails, figure rendering is skipped. It also exposes
+    aggregation fails, figure rendering is skipped. A readiness-blocked run
+    still writes `operator/final-paper-suite-report.json` with
+    `blocked_stage=e10_readiness`, readiness status, and planned aggregate/
+    figure paths, so failed production attempts remain reproducible artifacts
+    rather than shell-only state. It also exposes
     `--rpc-timeout` as the top-level control for launcher-managed witness RPC
     probes instead of requiring operators to invoke lower-level scripts directly
     to tune slow endpoints.

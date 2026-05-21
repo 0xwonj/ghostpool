@@ -112,7 +112,53 @@ run bash -n scripts/audit_paper_goal_completion.sh
 run bash -n scripts/audit_harness_structure_completion.sh
 run bash -n scripts/e10_operator_provenance.sh
 run bash -n scripts/e10_operator_handoff.sh
+run bash -n scripts/final_paper_suite.sh
 run git diff --check
+
+final_suite_report="${suite_root}/operator/final-paper-suite-report.json"
+final_suite_blocked_output="$(mktemp)"
+tmp_files+=("${final_suite_blocked_output}")
+echo "+ env -u GHOSTPOOL_RETH_DB -u GHOSTPOOL_WITNESS_RPC -u GHOSTPOOL_E10_SIGNING_SCALAR -u GHOSTPOOL_LIVE_SUBMIT_EVIDENCE scripts/final_paper_suite.sh --suite-root ${suite_root} --preflight-only --allow-missing-live-submit --rpc-timeout 1"
+set +e
+env \
+  -u GHOSTPOOL_RETH_DB \
+  -u GHOSTPOOL_WITNESS_RPC \
+  -u GHOSTPOOL_E10_SIGNING_SCALAR \
+  -u GHOSTPOOL_LIVE_SUBMIT_EVIDENCE \
+  scripts/final_paper_suite.sh \
+    --suite-root "${suite_root}" \
+    --preflight-only \
+    --allow-missing-live-submit \
+    --rpc-timeout 1 >"${final_suite_blocked_output}" 2>&1
+final_suite_blocked_status=$?
+set -e
+if [[ "${final_suite_blocked_status}" -eq 0 ]]; then
+  echo "final suite launcher unexpectedly passed with missing E10 inputs" >&2
+  cat "${final_suite_blocked_output}" >&2
+  exit 1
+fi
+if [[ ! -s "${final_suite_report}" ]]; then
+  echo "final suite launcher did not write the blocked-readiness report: ${final_suite_report}" >&2
+  cat "${final_suite_blocked_output}" >&2
+  exit 1
+fi
+if ! jq -e '
+  (.schema_version == 2)
+  and (.run_status == "blocked")
+  and (.blocked_stage == "e10_readiness")
+  and (.readiness_status == "blocked")
+  and (.readiness_passed == false)
+  and (.completion_audit_passed == false)
+  and (.figures_rendered == false)
+  and ((.readiness_report // "") | endswith("/operator/e10-readiness-report-final.json"))
+  and ((.aggregate_out // "") | endswith("/aggregate-strict-final"))
+  and ((.figures_out // "") | endswith("/aggregate-strict-final/paper-figures"))
+' "${final_suite_report}" >/dev/null; then
+  echo "final suite blocked-readiness report is malformed: ${final_suite_report}" >&2
+  cat "${final_suite_report}" >&2
+  cat "${final_suite_blocked_output}" >&2
+  exit 1
+fi
 
 handoff_tmp="$(mktemp -d)"
 tmp_dirs+=("${handoff_tmp}")

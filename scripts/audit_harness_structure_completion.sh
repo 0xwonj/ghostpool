@@ -199,6 +199,23 @@ else
     "fail" \
     "final_paper_suite does not visibly record and enforce the completion audit after final aggregation"
 fi
+if grep -q 'write_final_suite_report "blocked" "e10_readiness"' "scripts/final_paper_suite.sh" \
+  && grep -q '"run_status"' "scripts/final_paper_suite.sh" \
+  && grep -q '"readiness_status"' "scripts/final_paper_suite.sh" \
+  && grep -q 'final_suite_blocked_status' "scripts/verify_harness_structure.sh" \
+  && grep -q 'blocked-readiness report' "scripts/verify_harness_structure.sh"; then
+  add_check "final_suite_blocked_readiness_report_gate" \
+    "The final suite launcher must leave a top-level report even when real E10 readiness is blocked." \
+    "scripts/final_paper_suite.sh" \
+    "pass" \
+    "final_paper_suite writes final-paper-suite-report.json with run_status, blocked_stage, readiness_status, and output targets when E10 readiness fails; the harness verifier exercises that path"
+else
+  add_check "final_suite_blocked_readiness_report_gate" \
+    "The final suite launcher must leave a top-level report even when real E10 readiness is blocked." \
+    "scripts/final_paper_suite.sh" \
+    "fail" \
+    "final_paper_suite or verify_harness_structure does not visibly preserve a machine-readable blocked-readiness report"
+fi
 check_file "figure_renderer" \
   "Harness must include the final figure renderer." \
   "scripts/render_paper_figures.py"

@@ -112,6 +112,81 @@ canonical_output_path() {
   printf '%s/%s\n' "$(canonical_existing_dir "${dir}")" "${base}"
 }
 
+absolute_path_without_create() {
+  local path="$1"
+  if [[ "${path}" == /* ]]; then
+    printf '%s\n' "${path}"
+  else
+    printf '%s/%s\n' "$(pwd -P)" "${path}"
+  fi
+}
+
+json_field_or_default() {
+  local path="$1"
+  local field="$2"
+  local default="$3"
+  if command -v jq >/dev/null 2>&1 && [[ -f "${path}" ]]; then
+    jq -r --arg field "${field}" --arg default "${default}" '.[$field] // $default' "${path}"
+  else
+    printf '%s\n' "${default}"
+  fi
+}
+
+write_final_suite_report() {
+  local run_status="$1"
+  local blocked_stage="$2"
+  local report_exit_status="$3"
+  local report_aggregate_out="${aggregate_out:-${suite_root}/aggregate-strict-final}"
+  local report_figures_out="${figures_out:-${report_aggregate_out}/paper-figures}"
+  local report_completion_audit="${completion_audit:-${operator_dir}/paper-goal-completion-audit.json}"
+  local report_completion_audit_status="${completion_audit_status:-not-run}"
+  local report_completion_audit_passed="${completion_audit_passed_json:-false}"
+  local report_figures_rendered="${figures_rendered_json:-false}"
+  local report_readiness_status
+  local report_readiness_passed=false
+  local completed_at
+  local completion_report
+  local completion_report_base
+  local completion_report_tmp
+
+  report_aggregate_out="$(absolute_path_without_create "${report_aggregate_out}")"
+  report_figures_out="$(absolute_path_without_create "${report_figures_out}")"
+  report_completion_audit="$(absolute_path_without_create "${report_completion_audit}")"
+  report_readiness_status="$(json_field_or_default "${readiness_out}" "status" "not-run")"
+  if [[ "${report_readiness_status}" == "ready" ]]; then
+    report_readiness_passed=true
+  fi
+
+  completed_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  completion_report="${operator_dir}/final-paper-suite-report.json"
+  completion_report_base="$(basename "${completion_report}")"
+  completion_report_tmp="$(mktemp "${operator_dir}/.${completion_report_base}.tmp.XXXXXX")"
+  {
+    printf '{\n'
+    printf '  "schema_version": 2,\n'
+    printf '  "completed_at": "%s",\n' "$(json_escape "${completed_at}")"
+    printf '  "run_status": "%s",\n' "$(json_escape "${run_status}")"
+    if [[ -n "${blocked_stage}" ]]; then
+      printf '  "blocked_stage": "%s",\n' "$(json_escape "${blocked_stage}")"
+    else
+      printf '  "blocked_stage": null,\n'
+    fi
+    printf '  "exit_status": %s,\n' "${report_exit_status}"
+    printf '  "suite_root": "%s",\n' "$(json_escape "${suite_root}")"
+    printf '  "readiness_report": "%s",\n' "$(json_escape "${readiness_out}")"
+    printf '  "readiness_status": "%s",\n' "$(json_escape "${report_readiness_status}")"
+    printf '  "readiness_passed": %s,\n' "${report_readiness_passed}"
+    printf '  "aggregate_out": "%s",\n' "$(json_escape "${report_aggregate_out}")"
+    printf '  "figures_out": "%s",\n' "$(json_escape "${report_figures_out}")"
+    printf '  "figures_rendered": %s,\n' "${report_figures_rendered}"
+    printf '  "completion_audit": "%s",\n' "$(json_escape "${report_completion_audit}")"
+    printf '  "completion_audit_status": "%s",\n' "$(json_escape "${report_completion_audit_status}")"
+    printf '  "completion_audit_passed": %s\n' "${report_completion_audit_passed}"
+    printf '}\n'
+  } >"${completion_report_tmp}"
+  mv -f "${completion_report_tmp}" "${completion_report}"
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --suite-root)
@@ -265,7 +340,23 @@ if [[ "${allow_missing_live_submit}" -eq 1 || "${prepare_only}" -eq 1 ]]; then
   readiness_args+=(--allow-missing-live-submit)
 fi
 
-scripts/e10_readiness_report.sh "${readiness_args[@]}"
+readiness_status=0
+if scripts/e10_readiness_report.sh "${readiness_args[@]}"; then
+  readiness_status=0
+else
+  readiness_status=$?
+fi
+
+if [[ "${readiness_status}" -ne 0 ]]; then
+  completion_audit="${operator_dir}/paper-goal-completion-audit.json"
+  completion_audit_status="not-run"
+  completion_audit_passed_json=false
+  figures_rendered_json=false
+  write_final_suite_report "blocked" "e10_readiness" "${readiness_status}"
+  echo "final paper suite blocked at E10 readiness: ${readiness_out}" >&2
+  echo "completion report: ${operator_dir}/final-paper-suite-report.json" >&2
+  exit "${readiness_status}"
+fi
 
 if [[ "${preflight_only}" -eq 1 ]]; then
   echo "running E10 operator preflight..."
@@ -345,38 +436,22 @@ if [[ "${audit_status}" -ne 0 ]]; then
   echo "final paper suite audit did not pass: ${completion_audit_status}" >&2
 fi
 
-completed_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-completion_report="${operator_dir}/final-paper-suite-report.json"
 if [[ "${render_figures}" -eq 1 ]]; then
   figures_rendered_json=true
 else
   figures_rendered_json=false
 fi
-completion_report_base="$(basename "${completion_report}")"
-completion_report_tmp="$(mktemp "${operator_dir}/.${completion_report_base}.tmp.XXXXXX")"
-trap 'rm -f "${completion_report_tmp}"' EXIT
-{
-  printf '{\n'
-  printf '  "schema_version": 1,\n'
-  printf '  "completed_at": "%s",\n' "$(json_escape "${completed_at}")"
-  printf '  "suite_root": "%s",\n' "$(json_escape "${suite_root}")"
-  printf '  "readiness_report": "%s",\n' "$(json_escape "${readiness_out}")"
-  printf '  "aggregate_out": "%s",\n' "$(json_escape "${aggregate_out}")"
-  printf '  "figures_out": "%s",\n' "$(json_escape "${figures_out}")"
-  printf '  "figures_rendered": %s,\n' "${figures_rendered_json}"
-  printf '  "completion_audit": "%s",\n' "$(json_escape "${completion_audit}")"
-  printf '  "completion_audit_status": "%s",\n' "$(json_escape "${completion_audit_status}")"
-  printf '  "completion_audit_passed": %s\n' "${completion_audit_passed_json}"
-  printf '}\n'
-} >"${completion_report_tmp}"
-mv -f "${completion_report_tmp}" "${completion_report}"
-trap - EXIT
+if [[ "${audit_status}" -eq 0 ]]; then
+  write_final_suite_report "complete" "" 0
+else
+  write_final_suite_report "blocked" "completion_audit" "${audit_status}"
+fi
 
 echo "final strict aggregate: ${aggregate_out}"
 if [[ "${render_figures}" -eq 1 ]]; then
   echo "paper figures: ${figures_out}"
 fi
-echo "completion report: ${completion_report}"
+echo "completion report: ${operator_dir}/final-paper-suite-report.json"
 
 if [[ "${audit_status}" -ne 0 ]]; then
   exit "${audit_status}"
