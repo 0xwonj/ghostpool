@@ -272,10 +272,15 @@ paper-evaluation flow:
   timeout is controlled by the same `--rpc-timeout`/
   `GHOSTPOOL_E10_RPC_TIMEOUT` setting used by the final launcher.
 - `scripts/e10_operator_handoff.sh` writes a concrete operator handoff bundle
-  for a suite root: `env.template`, ordered commands, a live-submit packaging
-  command, a provenance-hashing command, `required-inputs.json`, operator
+  for a suite root: `env.template`, an idempotent `commands.sh` driver, a
+  live-submit packaging command, a provenance-hashing command,
+  `required-inputs.json`, operator
   JSON/JSONL templates, a claim-boundary checklist, README, and
   `handoff-manifest.json`. Generated commands use shell-safe quoted paths. The
+  driver records environment probe output without stopping on the expected
+  pre-live-submit blocked status, then runs prepare-only when patched
+  live-submit evidence is absent and runs the final strict aggregate, figure
+  rendering, and completion audit when that evidence is present. The
   generated pack script fails with file-by-file template guidance when operator
   inputs are absent and rejects placeholder-bearing copied templates before
   packaging evidence. The generated provenance command calls

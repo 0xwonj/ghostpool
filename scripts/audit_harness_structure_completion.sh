@@ -572,18 +572,23 @@ if [[ -x "${handoff_pack}" && -x "${handoff_provenance}" && -x "${handoff_comman
   grep -q 'source-provenance.json' "${handoff_checklist}" || handoff_provenance_misses=$((handoff_provenance_misses + 1))
   grep -q 'compute-provenance.sh' "${handoff_readme}" || handoff_provenance_misses=$((handoff_provenance_misses + 1))
   grep -q 'source_json_fields' "${handoff_readme}" || handoff_provenance_misses=$((handoff_provenance_misses + 1))
-  if [[ "${handoff_required_count}" == "10" && "${handoff_missing_templates}" == "0" && "${handoff_reth_gate_misses}" == "0" && "${handoff_rpc_gate_misses}" == "0" && "${handoff_rpc_timeout_misses}" == "0" && "${handoff_scalar_helper_misses}" == "0" && "${handoff_provenance_misses}" == "0" ]]; then
+  handoff_sequence_misses=0
+  grep -q 'live-submit evidence is ready' "${handoff_commands}" || handoff_sequence_misses=$((handoff_sequence_misses + 1))
+  grep -q 'live-submit evidence is not ready' "${handoff_commands}" || handoff_sequence_misses=$((handoff_sequence_misses + 1))
+  grep -q 'Re-run this commands.sh' "${handoff_commands}" || handoff_sequence_misses=$((handoff_sequence_misses + 1))
+  grep -q 'idempotent driver' "${handoff_readme}" || handoff_sequence_misses=$((handoff_sequence_misses + 1))
+  if [[ "${handoff_required_count}" == "10" && "${handoff_missing_templates}" == "0" && "${handoff_reth_gate_misses}" == "0" && "${handoff_rpc_gate_misses}" == "0" && "${handoff_rpc_timeout_misses}" == "0" && "${handoff_scalar_helper_misses}" == "0" && "${handoff_provenance_misses}" == "0" && "${handoff_sequence_misses}" == "0" ]]; then
     add_check "e10_operator_handoff_bundle" \
       "E10 handoff must provide concrete operator inputs, templates, and claim-boundary guidance." \
       "${handoff_inputs}" \
       "pass" \
-      "handoff bundle contains ${handoff_required_count} required input templates, the Reth canonical DB-open readiness gate, the exact eth_getProof RPC readiness gate, RPC timeout control, the disposable scalar generation command, and provenance hashing guidance"
+      "handoff bundle contains ${handoff_required_count} required input templates, the Reth canonical DB-open readiness gate, the exact eth_getProof RPC readiness gate, RPC timeout control, the disposable scalar generation command, provenance hashing guidance, and idempotent prepare/final sequencing"
   else
     add_check "e10_operator_handoff_bundle" \
       "E10 handoff must provide concrete operator inputs, templates, and claim-boundary guidance." \
       "${handoff_inputs}" \
       "fail" \
-      "unexpected handoff state: required_inputs=${handoff_required_count}, missing_templates=${handoff_missing_templates}, missing_reth_gate_mentions=${handoff_reth_gate_misses}, missing_rpc_gate_mentions=${handoff_rpc_gate_misses}, missing_rpc_timeout_mentions=${handoff_rpc_timeout_misses}, missing_scalar_helper_mentions=${handoff_scalar_helper_misses}, missing_provenance_mentions=${handoff_provenance_misses}"
+      "unexpected handoff state: required_inputs=${handoff_required_count}, missing_templates=${handoff_missing_templates}, missing_reth_gate_mentions=${handoff_reth_gate_misses}, missing_rpc_gate_mentions=${handoff_rpc_gate_misses}, missing_rpc_timeout_mentions=${handoff_rpc_timeout_misses}, missing_scalar_helper_mentions=${handoff_scalar_helper_misses}, missing_provenance_mentions=${handoff_provenance_misses}, missing_sequence_mentions=${handoff_sequence_misses}"
   fi
 else
   add_check "e10_operator_handoff_bundle" \
