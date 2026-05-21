@@ -15,6 +15,7 @@ Required mode:
 
 Options:
   --base-root <dir>              Base E1-E9 root used with --assemble-out.
+  --e3-root <dir>                Refreshed E3 root used with --assemble-out.
   --e5-root <dir>                Refreshed E5 root used with --assemble-out.
   --physical-copy                Physically copy assembled runs instead of hardlinking.
   --preflight-only               Write the E10 readiness report and exit.
@@ -66,6 +67,7 @@ USAGE
 suite_root=""
 assemble_out=""
 base_root=""
+e3_root=""
 e5_root=""
 aggregate_out=""
 figures_out=""
@@ -110,6 +112,11 @@ while [[ $# -gt 0 ]]; do
     --base-root)
       require_value "$1" "${2:-}"
       base_root="$2"
+      shift 2
+      ;;
+    --e3-root)
+      require_value "$1" "${2:-}"
+      e3_root="$2"
       shift 2
       ;;
     --e5-root)
@@ -209,6 +216,9 @@ if [[ -n "${assemble_out}" ]]; then
   assemble_args=(--out "${assemble_out}" --aggregate)
   if [[ -n "${base_root}" ]]; then
     assemble_args+=(--base-root "${base_root}")
+  fi
+  if [[ -n "${e3_root}" ]]; then
+    assemble_args+=(--e3-root "${e3_root}")
   fi
   if [[ -n "${e5_root}" ]]; then
     assemble_args+=(--e5-root "${e5_root}")
