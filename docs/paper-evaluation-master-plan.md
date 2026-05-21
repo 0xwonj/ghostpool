@@ -132,16 +132,20 @@ paper-evaluation flow:
 
 - E1 through E4 and E6 through E9 have validation-passing, paper-usable local
   artifacts in the current clean aggregate checkpoint;
+- E3 now has a refreshed real SP1 compressed verifier replay sweep at
+  `target/eval/e3-sp1-replay-s1000-890914d-20260521`: four concurrency rows
+  (`1`, `2`, `4`, `8`), 1000 verifier invocations per row, and 100 unique
+  source proofs replayed by deterministic round-robin sampling;
 - E5 has a refreshed strict aggregate at
   `target/eval/e5-combined-refresh-85fb5a7-20260521/aggregate-strict` with 48
   validation-passing, paper-usable runs: the 36-row `modeled-queue` matrix plus
   the 12-row 1k `proof-corpus-replay` verifier-cost anchor matrix;
-- the local E1-E9 evidence plus refreshed E5 has been assembled into
-  `target/eval/final-suite-ready-e10-9891326-20260521` by
+- the local E1-E9 evidence plus refreshed E3 and E5 has been assembled into
+  `target/eval/final-suite-official-e3-s1000-890914d-20260521` by
   `scripts/assemble_final_suite.sh`; its strict pre-E10 aggregate admits E1
   through E9 and reports only E10 as missing, while the fail-closed
-  `aggregate-strict-require-complete-missing-e10` diagnostic exits nonzero with
-  the same E10-only blocker;
+  `aggregate-strict-require-complete-missing-e10-abs` diagnostic exits nonzero
+  with the same E10-only blocker and absolute input/output provenance;
 - aggregate figure bundling separates incompatible CSV headers instead of
   merging heterogeneous sources;
 - E10 suite admission already requires three distinct evidence pieces:
@@ -161,7 +165,7 @@ paper-evaluation flow:
   placeholder inputs.
 - `scripts/e10_readiness_report.sh` now provides a machine-readable final E10
   readiness gate. Against
-  `target/eval/final-suite-ready-e10-9891326-20260521`, it passes the suite
+  `target/eval/final-suite-official-e3-s1000-890914d-20260521`, it passes the suite
   root, assembly manifest, operator-wrapper, pre-E10 aggregate, and fail-closed
   aggregate checks, then exits nonzero because the current shell still lacks
   a real Reth MDBX database directory containing `mdbx.dat`, witness RPC,
@@ -199,7 +203,10 @@ paper-evaluation flow:
   namespace evidence, E9 per-transaction artifact size, and stage-latency p95,
   so these claims are not only hidden in the JSON manifest. The explicit
   `--allow-incomplete` flag is reserved for diagnostic smoke figures and is not used by
-  `scripts/final_paper_suite.sh`.
+  `scripts/final_paper_suite.sh`. The current diagnostic SVG package is
+  `target/eval/final-suite-official-e3-s1000-890914d-20260521/diagnostic-paper-figures-missing-e10`;
+  it is reviewable for E1-E9 figure shape, but its manifest records
+  `allow_incomplete=true` and `E10=missing`, so it is not final paper evidence.
 - `scripts/audit_paper_goal_completion.sh` is the machine-readable full-goal
   completion audit. It maps the objective to concrete artifacts and fails
   unless the master plan, harness-structure audit script, harness scripts,
@@ -211,8 +218,9 @@ paper-evaluation flow:
   exists and is nonempty. The final aggregate gate also verifies the package
   `input_root` and `output_root` against the audited suite root and requested
   final aggregate directory. Against the current suite root it passes the harness-structure
-  items and blocks on E10 readiness, the absent final strict aggregate, and
-  absent final figures. The final figure check rejects manifests rendered with
+  items and blocks on E10 readiness, the incomplete final strict E1-E10
+  aggregate, and final figures rendered from that complete aggregate. The final
+  figure check rejects manifests rendered with
   `--allow-incomplete` and requires the manifest's embedded suite summary to
   report `admission_mode=strict`, E10 paper usability, the canonical
   ten-experiment suite count, complete required coverage, and the named
@@ -584,7 +592,7 @@ cargo fmt --all -- --check
 cargo test -p ghostpool-harness -- --list
 cargo test -p ghostpool-harness aggregate_suite
 cargo test -p ghostpool-harness dirty_runs
-scripts/verify_harness_structure.sh --suite-root target/eval/final-suite-ready-e10-9891326-20260521
+scripts/verify_harness_structure.sh --suite-root target/eval/final-suite-official-e3-s1000-890914d-20260521
 git diff --check
 ```
 
