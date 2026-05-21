@@ -690,10 +690,10 @@ that must stay outside final paper claims until the matching evidence exists.
   strict E1-E10 admission, and figure rendering are all satisfied from the same
   audited suite root. If E10 readiness is blocked, the launcher now writes
   `operator/final-paper-suite-report.json` with `run_status=blocked`,
-  `blocked_stage=e10_readiness`, `readiness_status=blocked`, and the planned
-  final aggregate/figure paths before exiting nonzero, so a result-production
-  attempt always leaves a top-level operator artifact. It checks the final
-  package `input_root`/`output_root` and
+  `blocked_stage=e10_readiness`, `readiness_status=blocked`, failed/warning
+  readiness check IDs, and the planned final aggregate/figure paths before
+  exiting nonzero, so a result-production attempt always leaves a top-level
+  operator artifact. It checks the final package `input_root`/`output_root` and
   the figure manifest aggregate directory, so a complete-looking aggregate or
   figure bundle from another suite cannot satisfy the completion gate. The
   figure renderer itself now refuses incomplete or non-strict-admission suite

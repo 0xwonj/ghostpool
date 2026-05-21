@@ -132,6 +132,15 @@ json_field_or_default() {
   fi
 }
 
+readiness_check_ids_by_status() {
+  local status="$1"
+  if command -v jq >/dev/null 2>&1 && [[ -f "${readiness_out}" ]]; then
+    jq -c --arg status "${status}" '[.checks[]? | select(.status == $status) | .id]' "${readiness_out}"
+  else
+    printf '[]\n'
+  fi
+}
+
 write_final_suite_report() {
   local run_status="$1"
   local blocked_stage="$2"
@@ -144,6 +153,8 @@ write_final_suite_report() {
   local report_figures_rendered="${figures_rendered_json:-false}"
   local report_readiness_status
   local report_readiness_passed=false
+  local report_readiness_failed_checks
+  local report_readiness_warning_checks
   local completed_at
   local completion_report
   local completion_report_base
@@ -156,6 +167,8 @@ write_final_suite_report() {
   if [[ "${report_readiness_status}" == "ready" ]]; then
     report_readiness_passed=true
   fi
+  report_readiness_failed_checks="$(readiness_check_ids_by_status fail)"
+  report_readiness_warning_checks="$(readiness_check_ids_by_status warn)"
 
   completed_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   completion_report="${operator_dir}/final-paper-suite-report.json"
@@ -176,6 +189,8 @@ write_final_suite_report() {
     printf '  "readiness_report": "%s",\n' "$(json_escape "${readiness_out}")"
     printf '  "readiness_status": "%s",\n' "$(json_escape "${report_readiness_status}")"
     printf '  "readiness_passed": %s,\n' "${report_readiness_passed}"
+    printf '  "readiness_failed_checks": %s,\n' "${report_readiness_failed_checks}"
+    printf '  "readiness_warning_checks": %s,\n' "${report_readiness_warning_checks}"
     printf '  "aggregate_out": "%s",\n' "$(json_escape "${report_aggregate_out}")"
     printf '  "figures_out": "%s",\n' "$(json_escape "${report_figures_out}")"
     printf '  "figures_rendered": %s,\n' "${report_figures_rendered}"

@@ -204,13 +204,15 @@ fi
 if grep -q 'write_final_suite_report "blocked" "e10_readiness"' "scripts/final_paper_suite.sh" \
   && grep -q '"run_status"' "scripts/final_paper_suite.sh" \
   && grep -q '"readiness_status"' "scripts/final_paper_suite.sh" \
+  && grep -q '"readiness_failed_checks"' "scripts/final_paper_suite.sh" \
   && grep -q 'final_suite_blocked_status' "scripts/verify_harness_structure.sh" \
+  && grep -q 'GHOSTPOOL_RETH_DB' "scripts/verify_harness_structure.sh" \
   && grep -q 'blocked-readiness report' "scripts/verify_harness_structure.sh"; then
   add_check "final_suite_blocked_readiness_report_gate" \
     "The final suite launcher must leave a top-level report even when real E10 readiness is blocked." \
     "scripts/final_paper_suite.sh" \
     "pass" \
-    "final_paper_suite writes final-paper-suite-report.json with run_status, blocked_stage, readiness_status, and output targets when E10 readiness fails; the harness verifier exercises that path"
+    "final_paper_suite writes final-paper-suite-report.json with run_status, blocked_stage, readiness_status, failed/warning readiness checks, and output targets when E10 readiness fails; the harness verifier exercises that path"
 else
   add_check "final_suite_blocked_readiness_report_gate" \
     "The final suite launcher must leave a top-level report even when real E10 readiness is blocked." \
