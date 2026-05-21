@@ -10,7 +10,7 @@ Usage:
 
 Options:
   --suite-root <dir>  Final-suite-ready root to audit.
-                      Default: target/eval/final-suite-ready-e10-9891326-20260521
+                      Default: target/eval/final-suite-official-e3-s1000-890914d-20260521
   -h, --help          Show this help.
 
 This launcher verifies the harness structure only. It expects the full paper
@@ -19,7 +19,7 @@ aggregation, and paper figures exist.
 USAGE
 }
 
-suite_root="${GHOSTPOOL_HARNESS_SUITE_ROOT:-target/eval/final-suite-ready-e10-9891326-20260521}"
+suite_root="${GHOSTPOOL_HARNESS_SUITE_ROOT:-target/eval/final-suite-official-e3-s1000-890914d-20260521}"
 paper_goal_audit=""
 harness_audit=""
 
@@ -148,6 +148,28 @@ if [[ "${diagnostic_allow_incomplete}" != "true" || "${diagnostic_figure_count}"
   echo "diagnostic figure manifest is not an explicit nonempty incomplete-suite smoke render: ${diagnostic_manifest}" >&2
   exit 1
 fi
+if ! jq -e '
+  [.outputs[]? | select((has("latex_label") and has("caption") and has("claim") and has("scope")) | not)]
+  | length == 0
+' "${diagnostic_manifest}" >/dev/null; then
+  echo "diagnostic figure outputs are missing paper-facing label/caption/claim/scope metadata" >&2
+  exit 1
+fi
+for figure_index_path in \
+  "$(jq -r '.figure_index.markdown // ""' "${diagnostic_manifest}")" \
+  "$(jq -r '.figure_index.csv // ""' "${diagnostic_manifest}")"; do
+  if [[ -z "${figure_index_path}" ]]; then
+    echo "diagnostic figure manifest is missing figure-index paths" >&2
+    exit 1
+  fi
+  if [[ "${figure_index_path}" != /* ]]; then
+    figure_index_path="${diagnostic_figures}/${figure_index_path}"
+  fi
+  if [[ ! -s "${figure_index_path}" ]]; then
+    echo "diagnostic figure index is missing or empty: ${figure_index_path}" >&2
+    exit 1
+  fi
+done
 for required_figure_kind in \
   suite_coverage \
   e2_prover_latency_cdf \
@@ -193,9 +215,21 @@ if ! grep -q 'paper figures require a complete strict suite package' "${figure_f
   exit 1
 fi
 
-echo "+ bash scripts/audit_paper_goal_completion.sh --suite-root ${suite_root}"
+paper_goal_args=(--suite-root "${suite_root}")
+if [[ -d "${suite_root}/aggregate-strict-require-complete-missing-e10-abs" ]]; then
+  paper_goal_args+=(--final-aggregate "${suite_root}/aggregate-strict-require-complete-missing-e10-abs")
+elif [[ -d "${suite_root}/aggregate-strict-require-complete-missing-e10" ]]; then
+  paper_goal_args+=(--final-aggregate "${suite_root}/aggregate-strict-require-complete-missing-e10")
+fi
+if [[ -d "${suite_root}/diagnostic-paper-figures-missing-e10" ]]; then
+  paper_goal_args+=(--figures-dir "${suite_root}/diagnostic-paper-figures-missing-e10")
+else
+  paper_goal_args+=(--figures-dir "${diagnostic_figures}")
+fi
+
+echo "+ bash scripts/audit_paper_goal_completion.sh ${paper_goal_args[*]}"
 set +e
-bash scripts/audit_paper_goal_completion.sh --suite-root "${suite_root}"
+bash scripts/audit_paper_goal_completion.sh "${paper_goal_args[@]}"
 paper_goal_status=$?
 set -e
 if [[ "${paper_goal_status}" -ne 0 && "${paper_goal_status}" -ne 1 ]]; then
