@@ -1169,9 +1169,11 @@ Implement and validate this package first:
     `scripts/audit_paper_goal_completion.sh` so a successful final run leaves a
     machine-readable prompt-to-artifact completion checklist under
     `operator/paper-goal-completion-audit.json`; that checklist dereferences the
-    rendered figure manifest, verifies that the final aggregate belongs to the
-    audited suite root, and checks the listed SVG files, rather than trusting the
-    manifest alone.
+    top-level `operator/final-paper-suite-report.json`, rendered figure
+    manifest, final aggregate, and listed SVG files. It verifies that the
+    final-suite report matches the readiness report's status and failed/warning
+    readiness check IDs, that the final aggregate belongs to the audited suite
+    root, and that figure files exist, rather than trusting manifests alone.
 11. Minimal artifact-mode, verifier-mode, and calibration-model ablations.
 
 This supports the paper claim that GhostPool preserves the required

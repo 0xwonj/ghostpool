@@ -107,6 +107,15 @@ jq_available() {
   command -v jq >/dev/null 2>&1
 }
 
+canonical_dir() {
+  local path="$1"
+  if [[ -d "${path}" ]]; then
+    (cd "${path}" && pwd -P)
+  else
+    printf ''
+  fi
+}
+
 git_clean_status() {
   git status --short --untracked-files=no 2>/dev/null || true
 }
@@ -706,6 +715,52 @@ else
     "${readiness_report}" \
     "fail" \
     "readiness report is missing or jq is unavailable"
+fi
+
+final_suite_report="${suite_root}/operator/final-paper-suite-report.json"
+if [[ -f "${final_suite_report}" && -f "${readiness_report}" ]] && jq_available; then
+  report_schema="$(jq -r '.schema_version // 0' "${final_suite_report}")"
+  report_run_status="$(jq -r '.run_status // "unknown"' "${final_suite_report}")"
+  report_blocked_stage="$(jq -r '(.blocked_stage // "none") | tostring' "${final_suite_report}")"
+  report_readiness_status="$(jq -r '.readiness_status // "unknown"' "${final_suite_report}")"
+  report_readiness_report="$(jq -r '.readiness_report // ""' "${final_suite_report}")"
+  report_suite_root_raw="$(jq -r '.suite_root // ""' "${final_suite_report}")"
+  report_suite_root="$(canonical_dir "${report_suite_root_raw}")"
+  expected_suite_root="$(canonical_dir "${suite_root}")"
+  expected_readiness_report="$(cd "$(dirname "${readiness_report}")" && pwd -P)/$(basename "${readiness_report}")"
+  report_failed_checks="$(jq -r '(.readiness_failed_checks // []) | sort | join(",")' "${final_suite_report}")"
+  report_warning_checks="$(jq -r '(.readiness_warning_checks // []) | sort | join(",")' "${final_suite_report}")"
+  readiness_status_for_report="$(jq -r '.status // "unknown"' "${readiness_report}")"
+  readiness_failed_checks="$(jq -r '[.checks[] | select(.status=="fail") | .id] | sort | join(",")' "${readiness_report}")"
+  readiness_warning_checks="$(jq -r '[.checks[] | select(.status=="warn") | .id] | sort | join(",")' "${readiness_report}")"
+  report_completion_passed="$(jq -r '.completion_audit_passed // false | tostring' "${final_suite_report}")"
+  report_figures_rendered="$(jq -r '.figures_rendered // false | tostring' "${final_suite_report}")"
+  if [[ "${report_schema}" -ge 2 \
+    && "${report_suite_root}" == "${expected_suite_root}" \
+    && "${report_readiness_report}" == "${expected_readiness_report}" \
+    && "${report_readiness_status}" == "${readiness_status_for_report}" \
+    && "${report_failed_checks}" == "${readiness_failed_checks}" \
+    && "${report_warning_checks}" == "${readiness_warning_checks}" \
+    && ( ( "${readiness_status_for_report}" == "ready" && "${report_blocked_stage}" != "e10_readiness" ) \
+      || ( "${readiness_status_for_report}" != "ready" && "${report_run_status}" == "blocked" && "${report_blocked_stage}" == "e10_readiness" && "${report_completion_passed}" == "false" && "${report_figures_rendered}" == "false" ) ) ]]; then
+    add_check "final_suite_report_artifact" \
+      "The suite root must carry a top-level final-suite report matching the current E10 readiness boundary." \
+      "${final_suite_report}" \
+      "pass" \
+      "final-suite report matches readiness status=${readiness_status_for_report}, failed_checks=${report_failed_checks:-none}, warning_checks=${report_warning_checks:-none}"
+  else
+    add_check "final_suite_report_artifact" \
+      "The suite root must carry a top-level final-suite report matching the current E10 readiness boundary." \
+      "${final_suite_report}" \
+      "fail" \
+      "report mismatch: schema=${report_schema}, run_status=${report_run_status}, blocked_stage=${report_blocked_stage}, report_readiness_status=${report_readiness_status}, actual_readiness_status=${readiness_status_for_report}, report_failed=${report_failed_checks:-none}, actual_failed=${readiness_failed_checks:-none}, report_warnings=${report_warning_checks:-none}, actual_warnings=${readiness_warning_checks:-none}, report_suite_root=${report_suite_root_raw:-missing}, expected_suite_root=${expected_suite_root:-missing}, report_readiness_report=${report_readiness_report:-missing}, expected_readiness_report=${expected_readiness_report:-missing}, completion_audit_passed=${report_completion_passed}, figures_rendered=${report_figures_rendered}"
+  fi
+else
+  add_check "final_suite_report_artifact" \
+    "The suite root must carry a top-level final-suite report matching the current E10 readiness boundary." \
+    "${final_suite_report}" \
+    "fail" \
+    "final-suite report, readiness report, or jq is missing"
 fi
 
 if [[ -f "${paper_goal_audit}" ]] && jq_available; then
