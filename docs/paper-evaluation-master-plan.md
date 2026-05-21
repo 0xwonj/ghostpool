@@ -281,8 +281,8 @@ paper-evaluation flow:
   timeout is controlled by the same `--rpc-timeout`/
   `GHOSTPOOL_E10_RPC_TIMEOUT` setting used by the final launcher.
 - `scripts/e10_operator_handoff.sh` writes a concrete operator handoff bundle
-  for a suite root: `env.template`, an idempotent `commands.sh` driver, a
-  live-submit packaging command, a provenance-hashing command,
+  for a suite root: `env.template`, `make-disposable-scalar.sh`, an idempotent
+  `commands.sh` driver, a live-submit packaging command, a provenance-hashing command,
   `required-inputs.json`, operator
   JSON/JSONL templates, a claim-boundary checklist, README, and
   `handoff-manifest.json`. Generated commands use shell-safe quoted paths. The
@@ -298,13 +298,16 @@ paper-evaluation flow:
   produce `source-provenance.json` fields to copy into `source.json`; it does
   not contact endpoints or create evidence. The bundle is metadata only and
   explicitly says that E10 claims still require real operator evidence, strict
-  final aggregation, and a complete audit. The handoff also includes the checked
-  scalar-generation command
-  `cargo run -q -p ghostpool-harness -- measure signing-scalar --output env` so
-  the disposable E10 prepare key is generated through the same scalar parser the
-  harness uses for Reth prepare. Readiness, environment probing, and operator
-  preflight validate supplied scalar values through that parser as nonzero
-  secp256k1 scalars, not only as 32-byte hex strings. The handoff also exposes
+  final aggregation, and a complete audit. The generated scalar helper writes
+  one reusable disposable scalar env file under the suite operator `secrets/`
+  directory plus address-only public metadata, and `env.template`/`commands.sh`
+  source that file when present. This keeps the prepare-only and final E10 runs
+  on the same transaction lineage without committing signing material. The
+  helper uses the checked scalar-generation command
+  `cargo run -q -p ghostpool-harness -- measure signing-scalar --output json`,
+  and readiness, environment probing, and operator preflight validate supplied
+  scalar values through that parser as nonzero secp256k1 scalars, not only as
+  32-byte hex strings. The handoff also exposes
   the exact-block `eth_getProof` witness-RPC readiness gate in the environment
   template, command sequence, README, and claim-boundary checklist, and exposes
   the shared `GHOSTPOOL_E10_RPC_TIMEOUT` control so operators can tune slow
@@ -1153,13 +1156,16 @@ Implement and validate this package first:
     discovery and missing environment variables reproducible.
     `scripts/e10_operator_handoff.sh` is the concrete suite-root handoff for
     the operator: it writes the exact environment template, command sequence,
-    required-input manifest, operator input templates, claim-boundary checklist,
-    shell-safe command strings, pack-time missing-input diagnostics, and
-    placeholder rejection needed to produce Reth header, SP1 prepare,
-    live-submit packaging, final aggregate, and completion-audit artifacts. The
-    handoff text mirrors the active readiness gate that requires exact-block
-    `eth_getProof`, not just a reachable witness URL, and carries the same
-    `GHOSTPOOL_E10_RPC_TIMEOUT` setting through the generated command sequence.
+    reusable disposable-scalar secret helper, required-input manifest, operator
+    input templates, claim-boundary checklist, shell-safe command strings,
+    pack-time missing-input diagnostics, and placeholder rejection needed to
+    produce Reth header, SP1 prepare, live-submit packaging, final aggregate,
+    and completion-audit artifacts. The scalar helper writes a secret env file
+    plus address-only public metadata and is smoke-tested to avoid leaking the
+    scalar in public metadata. The handoff text mirrors the active readiness
+    gate that requires exact-block `eth_getProof`, not just a reachable witness
+    URL, and carries the same `GHOSTPOOL_E10_RPC_TIMEOUT` setting through the
+    generated command sequence.
     `scripts/audit_harness_structure_completion.sh` is the explicit
     harness-milestone gate. It returns complete only when the harness,
     final-suite-ready E1-E9 artifacts, E10 handoff bundle, readiness boundary,

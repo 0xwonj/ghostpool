@@ -171,11 +171,15 @@ run scripts/e10_operator_handoff.sh \
   --out "${handoff_tmp}/e10-operator-handoff" \
   --sp1-elf "target/sp1/ghostpool-sp1-leaf"
 run bash -n "${handoff_tmp}/e10-operator-handoff/commands.sh"
+run bash -n "${handoff_tmp}/e10-operator-handoff/make-disposable-scalar.sh"
 run bash -n "${handoff_tmp}/e10-operator-handoff/compute-provenance.sh"
 run bash -n "${handoff_tmp}/e10-operator-handoff/pack-live-submit.sh"
 if ! jq -e '
   ((.required_operator_inputs // []) | length == 10)
-  and ((.final_commands // []) | length == 5)
+  and ((.final_commands // []) | length == 7)
+  and ((.files // {}) | has("make_disposable_scalar"))
+  and ((.files // {}) | has("signing_scalar_env"))
+  and ((.files // {}) | has("signing_scalar_public"))
   and ((.claim_boundary // "") | contains("real operator evidence"))
 ' "${handoff_tmp}/e10-operator-handoff/handoff-manifest.json" >/dev/null; then
   echo "generated E10 operator handoff manifest is missing required command/input metadata" >&2
@@ -187,6 +191,8 @@ for handoff_required_text in \
   "live-submit evidence is not ready" \
   "Re-run this commands.sh" \
   "idempotent driver" \
+  "make-disposable-scalar.sh" \
+  "e10-signing-scalar.env" \
   "eth_getProof" \
   "reth_db_canonical_access"; do
   if ! grep -R -q "${handoff_required_text}" "${handoff_tmp}/e10-operator-handoff"; then
@@ -194,6 +200,23 @@ for handoff_required_text in \
     exit 1
   fi
 done
+scalar_suite_tmp="${handoff_tmp}/scalar-suite"
+run env GHOSTPOOL_E10_SUITE_ROOT="${scalar_suite_tmp}" "${handoff_tmp}/e10-operator-handoff/make-disposable-scalar.sh"
+scalar_env_path="${scalar_suite_tmp}/operator/secrets/e10-signing-scalar.env"
+scalar_public_path="${scalar_suite_tmp}/operator/secrets/e10-signing-scalar.public.json"
+if [[ ! -s "${scalar_env_path}" ]] || ! grep -q '^export GHOSTPOOL_E10_SIGNING_SCALAR=' "${scalar_env_path}"; then
+  echo "generated disposable scalar env file is missing or malformed: ${scalar_env_path}" >&2
+  exit 1
+fi
+if ! jq -e '
+  (has("scalar") | not)
+  and (.ethereum_address | test("^0x[0-9a-fA-F]{40}$"))
+  and (.status == "pass")
+' "${scalar_public_path}" >/dev/null; then
+  echo "generated disposable scalar public metadata is malformed or leaks the scalar: ${scalar_public_path}" >&2
+  cat "${scalar_public_path}" >&2
+  exit 1
+fi
 
 provenance_tmp="$(mktemp -d)"
 tmp_dirs+=("${provenance_tmp}")

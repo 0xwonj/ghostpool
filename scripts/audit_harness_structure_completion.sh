@@ -314,6 +314,7 @@ fi
 if grep -q 'scripts/e10_operator_handoff.sh' "scripts/verify_harness_structure.sh" \
   && grep -q 'handoff-manifest.json' "scripts/verify_harness_structure.sh" \
   && grep -q 'required command/input metadata' "scripts/verify_harness_structure.sh" \
+  && grep -q 'make-disposable-scalar.sh' "scripts/verify_harness_structure.sh" \
   && grep -q 'live-submit evidence is ready' "scripts/verify_harness_structure.sh" \
   && grep -q 'idempotent driver' "scripts/verify_harness_structure.sh"; then
   add_check "e10_operator_handoff_generation_smoke_gate" \
@@ -584,10 +585,11 @@ handoff_inputs="${handoff_dir}/required-inputs.json"
 handoff_checklist="${handoff_dir}/claim-boundary-checklist.md"
 handoff_pack="${handoff_dir}/pack-live-submit.sh"
 handoff_provenance="${handoff_dir}/compute-provenance.sh"
+handoff_make_scalar="${handoff_dir}/make-disposable-scalar.sh"
 handoff_readme="${handoff_dir}/README.md"
 handoff_env="${handoff_dir}/env.template"
 handoff_commands="${handoff_dir}/commands.sh"
-if [[ -x "${handoff_pack}" && -x "${handoff_provenance}" && -x "${handoff_commands}" && -f "${handoff_inputs}" && -f "${handoff_checklist}" && -f "${handoff_readme}" && -f "${handoff_env}" && -d "${handoff_dir}/templates" ]] && jq_available; then
+if [[ -x "${handoff_pack}" && -x "${handoff_provenance}" && -x "${handoff_make_scalar}" && -x "${handoff_commands}" && -f "${handoff_inputs}" && -f "${handoff_checklist}" && -f "${handoff_readme}" && -f "${handoff_env}" && -d "${handoff_dir}/templates" ]] && jq_available; then
   handoff_required_count="$(jq -r '(.required_inputs // []) | length' "${handoff_inputs}")"
   handoff_missing_templates=0
   while IFS= read -r template_path; do
@@ -613,6 +615,10 @@ if [[ -x "${handoff_pack}" && -x "${handoff_provenance}" && -x "${handoff_comman
   handoff_scalar_helper_misses=0
   grep -q 'measure signing-scalar' "${handoff_env}" || handoff_scalar_helper_misses=$((handoff_scalar_helper_misses + 1))
   grep -q 'measure signing-scalar' "${handoff_readme}" || handoff_scalar_helper_misses=$((handoff_scalar_helper_misses + 1))
+  grep -q 'measure signing-scalar' "${handoff_make_scalar}" || handoff_scalar_helper_misses=$((handoff_scalar_helper_misses + 1))
+  grep -q 'e10-signing-scalar.env' "${handoff_env}" || handoff_scalar_helper_misses=$((handoff_scalar_helper_misses + 1))
+  grep -q 'e10-signing-scalar.env' "${handoff_readme}" || handoff_scalar_helper_misses=$((handoff_scalar_helper_misses + 1))
+  grep -q 'e10-signing-scalar.public.json' "${handoff_make_scalar}" || handoff_scalar_helper_misses=$((handoff_scalar_helper_misses + 1))
   handoff_provenance_misses=0
   grep -q 'e10_operator_provenance.sh' "${handoff_provenance}" || handoff_provenance_misses=$((handoff_provenance_misses + 1))
   grep -q 'source-provenance.json' "${handoff_checklist}" || handoff_provenance_misses=$((handoff_provenance_misses + 1))
@@ -628,7 +634,7 @@ if [[ -x "${handoff_pack}" && -x "${handoff_provenance}" && -x "${handoff_comman
       "E10 handoff must provide concrete operator inputs, templates, and claim-boundary guidance." \
       "${handoff_inputs}" \
       "pass" \
-      "handoff bundle contains ${handoff_required_count} required input templates, the Reth canonical DB-open readiness gate, the exact eth_getProof RPC readiness gate, RPC timeout control, the disposable scalar generation command, provenance hashing guidance, and idempotent prepare/final sequencing"
+      "handoff bundle contains ${handoff_required_count} required input templates, the Reth canonical DB-open readiness gate, the exact eth_getProof RPC readiness gate, RPC timeout control, the reusable disposable scalar secret handoff, provenance hashing guidance, and idempotent prepare/final sequencing"
   else
     add_check "e10_operator_handoff_bundle" \
       "E10 handoff must provide concrete operator inputs, templates, and claim-boundary guidance." \

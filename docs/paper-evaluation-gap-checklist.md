@@ -628,14 +628,19 @@ that must stay outside final paper claims until the matching evidence exists.
   probe report for the expected tool/environment/search fields and redacted
   signing-scalar status instead of treating the probe script alone as evidence.
   `scripts/e10_operator_handoff.sh` writes the concrete
-  operator bundle for a suite root: `env.template`, an idempotent `commands.sh`
-  driver, the live-submit packaging command, the provenance-hashing command,
+  operator bundle for a suite root: `env.template`,
+  `make-disposable-scalar.sh`, an idempotent `commands.sh` driver, the
+  live-submit packaging command, the provenance-hashing command,
   `required-inputs.json`, operator templates, README, claim-boundary checklist,
-  and a machine-readable handoff manifest. The generated driver records the
-  environment probe without stopping on the expected pre-live-submit blocked
-  status, runs prepare-only when patched live-submit evidence is absent, and
-  runs the final strict aggregate, figure rendering, and completion audit after
-  patched live-submit evidence exists. Its generated pack script reports
+  and a machine-readable handoff manifest. The generated scalar helper writes
+  one reusable disposable scalar env file under the suite operator `secrets/`
+  directory plus address-only public metadata, and the driver sources that env
+  file when present so prepare-only and final runs share the same E10
+  transaction lineage. The generated driver records the environment probe
+  without stopping on the expected pre-live-submit blocked status, runs
+  prepare-only when patched live-submit evidence is absent, and runs the final
+  strict aggregate, figure rendering, and completion audit after patched
+  live-submit evidence exists. Its generated pack script reports
   missing operator files with their matching templates and rejects
   placeholder-bearing copied templates before packaging evidence. The generated
   README, env template, command script, and claim checklist explicitly require

@@ -127,6 +127,7 @@ mkdir -p "${out}"
 
 env_template="${out}/env.template"
 commands_sh="${out}/commands.sh"
+make_scalar_sh="${out}/make-disposable-scalar.sh"
 provenance_sh="${out}/compute-provenance.sh"
 pack_sh="${out}/pack-live-submit.sh"
 readme="${out}/README.md"
@@ -139,6 +140,9 @@ patched_evidence="${suite_root}/operator/reth-live-submit-evidence.patched.json"
 provenance_json="${suite_root}/operator/source-provenance.json"
 operator_command_file="${suite_root}/operator/operator-command.txt"
 operator_transcript="${suite_root}/operator/raw-transcript"
+operator_secret_dir="${suite_root}/operator/secrets"
+signing_scalar_env="${operator_secret_dir}/e10-signing-scalar.env"
+signing_scalar_public="${operator_secret_dir}/e10-signing-scalar.public.json"
 generated_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 template_tx_source="${tx_source:-<operator-tx-source-label>}"
 suite_root_shell="$(shell_quote "${suite_root}")"
@@ -151,6 +155,8 @@ provenance_json_shell="$(shell_quote "${provenance_json}")"
 operator_command_file_shell="$(shell_quote "${operator_command_file}")"
 operator_transcript_shell="$(shell_quote "${operator_transcript}")"
 operator_input_dir_shell="$(shell_quote "${suite_root}/operator")"
+operator_secret_dir_shell="$(shell_quote "${operator_secret_dir}")"
+signing_scalar_env_shell="$(shell_quote "${signing_scalar_env}")"
 
 mkdir -p "${templates_dir}"
 
@@ -162,13 +168,22 @@ cat >"${env_template}" <<EOF
 # identifiers; readiness and operator preflight actively probe this capability.
 # Generate a disposable scalar with:
 #   cargo run -q -p ghostpool-harness -- measure signing-scalar --output env
+# Or run:
+#   ${make_scalar_sh}
 export GHOSTPOOL_E10_SUITE_ROOT=${suite_root_shell}
 export GHOSTPOOL_E10_CHAIN_ID=${chain_id_shell}
 export GHOSTPOOL_E10_BLOCK_COUNT=${block_count_shell}
 export GHOSTPOOL_E10_RPC_TIMEOUT=2
 export GHOSTPOOL_RETH_DB=$(shell_quote "<reth-mdbx-db-directory-containing-mdbx.dat>")
 export GHOSTPOOL_WITNESS_RPC=$(shell_quote "<eip-1898-witness-rpc-url>")
-export GHOSTPOOL_E10_SIGNING_SCALAR=$(shell_quote "<32-byte-disposable-hex-scalar>")
+export GHOSTPOOL_E10_OPERATOR_SECRET_DIR=${operator_secret_dir_shell}
+export GHOSTPOOL_E10_SIGNING_SCALAR_ENV=${signing_scalar_env_shell}
+if [[ -r "\${GHOSTPOOL_E10_SIGNING_SCALAR_ENV}" ]]; then
+  # shellcheck disable=SC1090
+  source "\${GHOSTPOOL_E10_SIGNING_SCALAR_ENV}"
+else
+  export GHOSTPOOL_E10_SIGNING_SCALAR=$(shell_quote "<32-byte-disposable-hex-scalar>")
+fi
 export GHOSTPOOL_SP1_ELF=${sp1_elf_shell}
 export GHOSTPOOL_LIVE_SUBMIT_EVIDENCE=${patched_evidence_shell}
 export GHOSTPOOL_E10_OPERATOR_INPUT_DIR=${operator_input_dir_shell}
@@ -185,6 +200,91 @@ export GHOSTPOOL_E10_TX_SOURCE=${tx_source_shell}
 EOF
 fi
 
+cat >"${make_scalar_sh}" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+
+suite_root="\${GHOSTPOOL_E10_SUITE_ROOT:-${suite_root}}"
+secret_dir="\${GHOSTPOOL_E10_OPERATOR_SECRET_DIR:-\${suite_root}/operator/secrets}"
+scalar_env="\${GHOSTPOOL_E10_SIGNING_SCALAR_ENV:-\${secret_dir}/e10-signing-scalar.env}"
+public_json="\${secret_dir}/e10-signing-scalar.public.json"
+force=0
+
+if [[ "\${1:-}" == "--force" ]]; then
+  force=1
+elif [[ "\${1:-}" == "-h" || "\${1:-}" == "--help" ]]; then
+  cat <<'USAGE'
+Generate the disposable E10 signing scalar for this suite handoff.
+
+Usage:
+  make-disposable-scalar.sh [--force]
+
+The secret scalar is written to:
+  <suite-root>/operator/secrets/e10-signing-scalar.env
+
+The public address-only metadata is written to:
+  <suite-root>/operator/secrets/e10-signing-scalar.public.json
+
+Do not reuse this scalar for funded accounts or production keys.
+USAGE
+  exit 0
+elif [[ -n "\${1:-}" ]]; then
+  echo "unknown argument: \$1" >&2
+  exit 2
+fi
+
+if ! command -v jq >/dev/null 2>&1; then
+  echo "jq is required to generate the disposable scalar handoff file" >&2
+  exit 2
+fi
+
+if [[ -r "\${scalar_env}" && "\${force}" -eq 0 ]]; then
+  echo "disposable scalar already exists: \${scalar_env}"
+  echo "public metadata: \${public_json}"
+  echo "use --force only if no prepare/live-submit evidence has been produced with the old scalar"
+  exit 0
+fi
+
+mkdir -p "\${secret_dir}"
+chmod 700 "\${secret_dir}"
+
+scalar_json="\$(cargo run -q -p ghostpool-harness -- measure signing-scalar --output json)"
+scalar="\$(jq -r '.scalar // empty' <<<"\${scalar_json}")"
+address="\$(jq -r '.ethereum_address // empty' <<<"\${scalar_json}")"
+if [[ -z "\${scalar}" || -z "\${address}" ]]; then
+  echo "failed to parse signing scalar generator output" >&2
+  exit 1
+fi
+
+cargo run -q -p ghostpool-harness -- measure signing-scalar --check "\${scalar}" >/dev/null
+
+umask 077
+scalar_tmp="\$(mktemp "\${secret_dir}/.e10-signing-scalar.env.XXXXXX")"
+{
+  printf '# Disposable E10 operator scalar. Do not commit or reuse for funded accounts.\\n'
+  printf 'export GHOSTPOOL_E10_SIGNING_SCALAR=%q\\n' "\${scalar}"
+} >"\${scalar_tmp}"
+mv -f "\${scalar_tmp}" "\${scalar_env}"
+chmod 600 "\${scalar_env}"
+
+public_tmp="\$(mktemp "\${secret_dir}/.e10-signing-scalar.public.json.XXXXXX")"
+jq '{
+  schema_version,
+  generated,
+  status,
+  ethereum_address,
+  usage,
+  warning
+}' <<<"\${scalar_json}" >"\${public_tmp}"
+mv -f "\${public_tmp}" "\${public_json}"
+chmod 600 "\${public_json}"
+
+echo "disposable scalar env written: \${scalar_env}"
+echo "public scalar metadata written: \${public_json}"
+echo "disposable scalar address: \${address}"
+EOF
+chmod +x "${make_scalar_sh}"
+
 cat >"${commands_sh}" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -195,6 +295,16 @@ if [[ -z "${GHOSTPOOL_E10_SUITE_ROOT:-}" ]]; then
 fi
 rpc_timeout="${GHOSTPOOL_E10_RPC_TIMEOUT:-2}"
 operator_input_dir="${GHOSTPOOL_E10_OPERATOR_INPUT_DIR:-${GHOSTPOOL_E10_SUITE_ROOT}/operator}"
+signing_scalar_env="${GHOSTPOOL_E10_SIGNING_SCALAR_ENV:-${operator_input_dir}/secrets/e10-signing-scalar.env}"
+
+if [[ -z "${GHOSTPOOL_E10_SIGNING_SCALAR:-}" && -r "${signing_scalar_env}" ]]; then
+  # shellcheck disable=SC1090
+  source "${signing_scalar_env}"
+fi
+
+if [[ -z "${GHOSTPOOL_E10_SIGNING_SCALAR:-}" ]]; then
+  echo "GHOSTPOOL_E10_SIGNING_SCALAR is not set; run make-disposable-scalar.sh or replace the placeholder in env.template." >&2
+fi
 
 if ! scripts/e10_env_probe.sh --suite-root "${GHOSTPOOL_E10_SUITE_ROOT}" --rpc-timeout "${rpc_timeout}"; then
   echo "E10 environment probe is blocked; readiness gate will report required fixes."
@@ -490,6 +600,9 @@ evidence, start Reth, or submit transactions.
 ## Files
 
 - \`env.template\`: environment variables for the real Reth/SP1/operator run.
+- \`make-disposable-scalar.sh\`: writes one reusable disposable scalar to
+  \`${signing_scalar_env}\` with address-only public metadata at
+  \`${signing_scalar_public}\`.
 - \`commands.sh\`: idempotent driver; it runs prepare-only when live-submit
   evidence is absent and runs the final strict aggregate/figures when patched
   live-submit evidence is present.
@@ -517,8 +630,13 @@ evidence, start Reth, or submit transactions.
   same value across environment probe, readiness, prepare, final launcher, and
   operator preflight commands.
 - Disposable 32-byte secp256k1 signing scalar. Generate it with
-  \`cargo run -q -p ghostpool-harness -- measure signing-scalar --output env\`,
-  and never reuse it for funded accounts or production keys.
+  \`${make_scalar_sh}\` so prepare-only and final runs reuse the same scalar
+  from \`${signing_scalar_env}\`, and never reuse it for funded accounts or
+  production keys. The helper internally calls
+  \`cargo run -q -p ghostpool-harness -- measure signing-scalar --output json\`
+  and writes only address metadata to \`${signing_scalar_public}\`. Use
+  \`--force\` only before any prepare/live-submit evidence has been produced
+  with the old scalar.
 - SP1 leaf ELF.
 - Operator live-submit source, users, steps, events, txs, witnesses,
   replay-inputs, filtering, inclusion-candidates, and inclusions files.
@@ -535,6 +653,8 @@ placeholder has been replaced with real operator output.
 ## Sequence
 
 \`\`\`text
+source $(shell_quote "${env_template}")
+$(shell_quote "${make_scalar_sh}")   # once per suite; writes the reusable disposable scalar env
 source $(shell_quote "${env_template}")
 $(shell_quote "${commands_sh}")   # preflight plus prepare-only when live-submit evidence is absent
 $(shell_quote "${provenance_sh}")
@@ -559,13 +679,16 @@ cat >"${manifest}" <<EOF
   "patched_live_submit_evidence": "$(json_escape "${patched_evidence}")",
   "files": {
     "env_template": "$(json_escape "${env_template}")",
+    "make_disposable_scalar": "$(json_escape "${make_scalar_sh}")",
     "commands": "$(json_escape "${commands_sh}")",
     "compute_provenance": "$(json_escape "${provenance_sh}")",
     "pack_live_submit": "$(json_escape "${pack_sh}")",
     "readme": "$(json_escape "${readme}")",
     "required_inputs": "$(json_escape "${required_inputs}")",
     "claim_checklist": "$(json_escape "${claim_checklist}")",
-    "templates_dir": "$(json_escape "${templates_dir}")"
+    "templates_dir": "$(json_escape "${templates_dir}")",
+    "signing_scalar_env": "$(json_escape "${signing_scalar_env}")",
+    "signing_scalar_public": "$(json_escape "${signing_scalar_public}")"
   },
   "required_operator_inputs": [
     "source.json",
@@ -580,6 +703,8 @@ cat >"${manifest}" <<EOF
     "inclusions.jsonl"
   ],
   "final_commands": [
+    "$(json_escape "source $(shell_quote "${env_template}")")",
+    "$(json_escape "$(shell_quote "${make_scalar_sh}")")",
     "$(json_escape "source $(shell_quote "${env_template}")")",
     "$(json_escape "$(shell_quote "${commands_sh}")")",
     "$(json_escape "$(shell_quote "${provenance_sh}")")",
