@@ -238,11 +238,15 @@ paper-evaluation flow:
   launcher for the harness milestone. It first checks that the required E4, E5,
   E10, and dirty-provenance test names are still present in
   `cargo test -- --list`, then runs the actual filtered test gates, shell
-  syntax checks, whitespace check, diagnostic pre-E10 SVG rendering, full-goal
-  audit, and harness-structure audit. The diagnostic figure check renders the
-  strict pre-E10 package only with `--allow-incomplete`, verifies the generated
-  SVG outputs, requires the visible named paper-specific figures, and confirms
-  that the same package is rejected without that flag.
+  syntax checks, whitespace check, temporary E10 handoff regeneration,
+  diagnostic pre-E10 SVG rendering, full-goal audit, and harness-structure
+  audit. The temporary handoff check verifies that the checked-in generator can
+  still produce syntax-valid commands, provenance, and live-submit packaging
+  scripts with the expected input/command metadata and prepare/final
+  sequencing. The diagnostic figure check renders the strict pre-E10 package
+  only with `--allow-incomplete`, verifies the generated SVG outputs, requires
+  the visible named paper-specific figures, and confirms that the same package
+  is rejected without that flag.
   This prevents a stale cargo test filter from looking like a successful
   focused verification run after running zero tests, and prevents figure
   renderer readiness from being inferred only from code inspection.

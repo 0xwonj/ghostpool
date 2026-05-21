@@ -283,6 +283,24 @@ else
     "verification launcher does not visibly smoke test the E10 operator provenance helper"
 fi
 
+if grep -q 'scripts/e10_operator_handoff.sh' "scripts/verify_harness_structure.sh" \
+  && grep -q 'handoff-manifest.json' "scripts/verify_harness_structure.sh" \
+  && grep -q 'required command/input metadata' "scripts/verify_harness_structure.sh" \
+  && grep -q 'live-submit evidence is ready' "scripts/verify_harness_structure.sh" \
+  && grep -q 'idempotent driver' "scripts/verify_harness_structure.sh"; then
+  add_check "e10_operator_handoff_generation_smoke_gate" \
+    "Focused harness verification must regenerate the E10 operator handoff from the checked-in generator." \
+    "scripts/verify_harness_structure.sh" \
+    "pass" \
+    "verification launcher regenerates a temporary E10 handoff, syntax-checks its generated scripts, and checks final command/input metadata plus prepare/final sequencing text"
+else
+  add_check "e10_operator_handoff_generation_smoke_gate" \
+    "Focused harness verification must regenerate the E10 operator handoff from the checked-in generator." \
+    "scripts/verify_harness_structure.sh" \
+    "fail" \
+    "verification launcher does not visibly regenerate and inspect a temporary E10 operator handoff"
+fi
+
 if grep -q 'GHOSTPOOL_LIVE_SUBMIT_EVIDENCE=""' "scripts/final_paper_suite.sh" \
   && grep -q 'not readable yet' "scripts/e10_readiness_report.sh"; then
   add_check "e10_prepare_only_live_submit_boundary" \

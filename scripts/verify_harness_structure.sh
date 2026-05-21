@@ -111,7 +111,39 @@ run cargo test -p ghostpool-harness dirty_runs
 run bash -n scripts/audit_paper_goal_completion.sh
 run bash -n scripts/audit_harness_structure_completion.sh
 run bash -n scripts/e10_operator_provenance.sh
+run bash -n scripts/e10_operator_handoff.sh
 run git diff --check
+
+handoff_tmp="$(mktemp -d)"
+tmp_dirs+=("${handoff_tmp}")
+run scripts/e10_operator_handoff.sh \
+  --suite-root "${suite_root}" \
+  --out "${handoff_tmp}/e10-operator-handoff" \
+  --sp1-elf "target/sp1/ghostpool-sp1-leaf"
+run bash -n "${handoff_tmp}/e10-operator-handoff/commands.sh"
+run bash -n "${handoff_tmp}/e10-operator-handoff/compute-provenance.sh"
+run bash -n "${handoff_tmp}/e10-operator-handoff/pack-live-submit.sh"
+if ! jq -e '
+  ((.required_operator_inputs // []) | length == 10)
+  and ((.final_commands // []) | length == 5)
+  and ((.claim_boundary // "") | contains("real operator evidence"))
+' "${handoff_tmp}/e10-operator-handoff/handoff-manifest.json" >/dev/null; then
+  echo "generated E10 operator handoff manifest is missing required command/input metadata" >&2
+  cat "${handoff_tmp}/e10-operator-handoff/handoff-manifest.json" >&2
+  exit 1
+fi
+for handoff_required_text in \
+  "live-submit evidence is ready" \
+  "live-submit evidence is not ready" \
+  "Re-run this commands.sh" \
+  "idempotent driver" \
+  "eth_getProof" \
+  "reth_db_canonical_access"; do
+  if ! grep -R -q "${handoff_required_text}" "${handoff_tmp}/e10-operator-handoff"; then
+    echo "generated E10 operator handoff is missing required text: ${handoff_required_text}" >&2
+    exit 1
+  fi
+done
 
 provenance_tmp="$(mktemp -d)"
 tmp_dirs+=("${provenance_tmp}")
