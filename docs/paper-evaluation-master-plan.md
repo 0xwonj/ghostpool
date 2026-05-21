@@ -47,8 +47,11 @@ The required design inputs are now present:
 
 The harness-structure implementation now turns these requirements into code,
 schemas, commands, metrics, and validation gates. No remaining harness-design
-ambiguity is known at this checkpoint. Remaining work is experiment production:
-operator E10 evidence, final strict aggregation, and paper-grade figure review.
+ambiguity is known at this checkpoint. The current clean final-result checkpoint
+is `target/eval/final-suite-local-e10-clean-a53f760-20260521`: its strict final
+aggregate admits E1 through E10, its E10 package includes the `reth-header`,
+`reth-sp1-prepare`, and `reth-live-submit-operator` evidence tiers, and its
+paper figures are rendered under `paper-figures/`.
 
 Implementation status is tracked in
 [`paper-evaluation-gap-checklist.md`](./paper-evaluation-gap-checklist.md).
@@ -56,8 +59,8 @@ That checklist records which parts of this plan are implemented by the current
 `ghostpool-harness` and which parts remain claim-gated.
 The current full-objective completion audit is
 [`paper-evaluation-completion-audit.md`](./paper-evaluation-completion-audit.md).
-It maps the active objective to concrete artifacts and records why the final
-paper-result milestone is still blocked on E10 operator/Reth evidence.
+It maps the active objective to concrete artifacts and records the current
+clean final-result checkpoint and its completion-audit status.
 The harness-structure milestone itself is checked by
 `scripts/audit_harness_structure_completion.sh`; this audit may report
 `status=complete` only when the harness artifacts are complete and the

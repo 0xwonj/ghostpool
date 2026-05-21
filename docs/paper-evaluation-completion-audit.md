@@ -6,10 +6,17 @@ This audit is maintained as a living completion checklist for the current
 paper-evaluation harness checkpoints. Use the git history for the exact commit
 that introduced each checkpointed change.
 
-Status: full paper-result objective is not complete. The harness-structure
-milestone is complete, but the full active objective still requires real E10
-operator/Reth evidence, a final strict E1-E10 aggregate, and paper-grade figure
-rendering from that final aggregate.
+Status: full paper-result objective complete for the clean local E10/Reth
+devnet checkpoint
+`target/eval/final-suite-local-e10-clean-a53f760-20260521`.
+
+The admitted final aggregate is
+`target/eval/final-suite-local-e10-clean-a53f760-20260521/aggregate-strict-final`.
+The rendered paper figures are
+`target/eval/final-suite-local-e10-clean-a53f760-20260521/paper-figures`.
+The machine-readable completion audit is
+`target/eval/final-suite-local-e10-clean-a53f760-20260521/operator/paper-goal-completion-audit.json`
+and reports `status=complete`.
 
 ## Objective Restatement
 
@@ -198,63 +205,24 @@ the harness itself is complete, and the only remaining full-result work is real
 E10 operator/Reth evidence, the final strict E1-E10 aggregate, and figures from
 that aggregate.
 
-## Missing Work
+## Remaining Work
 
-The remaining work is experiment production, not harness architecture:
-
-1. Use the assembled suite root
-   `target/eval/final-suite-official-e3-s1000-890914d-20260521` or rebuild it with
-   `scripts/assemble_final_suite.sh`.
-2. Provide E10 operator environment:
-   `GHOSTPOOL_RETH_DB`, `GHOSTPOOL_WITNESS_RPC`,
-   `GHOSTPOOL_E10_SIGNING_SCALAR`, and `GHOSTPOOL_LIVE_SUBMIT_EVIDENCE` for
-   final admission. `GHOSTPOOL_SP1_ELF` is optional when the default local ELF
-   exists at `target/sp1/ghostpool-sp1-leaf`.
-3. Run `scripts/e10_readiness_report.sh --suite-root <suite-root>
-   --allow-missing-live-submit` before the first operator run to confirm local
-   paths and the pre-E10 suite state without requiring a live-submit transcript
-   that has not been produced yet.
-4. Run `scripts/e10_operator_run.sh` to produce canonical-header and SP1
-   exact-witness prepare bundles. When targeting the final suite, set
-   `GHOSTPOOL_E10_SUITE_ROOT=<suite-root>` so the wrapper writes the E10 bundles
-   directly under the suite root that will be aggregated.
-5. Produce real operator files under `<suite-root>/operator`: `source.json`,
-   `users.jsonl`, `steps.jsonl`, `events.jsonl`, `txs.jsonl`,
-   `witnesses.jsonl`, `replay-inputs.jsonl`, `filtering.jsonl`,
-   `inclusion-candidates.jsonl`, and `inclusions.jsonl`. The generated
-   handoff bundle contains `required-inputs.json`, templates, and
-   `claim-boundary-checklist.md`, but templates are not evidence. Run
-   `compute-provenance.sh` on the real operator command/config and raw
-   sidecar/RPC transcript, then copy its `source_json_fields` into
-   `source.json`. The source attestation must include nonzero
-   `operator_transcript_hash`, endpoint fingerprints, and a contiguous Reth
-   capture range. Package and preflight the files through `pack-live-submit.sh`;
-   it rejects missing or placeholder-filled operator files before running
-   `ghostpool-harness measure reth-live-submit-evidence-check --allow-hash-patch`,
-   which also runs normalized bundle semantic validation before long E10 work,
-   and fills `source.evidence_records_hash` through
-   `ghostpool-harness measure reth-live-submit-evidence-hash`.
-6. Run `scripts/final_paper_suite.sh --suite-root <suite-root>` with the E10
-   environment configured. Use `--rpc-timeout` or
-   `GHOSTPOOL_E10_RPC_TIMEOUT` when the witness RPC needs a longer probe
-   timeout. The launcher imports the live-submit JSON, runs the final strict
-   aggregate, and renders figures only if the aggregate succeeds.
-8. If running the lower-level pieces manually, import the live-submit JSON
-   through the harness and include the resulting bundle in the E1-E10 suite
-   root, then run the final strict aggregate:
-
-```text
-cargo run -p ghostpool-harness -- aggregate <suite-root> --suite --paper-admission strict --require-complete-suite --out <strict-out>
-```
-
-8. Render and review paper figures from the admitted final aggregate outputs.
+No harness-structure or result-generation blocker remains for the clean local
+E10/Reth devnet checkpoint. The remaining work is paper authoring and figure
+polishing: inspect the generated SVGs, decide which figures belong in the
+paper, refine captions/visual design, and state the E10 boundary precisely.
+The E10 claim remains local/operator evidence: it demonstrates canonical Reth
+header observation, exact-witness SP1 prepare/proof generation, and local
+operator live-submit/include/confirm evidence. It does not claim synced
+mainnet deployment, production payload-builder behavior, or on-chain GhostPool
+state mutation.
 
 ## Completion Decision
 
-Do not mark the active full objective complete yet. The harness-structure
-milestone is complete and committed, with
-`scripts/audit_harness_structure_completion.sh` providing the machine-readable
-harness-only gate. The full objective still requires the final strict paper
-suite and figures. E1 through E9 are now assembled into a final-suite-ready root
-with refreshed E5, but the full suite remains blocked by missing E10
-real-Reth/operator evidence and final E1-E10 fail-closed re-aggregation.
+The active full objective is complete for the clean local E10/Reth devnet
+checkpoint. The final strict package reports 126 validation-passing,
+paper-usable runs, zero dirty tracked-worktree runs, all ten required
+experiments present and paper-usable, and E10 admitted with `reth-header`,
+`reth-sp1-prepare`, and `reth-live-submit-operator` evidence tiers. The figure
+renderer produced ten SVG figures from that admitted package with
+`allow_incomplete=false`.
