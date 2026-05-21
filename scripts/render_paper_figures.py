@@ -332,6 +332,51 @@ def text(
     )
 
 
+def wrap_words(value: object, max_chars: int) -> list[str]:
+    raw = str(value).strip()
+    if not raw:
+        return [""]
+    if max_chars <= 0:
+        return [raw]
+
+    lines: list[str] = []
+    current = ""
+    for word in raw.split():
+        while len(word) > max_chars:
+            if current:
+                lines.append(current)
+                current = ""
+            lines.append(word[:max_chars])
+            word = word[max_chars:]
+        candidate = word if not current else f"{current} {word}"
+        if len(candidate) <= max_chars:
+            current = candidate
+        else:
+            lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
+    return lines
+
+
+def wrapped_text(
+    x: float,
+    y: float,
+    value: object,
+    max_chars: int,
+    size: int = 14,
+    color: str = COLORS["ink"],
+    anchor: str = "start",
+    weight: str = "400",
+    line_height: float | None = None,
+) -> list[str]:
+    spacing = float(line_height if line_height is not None else size + 4)
+    return [
+        text(x, y + index * spacing, line, size, color, anchor, weight)
+        for index, line in enumerate(wrap_words(value, max_chars))
+    ]
+
+
 def svg_doc(width: int, height: int, body: list[str]) -> str:
     return "\n".join(
         [
@@ -510,7 +555,7 @@ def grouped_bar_chart(
     body = [
         f'<rect x="0" y="0" width="{width}" height="{height}" fill="white"/>',
         text(32, 44, title, 24, weight="700"),
-        text(32, 70, subtitle, 13, COLORS["muted"]),
+        *wrapped_text(32, 70, subtitle, 132, 13, COLORS["muted"], line_height=16),
         text(28, top + plot_h / 2, y_label, 13, COLORS["muted"]),
     ]
     for tick in ticks:
@@ -553,7 +598,7 @@ def grouped_bar_chart(
         body.append(f'<rect x="{legend_x}" y="{legend_y - 11}" width="14" height="14" fill="{color}"/>')
         body.append(text(legend_x + 20, legend_y, name, 13, COLORS["ink"]))
         legend_x += max(160, len(name) * 8 + 38)
-    body.append(text(left, height - 24, note, 12, COLORS["muted"]))
+    body.extend(wrapped_text(left, height - 34, note, 132, 12, COLORS["muted"], line_height=15))
     write_svg(path, width, height, body)
     return {"path": str(path), "kind": "grouped_bar", "title": title}
 
@@ -603,7 +648,7 @@ def cdf_chart(
     body = [
         f'<rect x="0" y="0" width="{width}" height="{height}" fill="white"/>',
         text(32, 44, title, 24, weight="700"),
-        text(32, 70, subtitle, 13, COLORS["muted"]),
+        *wrapped_text(32, 70, subtitle, 132, 13, COLORS["muted"], line_height=16),
         text(28, top + plot_h / 2, "cumulative %", 13, COLORS["muted"]),
         text(left + plot_w / 2, height - 42, x_label, 13, COLORS["muted"], "middle"),
     ]
@@ -633,7 +678,7 @@ def cdf_chart(
     p95 = percentile(ordered, 0.95)
     p99 = percentile(ordered, 0.99)
     body.append(text(left, height - 78, f"n={len(ordered)}  p50={fmt_value(p50)}  p95={fmt_value(p95)}  p99={fmt_value(p99)}", 12, COLORS["ink"], weight="700"))
-    body.append(text(left, height - 22, note, 12, COLORS["muted"]))
+    body.extend(wrapped_text(left, height - 34, note, 136, 12, COLORS["muted"], line_height=15))
     write_svg(path, width, height, body)
     return {"path": str(path), "kind": "cdf", "title": title}
 
@@ -649,14 +694,16 @@ def suite_coverage(path: Path, package: dict) -> dict:
     body = [
         f'<rect x="0" y="0" width="{width}" height="{height}" fill="white"/>',
         text(32, 44, "Suite Coverage Admission", 24, weight="700"),
-        text(
+        *wrapped_text(
             32,
             70,
             f"mode={package.get('suite_summary', {}).get('admission_mode', 'unknown')} "
             f"paper_usable={package.get('suite_summary', {}).get('paper_usable_experiment_count', 0)}/"
             f"{package.get('suite_summary', {}).get('required_experiment_count', 0)}",
+            132,
             13,
             COLORS["muted"],
+            line_height=16,
         ),
     ]
     for index, experiment in enumerate(experiments):
@@ -674,8 +721,18 @@ def suite_coverage(path: Path, package: dict) -> dict:
     e10 = next((item for item in experiments if item.get("experiment") == "E10"), None)
     if e10 and e10.get("blocker"):
         body.append(text(44, 250, "Current blocker", 15, COLORS["ink"], weight="700"))
-        body.append(text(44, 276, e10["blocker"], 13, COLORS["muted"]))
-    body.append(text(44, 388, "Green cells are validation-passing and paper-usable under the selected suite admission mode.", 12, COLORS["muted"]))
+        body.extend(wrapped_text(44, 276, e10["blocker"], 126, 13, COLORS["muted"], line_height=16))
+    body.extend(
+        wrapped_text(
+            44,
+            388,
+            "Green cells are validation-passing and paper-usable under the selected suite admission mode.",
+            132,
+            12,
+            COLORS["muted"],
+            line_height=15,
+        )
+    )
     write_svg(path, width, height, body)
     return {"path": str(path), "kind": "suite_coverage", "title": "Suite Coverage Admission"}
 
