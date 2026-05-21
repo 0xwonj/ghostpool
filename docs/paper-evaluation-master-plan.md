@@ -203,7 +203,10 @@ paper-evaluation flow:
   namespace evidence, E9 per-transaction artifact size, and stage-latency p95,
   so these claims are not only hidden in the JSON manifest. The explicit
   `--allow-incomplete` flag is reserved for diagnostic smoke figures and is not used by
-  `scripts/final_paper_suite.sh`. The current diagnostic SVG package is
+  `scripts/final_paper_suite.sh`. The renderer also writes `figure-index.md`
+  and `figure-index.csv` with LaTeX labels, captions, supported claims, and
+  scope boundaries; the full-goal audit requires that metadata for final
+  figures. The current diagnostic SVG package is
   `target/eval/final-suite-official-e3-s1000-890914d-20260521/diagnostic-paper-figures-missing-e10`;
   it is reviewable for E1-E9 figure shape, but its manifest records
   `allow_incomplete=true` and `E10=missing`, so it is not final paper evidence.

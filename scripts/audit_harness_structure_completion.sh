@@ -219,6 +219,27 @@ else
     "figure rendering can still accept incomplete packages on the final-suite path"
 fi
 
+if grep -q 'figure-index.md' "scripts/render_paper_figures.py" \
+  && grep -q 'figure-index.csv' "scripts/render_paper_figures.py" \
+  && grep -q 'latex_label' "scripts/render_paper_figures.py" \
+  && grep -q 'caption' "scripts/render_paper_figures.py" \
+  && grep -q 'claim' "scripts/render_paper_figures.py" \
+  && grep -q 'scope' "scripts/render_paper_figures.py" \
+  && grep -q 'figure_metadata_missing_count' "scripts/audit_paper_goal_completion.sh" \
+  && grep -q 'figure_index_failures' "scripts/audit_paper_goal_completion.sh"; then
+  add_check "figure_renderer_index_gate" \
+    "The figure renderer must emit paper-facing captions, claim boundaries, and index files that the final audit enforces." \
+    "scripts/render_paper_figures.py" \
+    "pass" \
+    "render_paper_figures writes manifest metadata plus markdown/CSV figure indexes, and the full-goal audit requires them for final paper figures"
+else
+  add_check "figure_renderer_index_gate" \
+    "The figure renderer must emit paper-facing captions, claim boundaries, and index files that the final audit enforces." \
+    "scripts/render_paper_figures.py" \
+    "fail" \
+    "figure renderer or full-goal audit does not visibly enforce paper-facing figure index metadata"
+fi
+
 if grep -q 'diagnostic-paper-figures' "scripts/verify_harness_structure.sh" \
   && grep -q -- '--allow-incomplete' "scripts/verify_harness_structure.sh" \
   && grep -q 'paper figures require a complete strict suite package' "scripts/verify_harness_structure.sh" \

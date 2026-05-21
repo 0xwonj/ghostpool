@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import csv
 import html
+import io
 import json
 import math
 import os
@@ -40,6 +41,97 @@ ARRIVAL_ORDER = {
     "below-capacity": 0,
     "near-capacity": 1,
     "above-capacity": 2,
+}
+
+FIGURE_NOTES = {
+    "suite_coverage": {
+        "latex_label": "fig:suite-coverage",
+        "caption": (
+            "Suite admission status for the GhostPool evaluation harness. Green "
+            "experiments are validation-passing and paper-usable under strict "
+            "suite admission; red entries identify missing evidence."
+        ),
+        "claim": "Shows which E1-E10 claims are admitted by the inspected aggregate.",
+        "scope": "Final only when all ten experiments are present; diagnostic otherwise.",
+    },
+    "e2_prover_latency_cdf": {
+        "latex_label": "fig:e2-prover-latency",
+        "caption": (
+            "Distribution of real SP1 compressed proof-generation latency for the "
+            "leaf proof used by GhostPool admission."
+        ),
+        "claim": "Prover micro-cost for the implemented SP1 path.",
+        "scope": "Microbenchmark evidence; not a 100k-proof throughput claim.",
+    },
+    "e3_verifier_latency": {
+        "latex_label": "fig:e3-verifier-latency",
+        "caption": (
+            "Real SP1 compressed verifier latency percentiles across the configured "
+            "concurrency sweep."
+        ),
+        "claim": "Verifier micro-cost and tail latency.",
+        "scope": "Proof-corpus replay over the recorded unique-proof corpus.",
+    },
+    "e3_verifier_throughput": {
+        "latex_label": "fig:e3-verifier-throughput",
+        "caption": (
+            "Estimated verifier service capacity from real SP1 compressed verifier "
+            "latency at each concurrency level."
+        ),
+        "claim": "Calibrated verifier-capacity inputs used by E5.",
+        "scope": "Capacity estimate from verifier micro-costs; not live txpool throughput.",
+    },
+    "e4_e5_mempool_scale_prepared": {
+        "latex_label": "fig:mempool-scale",
+        "caption": (
+            "Prepared transaction counts for local fixture scale and calibrated "
+            "modeled-queue scale at near-capacity load."
+        ),
+        "claim": "Local scale behavior under the shared E4/E5 workload axes.",
+        "scope": "Local synthetic scale evidence, separated from live Reth E10 claims.",
+    },
+    "e5_modeled_queue_depth": {
+        "latex_label": "fig:e5-queue-depth",
+        "caption": (
+            "Modeled verifier queue depth under calibrated SP1 verifier service "
+            "times across pool sizes and worker counts."
+        ),
+        "claim": "Verifier bottleneck and worker scaling.",
+        "scope": "Modeled queue evidence calibrated by real verifier measurements.",
+    },
+    "e7_rejection_coverage": {
+        "latex_label": "fig:e7-rejections",
+        "caption": (
+            "Coverage of adversarial rejection classes exercised by the local "
+            "negative-control workloads."
+        ),
+        "claim": "Invalid openings, malformed ciphertexts, duplicate nullifiers, stale anchors, and fee/proof failures are rejected.",
+        "scope": "Local adversarial workload coverage, not live adversarial traffic.",
+    },
+    "e8_retention_namespace": {
+        "latex_label": "fig:e8-shared-namespace",
+        "caption": (
+            "Retention/reorg coverage plus the mixed plaintext-DLEQ/encrypted "
+            "candidate row demonstrating a shared nullifier namespace."
+        ),
+        "claim": "Shared plaintext/encrypted nullifier-namespace contribution.",
+        "scope": "Local artifact-stream evidence; live extraction remains gated by E10.",
+    },
+    "e9_envelope_size_breakdown": {
+        "latex_label": "fig:e9-envelope-size",
+        "caption": (
+            "Per-transaction artifact-size breakdown for signed transaction, "
+            "ciphertext, proof, and observed payload components."
+        ),
+        "claim": "Bandwidth and artifact overhead.",
+        "scope": "Serialized artifact sizes only; network propagation overhead is excluded.",
+    },
+    "latency_p95_by_stage": {
+        "latex_label": "fig:stage-latency-p95",
+        "caption": "P95 latency by scenario and stage over admitted latency-summary rows.",
+        "claim": "Stage-level latency attribution in the harness.",
+        "scope": "Harness-local timing unless the row carries live Reth evidence.",
+    },
 }
 
 
@@ -268,6 +360,93 @@ def write_text_atomic(path: Path, content: str) -> None:
 
 def write_svg(path: Path, width: int, height: int, body: list[str]) -> None:
     write_text_atomic(path, svg_doc(width, height, body))
+
+
+def enrich_output(output: dict) -> dict:
+    enriched = dict(output)
+    notes = FIGURE_NOTES.get(str(output.get("kind") or ""), {})
+    for key, value in notes.items():
+        enriched.setdefault(key, value)
+    return enriched
+
+
+def write_figure_index(out_dir: Path, manifest: dict) -> None:
+    outputs = [enrich_output(output) for output in manifest.get("outputs") or []]
+    suite = manifest.get("suite_summary") or {}
+    aggregate_dir = manifest.get("aggregate_dir") or ""
+    paper_package = manifest.get("paper_package") or ""
+    allow_incomplete = manifest.get("allow_incomplete") is True
+
+    lines = [
+        "# GhostPool Paper Figure Index",
+        "",
+        f"Aggregate: `{aggregate_dir}`",
+        f"Paper package: `{paper_package}`",
+        f"Admission mode: `{suite.get('admission_mode', 'unknown')}`",
+        (
+            "Suite coverage: "
+            f"`{suite.get('paper_usable_experiment_count', 'unknown')}/"
+            f"{suite.get('required_experiment_count', 'unknown')}` paper-usable experiments"
+        ),
+        f"Diagnostic incomplete render: `{str(allow_incomplete).lower()}`",
+        "",
+    ]
+    if allow_incomplete:
+        lines.extend(
+            [
+                "This index was rendered with `--allow-incomplete`. Use it for figure drafting and review, not as final admitted paper evidence.",
+                "",
+            ]
+        )
+
+    for index, output in enumerate(outputs, start=1):
+        path = Path(str(output.get("path") or ""))
+        display_path = path.name if path.name else str(path)
+        lines.extend(
+            [
+                f"## Figure {index}. {output.get('title', output.get('kind', 'Untitled'))}",
+                "",
+                f"- File: `{display_path}`",
+                f"- Kind: `{output.get('kind', 'unknown')}`",
+                f"- LaTeX label: `{output.get('latex_label', '')}`",
+                f"- Caption: {output.get('caption', '')}",
+                f"- Claim: {output.get('claim', '')}",
+                f"- Scope: {output.get('scope', '')}",
+                "",
+            ]
+        )
+    write_text_atomic(out_dir / "figure-index.md", "\n".join(lines))
+
+    csv_buffer = io.StringIO()
+    writer = csv.DictWriter(
+        csv_buffer,
+        fieldnames=[
+            "index",
+            "kind",
+            "title",
+            "file",
+            "latex_label",
+            "caption",
+            "claim",
+            "scope",
+        ],
+    )
+    writer.writeheader()
+    for index, output in enumerate(outputs, start=1):
+        path = Path(str(output.get("path") or ""))
+        writer.writerow(
+            {
+                "index": index,
+                "kind": output.get("kind", ""),
+                "title": output.get("title", ""),
+                "file": path.name if path.name else str(path),
+                "latex_label": output.get("latex_label", ""),
+                "caption": output.get("caption", ""),
+                "claim": output.get("claim", ""),
+                "scope": output.get("scope", ""),
+            }
+        )
+    write_text_atomic(out_dir / "figure-index.csv", csv_buffer.getvalue())
 
 
 def nice_ticks(max_value: float, count: int = 5) -> list[float]:
@@ -973,10 +1152,15 @@ def render_all(aggregate_dir: Path, out_dir: Path, allow_incomplete: bool) -> di
     ]:
         if rendered is not None:
             outputs.append(rendered)
+    outputs = [enrich_output(output) for output in outputs]
 
     manifest = {
         "aggregate_dir": str(aggregate_dir),
         "allow_incomplete": allow_incomplete,
+        "figure_index": {
+            "csv": str(out_dir / "figure-index.csv"),
+            "markdown": str(out_dir / "figure-index.md"),
+        },
         "figure_source_dir": str(figures_dir),
         "input_root": str(input_root),
         "paper_package": str(package_path),
@@ -990,6 +1174,7 @@ def render_all(aggregate_dir: Path, out_dir: Path, allow_incomplete: bool) -> di
         },
         "outputs": outputs,
     }
+    write_figure_index(out_dir, manifest)
     write_text_atomic(
         out_dir / "manifest.json",
         json.dumps(manifest, indent=2, sort_keys=True) + "\n",

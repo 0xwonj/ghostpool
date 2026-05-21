@@ -578,6 +578,33 @@ if [[ -f "${figures_manifest}" ]] && jq_available; then
     | [$required[] | select(. as $kind | ($observed | index($kind)) == null)]
     | join(",")
   ' "${figures_manifest}")"
+  figure_metadata_missing_count="$(jq -r '
+    [.outputs[]? | select((has("latex_label") and has("caption") and has("claim") and has("scope")) | not)]
+    | length
+  ' "${figures_manifest}")"
+  figure_index_markdown="$(jq -r '.figure_index.markdown // ""' "${figures_manifest}")"
+  figure_index_csv="$(jq -r '.figure_index.csv // ""' "${figures_manifest}")"
+  figure_index_failures=0
+  figure_index_problem=""
+  for figure_index_path in "${figure_index_markdown}" "${figure_index_csv}"; do
+    if [[ -z "${figure_index_path}" ]]; then
+      figure_index_failures=$((figure_index_failures + 1))
+      if [[ -z "${figure_index_problem}" ]]; then
+        figure_index_problem="figure-index path is missing from manifest"
+      fi
+      continue
+    fi
+    resolved_index_path="${figure_index_path}"
+    if [[ "${resolved_index_path}" != /* ]]; then
+      resolved_index_path="${figures_dir}/${resolved_index_path}"
+    fi
+    if [[ ! -s "${resolved_index_path}" ]]; then
+      figure_index_failures=$((figure_index_failures + 1))
+      if [[ -z "${figure_index_problem}" ]]; then
+        figure_index_problem="figure-index file is missing or empty: ${resolved_index_path}"
+      fi
+    fi
+  done
   figure_file_failures=0
   figure_file_problem=""
   while IFS= read -r manifest_figure_path; do
@@ -609,18 +636,18 @@ if [[ -f "${figures_manifest}" ]] && jq_available; then
       fi
     fi
   done < <(jq -r '(.outputs // [])[] | .path // ""' "${figures_manifest}")
-  if [[ "${figure_count}" -gt 0 && "${figure_aggregate_dir}" == "${expected_final_aggregate:-}" && "${figure_package}" == "${expected_figure_package:-${final_package}}" && "${figure_allow_incomplete}" == "false" && "${figure_admission_mode}" == "strict" && "${figure_required_count}" == "10" && "${figure_paper_count}" == "10" && "${figure_required_present}" == "true" && "${figure_required_paper}" == "true" && "${figure_e10_status}" == "present-paper-usable" && -z "${figure_missing_kinds}" && "${figure_file_failures}" -eq 0 ]]; then
+  if [[ "${figure_count}" -gt 0 && "${figure_aggregate_dir}" == "${expected_final_aggregate:-}" && "${figure_package}" == "${expected_figure_package:-${final_package}}" && "${figure_allow_incomplete}" == "false" && "${figure_admission_mode}" == "strict" && "${figure_required_count}" == "10" && "${figure_paper_count}" == "10" && "${figure_required_present}" == "true" && "${figure_required_paper}" == "true" && "${figure_e10_status}" == "present-paper-usable" && -z "${figure_missing_kinds}" && "${figure_metadata_missing_count}" == "0" && "${figure_file_failures}" -eq 0 && "${figure_index_failures}" -eq 0 ]]; then
     add_check "paper_figures" \
       "Paper figures must be rendered from the admitted final strict aggregate." \
       "${figures_manifest}" \
       "pass" \
-      "rendered ${figure_count} figure outputs from ${figure_package}"
+      "rendered ${figure_count} figure outputs with caption/claim/scope metadata and figure-index files from ${figure_package}"
   else
     add_check "paper_figures" \
       "Paper figures must be rendered from the admitted final strict aggregate." \
       "${figures_manifest}" \
       "fail" \
-      "unexpected figure manifest: outputs=${figure_count}, aggregate_dir=${figure_aggregate_raw:-missing}, expected_aggregate_dir=${expected_final_aggregate:-missing}, paper_package=${figure_package:-missing}, allow_incomplete=${figure_allow_incomplete}, manifest_admission_mode=${figure_admission_mode}, manifest_required_experiment_count=${figure_required_count}, manifest_paper_usable_experiment_count=${figure_paper_count}, manifest_all_required_present=${figure_required_present}, manifest_all_required_paper_usable=${figure_required_paper}, manifest_E10=${figure_e10_status}, missing_required_figure_kinds=${figure_missing_kinds:-none}, figure_file_failures=${figure_file_failures}${figure_file_problem:+, first_problem=${figure_file_problem}}"
+      "unexpected figure manifest: outputs=${figure_count}, aggregate_dir=${figure_aggregate_raw:-missing}, expected_aggregate_dir=${expected_final_aggregate:-missing}, paper_package=${figure_package:-missing}, allow_incomplete=${figure_allow_incomplete}, manifest_admission_mode=${figure_admission_mode}, manifest_required_experiment_count=${figure_required_count}, manifest_paper_usable_experiment_count=${figure_paper_count}, manifest_all_required_present=${figure_required_present}, manifest_all_required_paper_usable=${figure_required_paper}, manifest_E10=${figure_e10_status}, missing_required_figure_kinds=${figure_missing_kinds:-none}, figure_metadata_missing_count=${figure_metadata_missing_count}, figure_file_failures=${figure_file_failures}${figure_file_problem:+, first_problem=${figure_file_problem}}, figure_index_failures=${figure_index_failures}${figure_index_problem:+, first_index_problem=${figure_index_problem}}"
   fi
 else
   add_check "paper_figures" \
