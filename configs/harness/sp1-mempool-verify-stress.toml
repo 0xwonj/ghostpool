@@ -1,0 +1,33 @@
+name = "sp1-mempool-verify-stress"
+seed = 0
+
+[environment]
+kind = "local-synthetic"
+users = 10
+
+[workload]
+kind = "generated-proof-corpus"
+samples = 10
+tx_count_sweep = "1,2,4,8,10"
+mode_sweep = "uniform,burst"
+submit_window_ms = 1000
+pool_size = 64
+
+[input]
+kind = "generated-eip1559"
+
+[path]
+kind = "proof-corpus-runtime"
+
+[proof]
+kind = "sp1-compressed"
+
+[verifier]
+kind = "matching"
+worker_sweep = "1,2,4,8"
+
+[builder]
+kind = "none"
+
+[measure]
+metrics = ["mempool-verify-stress"]

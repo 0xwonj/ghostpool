@@ -1,0 +1,28 @@
+name = "sp1-proof-cost"
+seed = 0
+
+[environment]
+kind = "local-synthetic"
+users = 30
+
+[workload]
+kind = "generated-proof-corpus"
+samples = 30
+
+[input]
+kind = "generated-eip1559"
+
+[path]
+kind = "proof-corpus-runtime"
+
+[proof]
+kind = "sp1-compressed"
+
+[verifier]
+kind = "matching"
+
+[builder]
+kind = "none"
+
+[measure]
+metrics = ["proof-cost"]

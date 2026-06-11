@@ -1,0 +1,32 @@
+name = "admission-load"
+seed = 0
+
+[environment]
+kind = "local-synthetic"
+users = 576
+
+[workload]
+kind = "steady-arrivals"
+duration_blocks = 12
+arrival_rate = [8, 24, 48]
+pool_size = [128, 512]
+
+[input]
+kind = "generated-eip1559"
+
+[path]
+kind = "admission-runtime"
+
+[proof]
+kind = "insecure-native"
+
+[verifier]
+kind = "matching"
+workers = 1
+
+[builder]
+kind = "local-builder"
+capacity = 32
+
+[measure]
+metrics = ["admission-load"]

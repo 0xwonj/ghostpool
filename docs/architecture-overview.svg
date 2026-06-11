@@ -1,0 +1,336 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1160" viewBox="0 0 1800 1160" role="img" aria-labelledby="title desc">
+  <title id="title">GhostPool Architecture Overview</title>
+  <desc id="desc">High-level GhostPool architecture showing client proving, validator admission, shared nullifier namespace, builder handoff, chain events, crate foundation, and evaluation runtime.</desc>
+
+  <defs>
+    <linearGradient id="headerGradient" x1="48" y1="32" x2="1752" y2="132" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#142830"/>
+      <stop offset="0.58" stop-color="#243849"/>
+      <stop offset="1" stop-color="#35506a"/>
+    </linearGradient>
+    <linearGradient id="namespaceGradient" x1="850" y1="600" x2="1120" y2="710" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff7cc"/>
+      <stop offset="1" stop-color="#ffe08a"/>
+    </linearGradient>
+    <filter id="softShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#23313d" flood-opacity="0.16"/>
+    </filter>
+    <filter id="smallShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="5" stdDeviation="7" flood-color="#23313d" flood-opacity="0.12"/>
+    </filter>
+    <marker id="arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="strokeWidth">
+      <path d="M2 2 L10 6 L2 10 Z" fill="#52616f"/>
+    </marker>
+    <marker id="arrowTeal" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="strokeWidth">
+      <path d="M2 2 L10 6 L2 10 Z" fill="#088575"/>
+    </marker>
+    <marker id="arrowPurple" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="strokeWidth">
+      <path d="M2 2 L10 6 L2 10 Z" fill="#6152be"/>
+    </marker>
+    <marker id="arrowOrange" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="strokeWidth">
+      <path d="M2 2 L10 6 L2 10 Z" fill="#c86324"/>
+    </marker>
+    <style>
+      .bg { fill: #f5f7fa; }
+      .grid { stroke: #e4ebf2; stroke-width: 1; opacity: 0.55; }
+      .header-title { font: 700 39px Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #ffffff; letter-spacing: 0; }
+      .header-subtitle { font: 400 18px Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #dce7ef; letter-spacing: 0; }
+      .lane { fill: #ffffff; stroke: #d7e0ea; stroke-width: 1.2; }
+      .lane-title { font: 700 24px Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #172530; letter-spacing: 0; }
+      .lane-subtitle { font: 500 13px Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #657483; letter-spacing: 0; }
+      .section-title { font: 700 18px Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #1f2d38; letter-spacing: 0; }
+      .card { fill: #ffffff; stroke: #d8e2eb; stroke-width: 1.2; filter: url(#smallShadow); }
+      .card-muted { fill: #f8fafc; stroke: #d8e2eb; stroke-width: 1.2; }
+      .card-title { font: 700 16px Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #1f2d38; letter-spacing: 0; }
+      .card-text { font: 500 12.5px Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #536372; letter-spacing: 0; }
+      .tiny { font: 600 11.5px Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #667686; letter-spacing: 0; }
+      .pill-text { font: 700 11px Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #ffffff; letter-spacing: 0.4px; }
+      .label { font: 700 12px Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #5c6c7b; letter-spacing: 0; }
+      .arrow { fill: none; stroke: #52616f; stroke-width: 2.4; marker-end: url(#arrow); }
+      .arrow-teal { fill: none; stroke: #088575; stroke-width: 2.6; marker-end: url(#arrowTeal); }
+      .arrow-purple { fill: none; stroke: #6152be; stroke-width: 2.6; marker-end: url(#arrowPurple); }
+      .arrow-orange { fill: none; stroke: #c86324; stroke-width: 2.6; marker-end: url(#arrowOrange); }
+      .arrow-dashed { fill: none; stroke: #7a8a99; stroke-width: 2.2; stroke-dasharray: 8 7; marker-end: url(#arrow); }
+      .arrow-soft { fill: none; stroke: #93a3b1; stroke-width: 1.8; marker-end: url(#arrow); }
+      .accent-client { fill: #00a28a; }
+      .accent-validator { fill: #6d5bd0; }
+      .accent-chain { fill: #d97028; }
+      .accent-foundation { fill: #52697b; }
+      .accent-harness { fill: #0e95a8; }
+      .note { fill: #fff3f1; stroke: #f1b0a8; stroke-width: 1.1; }
+      .note-text { font: 700 12px Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #a83b32; letter-spacing: 0; }
+    </style>
+  </defs>
+
+  <rect class="bg" width="1800" height="1160"/>
+  <g opacity="0.55">
+    <path class="grid" d="M0 160 H1800"/>
+    <path class="grid" d="M0 340 H1800"/>
+    <path class="grid" d="M0 520 H1800"/>
+    <path class="grid" d="M0 700 H1800"/>
+    <path class="grid" d="M0 880 H1800"/>
+    <path class="grid" d="M0 1060 H1800"/>
+    <path class="grid" d="M180 0 V1160"/>
+    <path class="grid" d="M360 0 V1160"/>
+    <path class="grid" d="M540 0 V1160"/>
+    <path class="grid" d="M720 0 V1160"/>
+    <path class="grid" d="M900 0 V1160"/>
+    <path class="grid" d="M1080 0 V1160"/>
+    <path class="grid" d="M1260 0 V1160"/>
+    <path class="grid" d="M1440 0 V1160"/>
+    <path class="grid" d="M1620 0 V1160"/>
+  </g>
+
+  <rect x="48" y="32" width="1704" height="100" rx="24" fill="url(#headerGradient)" filter="url(#softShadow)"/>
+  <text x="82" y="76" class="header-title">GhostPool Architecture Overview</text>
+  <text x="82" y="106" class="header-subtitle">Private encrypted-mempool admission with root-bound proofs and a shared slot-nullifier namespace</text>
+  <g transform="translate(1270 57)">
+    <rect x="0" y="0" width="414" height="48" rx="14" fill="#ffffff" opacity="0.13"/>
+    <path d="M20 24 H74" stroke="#dfeef2" stroke-width="2.4" marker-end="url(#arrow)"/>
+    <text x="88" y="28" class="header-subtitle" style="font-size:13px">admission flow</text>
+    <path d="M208 24 H262" stroke="#dfeef2" stroke-width="2.2" stroke-dasharray="8 7" marker-end="url(#arrow)"/>
+    <text x="276" y="28" class="header-subtitle" style="font-size:13px">public events</text>
+  </g>
+
+  <!-- Lanes -->
+  <rect class="lane" x="60" y="176" width="480" height="664" rx="22" filter="url(#softShadow)"/>
+  <rect x="60" y="176" width="480" height="8" rx="4" class="accent-client"/>
+  <text x="90" y="224" class="lane-title">Client / Prover</text>
+  <text x="90" y="247" class="lane-subtitle">hidden sender and nonce stay on this side</text>
+
+  <rect class="lane" x="560" y="176" width="600" height="664" rx="22" filter="url(#softShadow)"/>
+  <rect x="560" y="176" width="600" height="8" rx="4" class="accent-validator"/>
+  <text x="590" y="224" class="lane-title">Validator Sidecar / Admission</text>
+  <text x="590" y="247" class="lane-subtitle">public checks first, proof verification last</text>
+
+  <rect class="lane" x="1180" y="176" width="560" height="664" rx="22" filter="url(#softShadow)"/>
+  <rect x="1180" y="176" width="560" height="8" rx="4" class="accent-chain"/>
+  <text x="1210" y="224" class="lane-title">Builder, Opening, Chain</text>
+  <text x="1210" y="247" class="lane-subtitle">candidate handoff, decryption-time checks, reorg-aware confirmations</text>
+
+  <!-- Client cards -->
+  <rect class="card" x="90" y="272" width="205" height="84" rx="14"/>
+  <text x="112" y="303" class="card-title">Hidden transaction</text>
+  <text x="112" y="327" class="card-text">account key, address</text>
+  <text x="112" y="346" class="card-text">nonce, payload</text>
+
+  <rect class="card" x="315" y="272" width="195" height="84" rx="14"/>
+  <text x="337" y="303" class="card-title">Private witness</text>
+  <text x="337" y="327" class="card-text">EIP-1186 account proof</text>
+  <text x="337" y="346" class="card-text">client-side only</text>
+
+  <rect class="card" x="90" y="394" width="420" height="100" rx="14"/>
+  <text x="112" y="426" class="card-title">Client preparation</text>
+  <text x="112" y="451" class="card-text">select anchor, build EIP-1559 payload, encrypt bytes</text>
+  <text x="112" y="471" class="card-text">compute payload, metadata, ciphertext, and tx commitments</text>
+
+  <rect class="card" x="90" y="532" width="205" height="122" rx="14"/>
+  <text x="112" y="564" class="card-title">Slot nullifier</text>
+  <text x="112" y="588" class="card-text">Gamma = sk * H2C(slot)</text>
+  <text x="112" y="608" class="card-text">NullifierIndex from Gamma</text>
+  <text x="112" y="628" class="card-text">same key for encrypted</text>
+
+  <rect class="card" x="315" y="532" width="195" height="122" rx="14"/>
+  <text x="337" y="564" class="card-title">Leaf proving</text>
+  <text x="337" y="588" class="card-text">pure statement relation</text>
+  <text x="337" y="608" class="card-text">native, SP1, or RISC0</text>
+  <text x="337" y="628" class="card-text">backend manifest binding</text>
+
+  <rect class="card" x="90" y="698" width="420" height="96" rx="14"/>
+  <text x="112" y="731" class="card-title">TxEnvelope</text>
+  <text x="112" y="755" class="card-text">ciphertext, public fee/gas metadata, commitments</text>
+  <text x="112" y="775" class="card-text">anchor, NullifierIndex, leaf proof, protocol binding</text>
+
+  <rect class="note" x="90" y="812" width="420" height="42" rx="12"/>
+  <text x="112" y="838" class="note-text">Privacy boundary: validator must not fetch hidden account witnesses.</text>
+
+  <!-- Validator cards -->
+  <rect class="card" x="590" y="272" width="170" height="84" rx="14"/>
+  <text x="615" y="304" class="card-title">Submit RPC</text>
+  <text x="615" y="328" class="card-text">encrypted envelope</text>
+  <text x="615" y="348" class="card-text">structured rejection</text>
+
+  <rect class="card" x="790" y="272" width="200" height="84" rx="14"/>
+  <text x="815" y="304" class="card-title">Validator node</text>
+  <text x="815" y="328" class="card-text">config, lifecycle, RPC</text>
+  <text x="815" y="348" class="card-text">wires concrete ports</text>
+
+  <rect class="card" x="1015" y="272" width="110" height="84" rx="14"/>
+  <text x="1033" y="302" class="card-title" style="font-size:14px">Chain</text>
+  <text x="1033" y="323" class="card-text">public</text>
+  <text x="1033" y="343" class="card-text">anchors</text>
+
+  <rect class="card" x="590" y="394" width="530" height="184" rx="16"/>
+  <text x="615" y="428" class="section-title">Admission pipeline</text>
+  <g>
+    <rect x="615" y="448" width="150" height="36" rx="10" fill="#f4f8fb" stroke="#d8e2eb"/>
+    <text x="632" y="471" class="tiny">1 decode + meta</text>
+    <rect x="785" y="448" width="150" height="36" rx="10" fill="#f4f8fb" stroke="#d8e2eb"/>
+    <text x="803" y="471" class="tiny">2 commitments</text>
+    <rect x="955" y="448" width="90" height="36" rx="10" fill="#f4f8fb" stroke="#d8e2eb"/>
+    <text x="974" y="471" class="tiny">tx_commit</text>
+
+    <rect x="615" y="498" width="165" height="36" rx="10" fill="#f4f8fb" stroke="#d8e2eb"/>
+    <text x="632" y="521" class="tiny">3 nullifier checks</text>
+    <rect x="800" y="498" width="165" height="36" rx="10" fill="#f4f8fb" stroke="#d8e2eb"/>
+    <text x="818" y="521" class="tiny">4 anchor freshness</text>
+    <rect x="985" y="498" width="90" height="36" rx="10" fill="#f4f8fb" stroke="#d8e2eb"/>
+    <text x="1004" y="521" class="tiny">base fee</text>
+
+    <rect x="615" y="548" width="185" height="36" rx="10" fill="#f0efff" stroke="#cbc6ff"/>
+    <text x="632" y="571" class="tiny" style="fill:#5446a9">5 verify leaf proof</text>
+    <rect x="820" y="548" width="210" height="36" rx="10" fill="#f0efff" stroke="#cbc6ff"/>
+    <text x="838" y="571" class="tiny" style="fill:#5446a9">6 insert or replace entry</text>
+  </g>
+
+  <rect class="card" x="590" y="616" width="240" height="108" rx="14"/>
+  <text x="615" y="650" class="card-title">Verifier port</text>
+  <text x="615" y="674" class="card-text">backend-neutral reports</text>
+  <text x="615" y="694" class="card-text">native reference, SP1, RISC0</text>
+
+  <rect x="850" y="616" width="270" height="108" rx="16" fill="url(#namespaceGradient)" stroke="#e2b642" stroke-width="1.5" filter="url(#smallShadow)"/>
+  <text x="876" y="650" class="card-title" style="fill:#3a2c07; font-size:15px">Shared Nullifier Namespace</text>
+  <text x="876" y="676" class="card-text" style="fill:#5b4a18">Gamma / NullifierIndex</text>
+  <text x="876" y="696" class="card-text" style="fill:#5b4a18">pending, confirmed, replacement key</text>
+
+  <rect class="card" x="590" y="752" width="530" height="78" rx="14"/>
+  <text x="615" y="783" class="card-title">VerifiedPool</text>
+  <text x="615" y="807" class="card-text">admitted encrypted entries with OpeningState::AdmittedPreDecryption</text>
+
+  <!-- Chain cards -->
+  <rect class="card" x="1210" y="272" width="230" height="96" rx="14"/>
+  <text x="1234" y="305" class="card-title">Builder-safe view</text>
+  <text x="1234" y="330" class="card-text">encrypted candidates</text>
+  <text x="1234" y="350" class="card-text">freshness revalidation</text>
+
+  <rect class="card" x="1470" y="272" width="230" height="96" rx="14"/>
+  <text x="1494" y="305" class="card-title">Builder / adapter</text>
+  <text x="1494" y="330" class="card-text">selects encrypted payloads</text>
+  <text x="1494" y="350" class="card-text">does not learn pre-open data</text>
+
+  <rect class="card" x="1210" y="424" width="230" height="116" rx="14"/>
+  <text x="1234" y="458" class="card-title">Opening adapter</text>
+  <text x="1234" y="482" class="card-text">authenticates transcript</text>
+  <text x="1234" y="502" class="card-text">decrypts ciphertext</text>
+  <text x="1234" y="522" class="card-text">checks payload commitment</text>
+
+  <rect class="card" x="1470" y="424" width="230" height="116" rx="14"/>
+  <text x="1494" y="458" class="card-title">Opening state</text>
+  <text x="1494" y="482" class="card-text">valid payload</text>
+  <text x="1494" y="502" class="card-text">mismatch or failure</text>
+  <text x="1494" y="522" class="card-text">expired unopened</text>
+
+  <rect class="card" x="1210" y="596" width="230" height="116" rx="14"/>
+  <text x="1234" y="630" class="card-title">Chain events</text>
+  <text x="1234" y="654" class="card-text">new canonical blocks</text>
+  <text x="1234" y="674" class="card-text">reorg rollback/apply</text>
+  <text x="1234" y="694" class="card-text">anchor window updates</text>
+
+  <rect class="card" x="1470" y="596" width="230" height="116" rx="14"/>
+  <text x="1494" y="630" class="card-title">Confirmed artifacts</text>
+  <text x="1494" y="654" class="card-text">encrypted envelope</text>
+  <text x="1494" y="674" class="card-text">plaintext DLEQ</text>
+  <text x="1494" y="694" class="card-text">retained over reorg horizon</text>
+
+  <rect class="card" x="1210" y="752" width="500" height="78" rx="14"/>
+  <text x="1234" y="783" class="card-title">Plaintext compatibility path</text>
+  <text x="1234" y="807" class="card-text">signature gives pk/address; SEC1(Gamma) + DLEQProof proves the same slot key</text>
+
+  <!-- Data-flow arrows -->
+  <path class="arrow-teal" d="M295 314 H315"/>
+  <path class="arrow-teal" d="M192 356 V394"/>
+  <path class="arrow-teal" d="M413 356 C413 374 413 378 413 394"/>
+  <path class="arrow-teal" d="M300 494 V532"/>
+  <path class="arrow-teal" d="M397 494 V532"/>
+  <path class="arrow-teal" d="M192 654 V698"/>
+  <path class="arrow-teal" d="M413 654 V698"/>
+  <path class="arrow-purple" d="M510 746 C555 746 548 314 590 314"/>
+  <path class="arrow-purple" d="M760 314 H790"/>
+  <path class="arrow-purple" d="M890 356 V394"/>
+  <path class="arrow-dashed" d="M1048 356 C1048 372 1022 378 1022 394"/>
+  <path class="arrow-purple" d="M855 578 C835 594 790 600 750 616"/>
+  <path class="arrow-purple" d="M960 578 C978 594 982 604 982 616"/>
+  <path class="arrow-purple" d="M985 724 V752"/>
+  <path class="arrow-orange" d="M1120 791 C1170 760 1170 320 1210 320"/>
+  <path class="arrow-orange" d="M1440 320 H1470"/>
+  <path class="arrow-orange" d="M1585 368 C1585 392 1325 396 1325 424"/>
+  <path class="arrow-orange" d="M1440 482 H1470"/>
+  <path class="arrow-dashed" d="M1440 704 C1455 724 1455 724 1470 704"/>
+  <path class="arrow-dashed" d="M1470 654 C1380 565 1240 565 1120 660"/>
+  <path class="arrow-dashed" d="M1210 752 C1145 738 1090 718 1032 724"/>
+  <path class="arrow-dashed" d="M1210 632 C1140 610 1120 548 1120 500"/>
+
+  <!-- Foundation and harness panels -->
+  <rect class="lane" x="60" y="888" width="1120" height="224" rx="22" filter="url(#softShadow)"/>
+  <rect x="60" y="888" width="1120" height="8" rx="4" class="accent-foundation"/>
+  <text x="90" y="932" class="lane-title">Protocol Crate Foundation</text>
+  <text x="90" y="956" class="lane-subtitle">dependency direction stays inward: wire types and canonical encodings are the stable base</text>
+
+  <g>
+    <rect class="card-muted" x="90" y="988" width="132" height="72" rx="12"/>
+    <text x="108" y="1018" class="card-title" style="font-size:14px">primitives</text>
+    <text x="108" y="1040" class="tiny">wire objects</text>
+    <text x="108" y="1056" class="tiny">encoding</text>
+
+    <rect class="card-muted" x="240" y="988" width="132" height="72" rx="12"/>
+    <text x="258" y="1018" class="card-title" style="font-size:14px">commitments</text>
+    <text x="258" y="1040" class="tiny">Keccak wire</text>
+    <text x="258" y="1056" class="tiny">tx/public inputs</text>
+
+    <rect class="card-muted" x="390" y="988" width="132" height="72" rx="12"/>
+    <text x="408" y="1018" class="card-title" style="font-size:14px">crypto</text>
+    <text x="408" y="1040" class="tiny">H2C, Gamma</text>
+    <text x="408" y="1056" class="tiny">DLEQ</text>
+
+    <rect class="card-muted" x="540" y="988" width="132" height="72" rx="12"/>
+    <text x="558" y="1018" class="card-title" style="font-size:14px">statement</text>
+    <text x="558" y="1040" class="tiny">pure checker</text>
+    <text x="558" y="1056" class="tiny">leaf relation</text>
+
+    <rect class="card-muted" x="690" y="988" width="132" height="72" rx="12"/>
+    <text x="708" y="1018" class="card-title" style="font-size:14px">proof-types</text>
+    <text x="708" y="1040" class="tiny">manifest</text>
+    <text x="708" y="1056" class="tiny">journal</text>
+
+    <rect class="card-muted" x="840" y="988" width="132" height="72" rx="12"/>
+    <text x="858" y="1018" class="card-title" style="font-size:14px">ports</text>
+    <text x="858" y="1040" class="tiny">prover/verifier</text>
+    <text x="858" y="1056" class="tiny">opening/chain</text>
+
+    <rect class="card-muted" x="990" y="988" width="132" height="72" rx="12"/>
+    <text x="1008" y="1018" class="card-title" style="font-size:14px">assembly</text>
+    <text x="1008" y="1040" class="tiny">mempool</text>
+    <text x="1008" y="1056" class="tiny">validator</text>
+  </g>
+
+  <rect class="lane" x="1200" y="888" width="540" height="224" rx="22" filter="url(#softShadow)"/>
+  <rect x="1200" y="888" width="540" height="8" rx="4" class="accent-harness"/>
+  <text x="1230" y="932" class="lane-title">Paper Evaluation Runtime</text>
+  <text x="1230" y="956" class="lane-subtitle">small protocol runtime plus trace reducers, not claim certification</text>
+
+  <g>
+    <rect class="card-muted" x="1230" y="988" width="88" height="64" rx="12"/>
+    <text x="1249" y="1022" class="card-title" style="font-size:14px">config</text>
+    <rect class="card-muted" x="1340" y="988" width="96" height="64" rx="12"/>
+    <text x="1358" y="1015" class="card-title" style="font-size:14px">RunPlan</text>
+    <text x="1358" y="1038" class="tiny">explicit row</text>
+    <rect class="card-muted" x="1458" y="988" width="126" height="64" rx="12"/>
+    <text x="1476" y="1015" class="card-title" style="font-size:14px">runtime trace</text>
+    <text x="1476" y="1038" class="tiny">real events</text>
+    <rect class="card-muted" x="1606" y="988" width="104" height="64" rx="12"/>
+    <text x="1624" y="1015" class="card-title" style="font-size:14px">figures</text>
+    <text x="1624" y="1038" class="tiny">CSV inputs</text>
+    <path class="arrow-soft" d="M1318 1020 H1340"/>
+    <path class="arrow-soft" d="M1436 1020 H1458"/>
+    <path class="arrow-soft" d="M1584 1020 H1606"/>
+  </g>
+  <!-- Accent badges -->
+  <g>
+    <rect x="90" y="190" width="110" height="24" rx="12" class="accent-client"/>
+    <text x="110" y="207" class="pill-text">PRIVATE SIDE</text>
+    <rect x="590" y="190" width="150" height="24" rx="12" class="accent-validator"/>
+    <text x="610" y="207" class="pill-text">ADMISSION CORE</text>
+    <rect x="1210" y="190" width="130" height="24" rx="12" class="accent-chain"/>
+    <text x="1228" y="207" class="pill-text">PUBLIC EVENTS</text>
+  </g>
+</svg>

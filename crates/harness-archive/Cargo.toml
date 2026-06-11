@@ -1,0 +1,60 @@
+[package]
+name = "ghostpool-harness"
+description = "Scenario harness for GhostPool integration and experiment runs"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[features]
+default = []
+json-rpc = ["ghostpool-chain/json-rpc", "ghostpool-client/json-rpc"]
+reth = ["ghostpool-chain/reth"]
+reth-dev-fixture = [
+    "reth",
+    "json-rpc",
+    "dep:alloy-rlp",
+    "dep:alloy-trie",
+    "dep:reth-alloy-consensus",
+    "dep:reth-db",
+    "dep:reth-db-api",
+]
+sp1 = [
+    "ghostpool-prover-backends/sp1",
+    "ghostpool-verifier-backends/sp1",
+]
+
+[dependencies]
+alloy-primitives.workspace = true
+alloy-rlp = { workspace = true, optional = true }
+alloy-trie = { workspace = true, optional = true }
+async-trait.workspace = true
+bytes.workspace = true
+clap.workspace = true
+ghostpool-chain = { workspace = true, features = ["local-synthetic"] }
+ghostpool-client = { workspace = true, features = ["chain-provider"] }
+ghostpool-commitments.workspace = true
+ghostpool-crypto.workspace = true
+ghostpool-mempool.workspace = true
+ghostpool-opening.workspace = true
+ghostpool-primitives.workspace = true
+ghostpool-proof-types.workspace = true
+ghostpool-prover.workspace = true
+ghostpool-prover-backends = { workspace = true, features = ["insecure"] }
+ghostpool-statement.workspace = true
+ghostpool-verifier.workspace = true
+ghostpool-verifier-backends = { workspace = true, features = [
+    "insecure",
+] }
+parking_lot.workspace = true
+rand_core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+# Reth dev-fixture support for local E10 evidence production.
+reth-alloy-consensus = { package = "alloy-consensus", version = "1.8.3", optional = true }
+reth-db = { workspace = true, optional = true }
+reth-db-api = { workspace = true, optional = true }

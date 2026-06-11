@@ -1,0 +1,30 @@
+name = "sp1-verifier-throughput"
+seed = 0
+
+[environment]
+kind = "local-synthetic"
+users = 30
+
+[workload]
+kind = "generated-proof-corpus"
+samples = 30
+
+[input]
+kind = "generated-eip1559"
+
+[path]
+kind = "proof-corpus-runtime"
+
+[proof]
+kind = "sp1-compressed"
+
+[verifier]
+kind = "matching"
+worker_sweep = "1,2,4,8"
+replay_iterations = 20
+
+[builder]
+kind = "none"
+
+[measure]
+metrics = ["verifier-throughput"]

@@ -1,0 +1,33 @@
+name = "sp1-compressed-smoke"
+seed = 0
+
+[environment]
+kind = "local-synthetic"
+users = 1
+max_envelope_size = 2097152
+
+[workload]
+kind = "steady-arrivals"
+duration_blocks = 1
+arrival_rate = 1
+pool_size = 16
+
+[input]
+kind = "generated-eip1559"
+
+[path]
+kind = "admission-runtime"
+
+[proof]
+kind = "sp1-compressed"
+
+[verifier]
+kind = "matching"
+workers = 1
+
+[builder]
+kind = "local-builder"
+capacity = 1
+
+[measure]
+metrics = ["admission-load", "bandwidth-overhead"]

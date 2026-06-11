@@ -1,48 +1,46 @@
-//! Harness error types.
+use std::path::PathBuf;
 
 use thiserror::Error;
 
-/// Result type for harness operations.
 pub type HarnessResult<T> = Result<T, HarnessError>;
 
-/// Errors returned by the harness.
 #[derive(Debug, Error)]
-#[non_exhaustive]
 pub enum HarnessError {
-    /// Filesystem failure.
-    #[error("io error: {0}")]
-    Io(#[from] std::io::Error),
-    /// JSON serialization failure.
-    #[error("json error: {0}")]
-    Json(#[from] serde_json::Error),
-    /// Chain provider failure.
-    #[error("chain error: {0}")]
-    Chain(#[from] ghostpool_chain::Error),
-    /// Client preparation failure.
-    #[error("client error: {0}")]
-    Client(#[from] ghostpool_client::ClientError),
-    /// Mempool failure.
-    #[error("mempool error: {0}")]
-    Mempool(#[from] ghostpool_mempool::Error),
-    /// Prover failure.
-    #[error("prover error: {0}")]
-    Prover(#[from] ghostpool_prover::ProverError),
-    /// Concrete prover backend failure.
-    #[error("prover backend error: {0}")]
-    ProverBackend(#[from] ghostpool_prover_backends::ProverBackendError),
-    /// Verifier failure.
-    #[error("verifier error: {0}")]
-    Verifier(#[from] ghostpool_verifier::VerifyError),
-    /// Cryptographic primitive failure.
-    #[error("crypto error: {0}")]
-    Crypto(#[from] ghostpool_crypto::CryptoError),
-    /// Invalid harness configuration.
-    #[error("invalid harness config: {0}")]
+    #[error("I/O error at {path:?}: {source}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("TOML parse error in {path:?}: {source}")]
+    Toml {
+        path: PathBuf,
+        #[source]
+        source: toml::de::Error,
+    },
+    #[error("JSON error at {path:?}: {source}")]
+    Json {
+        path: PathBuf,
+        #[source]
+        source: serde_json::Error,
+    },
+    #[error("invalid config: {0}")]
     InvalidConfig(String),
-    /// Scenario assertion failed.
-    #[error("scenario assertion failed: {0}")]
-    ScenarioAssertion(String),
-    /// Requested mode is not available in this build.
-    #[error("unsupported harness mode: {0}")]
-    Unsupported(String),
+    #[error("invalid plan: {0}")]
+    InvalidPlan(String),
+    #[error("unsupported run: {0}")]
+    UnsupportedRun(String),
+    #[error("invalid metric: {0}")]
+    InvalidMetric(String),
+    #[error("runtime error: {0}")]
+    Runtime(String),
+    #[error("invalid CSV at {path:?}: {message}")]
+    InvalidCsv { path: PathBuf, message: String },
+}
+
+pub fn io_error(path: impl Into<PathBuf>, source: std::io::Error) -> HarnessError {
+    HarnessError::Io {
+        path: path.into(),
+        source,
+    }
 }

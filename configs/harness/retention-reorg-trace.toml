@@ -1,0 +1,35 @@
+name = "retention-reorg-trace"
+seed = 0
+
+[environment]
+kind = "local-synthetic"
+users = 19
+block_window = 4
+reorg_horizon_blocks = 4
+
+[workload]
+kind = "retention-trace"
+initial_pool = 16
+duration_blocks = 6
+prune_after_blocks = 4
+reorg_depth = 3
+
+[input]
+kind = "generated-eip1559"
+
+[path]
+kind = "admission-runtime"
+
+[proof]
+kind = "insecure-native"
+
+[verifier]
+kind = "matching"
+workers = 1
+
+[builder]
+kind = "local-builder"
+capacity = 16
+
+[measure]
+metrics = ["retention-reorg"]

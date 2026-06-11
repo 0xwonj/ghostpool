@@ -21,6 +21,7 @@ config.local.toml
 logs/
 
 # Python helpers
+.venv/
 __pycache__/
 *.pyc
 

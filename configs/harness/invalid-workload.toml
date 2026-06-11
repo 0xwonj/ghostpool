@@ -1,0 +1,41 @@
+name = "invalid-workload"
+seed = 0
+
+[environment]
+kind = "local-synthetic"
+users = 96
+block_window = 4
+
+[workload]
+kind = "invalid-mix"
+total_transactions = 96
+invalid_fraction = [0.0, 0.25, 0.5]
+rejection_class = [
+    "malformed-envelope",
+    "invalid-proof",
+    "duplicate-nullifier",
+    "stale-anchor",
+    "confirmed-nullifier-resubmission",
+]
+arrival_rate = 24
+pool_size = 128
+
+[input]
+kind = "generated-eip1559"
+
+[path]
+kind = "admission-runtime"
+
+[proof]
+kind = "insecure-native"
+
+[verifier]
+kind = "matching"
+workers = 1
+
+[builder]
+kind = "local-builder"
+capacity = 24
+
+[measure]
+metrics = ["invalid-workload"]

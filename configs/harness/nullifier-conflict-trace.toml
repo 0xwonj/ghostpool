@@ -1,0 +1,32 @@
+name = "nullifier-conflict-trace"
+seed = 0
+
+[environment]
+kind = "local-synthetic"
+users = 16
+
+[workload]
+kind = "duplicate-slot"
+slots = 16
+attempts_per_slot = 3
+include_plaintext_compatible = 0
+
+[input]
+kind = "generated-eip1559"
+
+[path]
+kind = "admission-runtime"
+
+[proof]
+kind = "insecure-native"
+
+[verifier]
+kind = "matching"
+workers = 1
+
+[builder]
+kind = "local-builder"
+capacity = 16
+
+[measure]
+metrics = ["nullifier-conflict"]
