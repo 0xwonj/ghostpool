@@ -104,6 +104,12 @@ statement branches:
 | `HighSSignature` | covered |
 | `SignatureRecoveryFailed` | covered |
 | `SenderAddressMismatch` | covered |
+| `AnchorHeaderHashMismatch` | covered |
+| `AnchorHeaderRlpInvalid` | covered (non-header bytes and trailing bytes) |
+| `AnchorBlockNumberMismatch` | covered |
+| `AnchorStateRootMismatch` | covered |
+| `AnchorBaseFeeMissing` | covered |
+| `AnchorBaseFeeMismatch` | covered |
 | `AccountProofInvalid` | covered |
 | `AccountRlpInvalid` | covered |
 | `NonceMismatch` | covered |
@@ -115,7 +121,6 @@ statement branches:
 | `CostOverflow` | covered |
 | `InsufficientBalance` | covered |
 | `PublicMetadataMismatch` | covered |
-| `PayloadOpeningMismatch` | covered |
 | `PayloadCommitmentMismatch` | covered |
 | `PublicMetaCommitmentMismatch` | covered |
 | `TxCommitMismatch` | covered |

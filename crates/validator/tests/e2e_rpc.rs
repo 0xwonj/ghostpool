@@ -82,6 +82,7 @@ async fn rpc_health_check() {
     config.rpc = RpcConfig {
         listen_addr: SocketAddr::from(([127, 0, 0, 1], port)),
         max_connections: 10,
+        ..RpcConfig::default()
     };
 
     let mut node = build_node(config, mock_chain());
@@ -116,6 +117,7 @@ async fn rpc_submit_and_stats() {
     config.rpc = RpcConfig {
         listen_addr: SocketAddr::from(([127, 0, 0, 1], port)),
         max_connections: 10,
+        ..RpcConfig::default()
     };
 
     let mut node = build_node(config, mock_chain());
@@ -165,6 +167,7 @@ async fn rpc_block_event_confirms_and_removes() {
     config.rpc = RpcConfig {
         listen_addr: SocketAddr::from(([127, 0, 0, 1], port)),
         max_connections: 10,
+        ..RpcConfig::default()
     };
 
     let chain = mock_chain();

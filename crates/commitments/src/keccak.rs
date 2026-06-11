@@ -2,9 +2,9 @@
 
 use alloy_primitives::{B256, keccak256};
 use ghostpool_primitives::{
-    CanonicalEncode, CiphertextCommitment, CommitmentSuiteId, LeafPublicInputs, NullifierIndex,
-    PayloadCommitment, ProtocolBinding, ProtocolHash, PublicMeta, PublicMetaCommitment, TxCommit,
-    encode_b256, encode_bytes, encode_u8, encode_u16, encode_u64, encode_u256,
+    CanonicalEncode, CiphertextCommitment, CommitmentSuiteId, EncryptionBindingContext,
+    LeafPublicInputs, NullifierIndex, PayloadCommitment, ProtocolBinding, ProtocolHash, PublicMeta,
+    PublicMetaCommitment, TxCommit, encode_b256, encode_bytes, encode_u8, encode_u64, encode_u256,
 };
 
 use crate::{CiphertextCommitmentInput, CommitmentSuite, TxCommitInput};
@@ -19,8 +19,10 @@ pub const DOMAIN_PROTOCOL_HASH: &[u8] = b"ghostpool/protocol-hash/v1";
 pub const DOMAIN_LEAF_PUBLIC_INPUT_SCHEMA: &[u8] = b"ghostpool/leaf-public-input-schema/v1";
 /// Leaf public-input value hash domain.
 pub const DOMAIN_LEAF_PUBLIC_INPUTS: &[u8] = b"ghostpool/leaf-public-inputs/v1";
-/// Encryption binding domain.
-pub const DOMAIN_ENCRYPTION_BINDING: &[u8] = b"ghostpool/encryption-binding/v1";
+/// Encryption binding domain (re-exported from primitives: the encoding is
+/// shared with the encrypted-envelope binding AAD).
+pub const DOMAIN_ENCRYPTION_BINDING: &[u8] =
+    ghostpool_primitives::DOMAIN_ENCRYPTION_BINDING_CONTEXT;
 /// Ciphertext commitment domain.
 pub const DOMAIN_CIPHERTEXT: &[u8] = b"ghostpool/ciphertext/v1";
 /// Transaction commitment domain.
@@ -133,15 +135,14 @@ fn keccak_domain(domain: &[u8], build: impl FnOnce(&mut Vec<u8>)) -> B256 {
 }
 
 fn encode_encryption_context(out: &mut Vec<u8>, input: &CiphertextCommitmentInput<'_>) {
-    encode_bytes(out, DOMAIN_ENCRYPTION_BINDING);
-    encode_u64(out, input.chain_id);
-    encode_u8(out, input.protocol_version);
-    encode_u16(out, input.encryption_header.scheme_id);
-    encode_b256(out, input.encryption_header.key_provider_id);
-    encode_bytes(out, &input.encryption_header.key_id_or_epoch);
-    encode_b256(out, input.anchor.block_hash);
-    encode_b256(out, input.anchor.state_root);
-    input.public_meta_commitment.encode(out);
-    input.nullifier.encode(out);
-    input.payload_commitment.encode(out);
+    EncryptionBindingContext {
+        chain_id: input.chain_id,
+        protocol_version: input.protocol_version,
+        encryption_header: input.encryption_header,
+        anchor: input.anchor,
+        public_meta_commitment: input.public_meta_commitment,
+        nullifier: input.nullifier,
+        payload_commitment: input.payload_commitment,
+    }
+    .encode_canonical(out);
 }

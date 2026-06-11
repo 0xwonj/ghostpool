@@ -24,7 +24,10 @@ pub const SP1_LEAF_GUEST_INPUT_DOMAIN: &[u8] = b"ghostpool/sp1-leaf-guest-input/
 pub const SP1_LEAF_GUEST_INPUT_ENCODING_ID: &[u8] = SP1_LEAF_GUEST_INPUT_DOMAIN;
 
 /// SP1 leaf witness sub-encoding domain.
-pub const SP1_LEAF_WITNESS_DOMAIN: &[u8] = b"ghostpool/sp1-leaf-witness/v1";
+///
+/// v2 adds the RLP-encoded anchor header witness for in-statement anchor
+/// binding. v1-encoded witnesses fail closed with a domain mismatch.
+pub const SP1_LEAF_WITNESS_DOMAIN: &[u8] = b"ghostpool/sp1-leaf-witness/v2";
 
 /// Default upper bound for an encoded SP1 leaf guest input.
 pub const DEFAULT_MAX_SP1_LEAF_GUEST_INPUT_BYTES: usize = 4 * 1024 * 1024;
@@ -40,6 +43,7 @@ const MAX_ACCOUNT_PROOF_TOTAL_BYTES: usize = 512 * 1024;
 const MAX_CIPHERTEXT_BYTES: usize = 512 * 1024;
 const MAX_ENCRYPTION_HEADER_COMPONENT_BYTES: usize = 64 * 1024;
 const MAX_ENCRYPTION_SCHEME_WITNESS_BYTES: usize = 64 * 1024;
+const MAX_ANCHOR_HEADER_BYTES: usize = 4_096;
 
 /// Private input consumed by the SP1 leaf guest.
 pub struct Sp1LeafGuestInput {
@@ -165,9 +169,12 @@ pub enum Sp1LeafInputError {
 }
 
 /// Encode an SP1 leaf guest input with the default size bound.
+///
+/// The returned buffer contains the signing scalar and is zeroized on drop.
+/// Intermediate reallocations during encoding are not scrubbed.
 pub fn encode_sp1_leaf_guest_input(
     input: &Sp1LeafGuestInput,
-) -> Result<Vec<u8>, Sp1LeafInputError> {
+) -> Result<zeroize::Zeroizing<Vec<u8>>, Sp1LeafInputError> {
     input.validate()?;
 
     let mut out = Vec::new();
@@ -183,7 +190,7 @@ pub fn encode_sp1_leaf_guest_input(
             max: DEFAULT_MAX_SP1_LEAF_GUEST_INPUT_BYTES,
         });
     }
-    Ok(out)
+    Ok(zeroize::Zeroizing::new(out))
 }
 
 /// Decode an SP1 leaf guest input with the default size bound.
@@ -222,7 +229,11 @@ pub fn decode_sp1_leaf_guest_input_with_limit(
 }
 
 /// Encode the SP1 leaf private witness sub-field.
-pub fn encode_sp1_leaf_witness(witness: &LeafWitness) -> Result<Vec<u8>, Sp1LeafInputError> {
+///
+/// The returned buffer contains the signing scalar and is zeroized on drop.
+pub fn encode_sp1_leaf_witness(
+    witness: &LeafWitness,
+) -> Result<zeroize::Zeroizing<Vec<u8>>, Sp1LeafInputError> {
     let mut out = Vec::new();
     out.extend_from_slice(SP1_LEAF_WITNESS_DOMAIN);
     encode_bytes(&mut out, &witness.signed_eip1559_tx);
@@ -238,7 +249,8 @@ pub fn encode_sp1_leaf_witness(witness: &LeafWitness) -> Result<Vec<u8>, Sp1Leaf
     for node in &witness.account_proof.proof_nodes {
         encode_bytes(&mut out, node);
     }
-    out.extend_from_slice(&witness.nullifier_witness.signing_scalar.to_bytes());
+    encode_bytes(&mut out, &witness.anchor_header_rlp);
+    out.extend_from_slice(witness.nullifier_witness.signing_scalar.to_bytes().as_ref());
     encode_u16(
         &mut out,
         witness.encryption_binding.encryption_header.scheme_id,
@@ -260,7 +272,7 @@ pub fn encode_sp1_leaf_witness(witness: &LeafWitness) -> Result<Vec<u8>, Sp1Leaf
     );
     encode_bytes(&mut out, &witness.encryption_binding.ciphertext);
     encode_bytes(&mut out, &witness.encryption_binding.scheme_witness);
-    Ok(out)
+    Ok(zeroize::Zeroizing::new(out))
 }
 
 /// Decode the SP1 leaf private witness sub-field.
@@ -328,6 +340,9 @@ pub fn decode_sp1_leaf_witness(
         proof_nodes.push(Bytes::copy_from_slice(node));
     }
 
+    let anchor_header_rlp = Bytes::copy_from_slice(
+        cursor.read_bounded_bytes(limits.max_anchor_header_bytes, "anchor_header_rlp")?,
+    );
     let signing_scalar = SigningScalar::from_bytes(cursor.read_array()?)
         .map_err(|err| Sp1LeafInputError::MalformedWitness(err.to_string()))?;
     let encryption_header = ghostpool_primitives::EncryptionHeader::new(
@@ -362,6 +377,7 @@ pub fn decode_sp1_leaf_witness(
             account_rlp,
             proof_nodes,
         },
+        anchor_header_rlp,
         nullifier_witness: NullifierWitness { signing_scalar },
         encryption_binding: EncryptionBindingWitness {
             encryption_header,
@@ -476,6 +492,11 @@ fn validate_decoder_statement_limits(limits: StatementLimits) -> Result<(), Sp1L
         limits.max_encryption_scheme_witness_bytes,
         MAX_ENCRYPTION_SCHEME_WITNESS_BYTES,
     )?;
+    ensure_limit(
+        "max_anchor_header_bytes",
+        limits.max_anchor_header_bytes,
+        MAX_ANCHOR_HEADER_BYTES,
+    )?;
     Ok(())
 }
 
@@ -528,6 +549,8 @@ fn max_sp1_leaf_witness_size(limits: StatementLimits) -> Option<usize> {
         .checked_add(core::mem::size_of::<u64>())?
         .checked_add(node_prefix_bytes)?
         .checked_add(limits.max_account_proof_total_bytes)?
+        .checked_add(core::mem::size_of::<u32>())?
+        .checked_add(limits.max_anchor_header_bytes)?
         .checked_add(32)?
         .checked_add(core::mem::size_of::<u16>())?
         .checked_add(32)?
@@ -733,6 +756,7 @@ mod tests {
                 account_rlp: Some(vec![0xc0]),
                 proof_nodes: vec![Bytes::from_static(b"node")],
             },
+            anchor_header_rlp: Bytes::from_static(b"anchor-header-rlp"),
             nullifier_witness: NullifierWitness {
                 signing_scalar: SigningScalar::from_bytes([1u8; 32]).unwrap(),
             },
@@ -767,8 +791,8 @@ mod tests {
         assert_eq!(decoded.statement_config, input.statement_config);
         assert_eq!(decoded.public_inputs, input.public_inputs);
         assert_eq!(
-            decoded.witness.nullifier_witness.signing_scalar.to_bytes(),
-            input.witness.nullifier_witness.signing_scalar.to_bytes()
+            *decoded.witness.nullifier_witness.signing_scalar.to_bytes(),
+            *input.witness.nullifier_witness.signing_scalar.to_bytes()
         );
         assert_eq!(
             decoded.witness.encryption_binding,
@@ -855,6 +879,37 @@ mod tests {
                 field: "max_account_proof_nodes",
                 ..
             })
+        ));
+    }
+
+    #[test]
+    fn sp1_leaf_witness_roundtrips_anchor_header() {
+        let encoded = encode_sp1_leaf_witness(&witness()).unwrap();
+        let decoded = decode_sp1_leaf_witness(&encoded, StatementLimits::default()).unwrap();
+        assert_eq!(decoded.anchor_header_rlp, witness().anchor_header_rlp);
+    }
+
+    #[test]
+    fn sp1_leaf_witness_rejects_v1_domain() {
+        let mut encoded = encode_sp1_leaf_witness(&witness()).unwrap();
+        let v1 = b"ghostpool/sp1-leaf-witness/v1";
+        encoded[..v1.len()].copy_from_slice(v1);
+
+        assert!(matches!(
+            decode_sp1_leaf_witness(&encoded, StatementLimits::default()),
+            Err(Sp1LeafInputError::DomainMismatch)
+        ));
+    }
+
+    #[test]
+    fn sp1_leaf_witness_rejects_oversized_anchor_header() {
+        let mut w = witness();
+        w.anchor_header_rlp = Bytes::from(vec![0u8; MAX_ANCHOR_HEADER_BYTES + 1]);
+        let encoded = encode_sp1_leaf_witness(&w).unwrap();
+
+        assert!(matches!(
+            decode_sp1_leaf_witness(&encoded, StatementLimits::default()),
+            Err(Sp1LeafInputError::MalformedWitness(_))
         ));
     }
 

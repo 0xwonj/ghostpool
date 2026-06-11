@@ -11,10 +11,10 @@ use ghostpool_prover::{LeafProver, LeafProvingRequest};
 use ghostpool_statement::{LeafWitness, NullifierWitness};
 
 use crate::{
-    AccountProofRequest, ClientEncryptionAdapter, ClientError, ClientPrivacyReport, ClientResult,
-    EncryptionBindingRequestContext, EncryptionRequest, GhostPoolClient,
-    LocalSignerWitnessProvider, PreparationReport, PrepareEncryptedTransactionRequest,
-    PreparedEncryptedTransaction, SigningWitnessRequest,
+    AccountProofRequest, AnchorHeaderRequest, ClientEncryptionAdapter, ClientError,
+    ClientPrivacyReport, ClientResult, EncryptionBindingRequestContext, EncryptionRequest,
+    GhostPoolClient, LocalSignerWitnessProvider, PreparationReport,
+    PrepareEncryptedTransactionRequest, PreparedEncryptedTransaction, SigningWitnessRequest,
 };
 
 impl<W, K, P, E, S> GhostPoolClient<W, K, P, E, S>
@@ -73,6 +73,33 @@ where
                 anchor: request.anchor,
             })
             .await?;
+        let header_response = self
+            .witness_provider
+            .anchor_header(&AnchorHeaderRequest {
+                chain_id: self.config.domain.chain_id,
+                anchor: request.anchor,
+            })
+            .await?;
+
+        // Fail fast on bad witnesses before spending proving work. The
+        // statement re-enforces both relations in-proof.
+        ghostpool_statement::verify_anchor_header_witness(
+            &header_response.header_rlp,
+            &request.anchor,
+        )
+        .map_err(|source| ClientError::WitnessVerification {
+            context: "anchor header witness",
+            source,
+        })?;
+        ghostpool_statement::verify_account_proof_witness(
+            sender,
+            &account_response.witness,
+            request.anchor.state_root,
+        )
+        .map_err(|source| ClientError::WitnessVerification {
+            context: "account proof witness",
+            source,
+        })?;
 
         let commitment_suite = self.config.proof_manifest.commitment_suite()?;
         let nullifier_h2c_suite = resolve_nullifier_h2c_suite(&self.config.nullifier_h2c_suite_id)?;
@@ -167,6 +194,7 @@ where
             signed_eip1559_tx: signed_payload,
             public_meta: public_meta.clone(),
             account_proof: account_response.witness,
+            anchor_header_rlp: header_response.header_rlp,
             nullifier_witness: NullifierWitness {
                 signing_scalar: signing_response.signing_scalar,
             },
@@ -317,7 +345,7 @@ mod tests {
 
     fn sign_tx(tx: TxEip1559, secret: &SigningScalar) -> bytes::Bytes {
         let signature =
-            sign_message(B256::from(secret.to_bytes()), tx.signature_hash()).expect("sign tx");
+            sign_message(B256::from(*secret.to_bytes()), tx.signature_hash()).expect("sign tx");
         bytes::Bytes::from(tx.into_signed(signature).encoded_2718().to_vec())
     }
 
@@ -444,6 +472,7 @@ mod tests {
         bytes::Bytes,
         Address,
         ChainAnchor,
+        AlloyBytes,
         AccountProofWitness,
         ProofBackendManifest,
     ) {
@@ -453,14 +482,24 @@ mod tests {
         let sender = secret.ethereum_address();
         let (state_root, proof_witness) =
             account_proof(sender, tx.nonce, U256::from(1_000_000_000u64));
-        let anchor = ChainAnchor::new(B256::repeat_byte(0xAA), 100, state_root, U256::from(10));
+        let (anchor, header_rlp) =
+            ghostpool_statement::test_utils::anchor_with_header(100, state_root, 10);
         let manifest = production_fixture_manifest();
-        (secret, signed_tx, sender, anchor, proof_witness, manifest)
+        (
+            secret,
+            signed_tx,
+            sender,
+            anchor,
+            header_rlp,
+            proof_witness,
+            manifest,
+        )
     }
 
     #[tokio::test]
     async fn client_prepares_envelope_accepted_by_native_statement_checker() {
-        let (secret, signed_tx, sender, anchor, proof_witness, manifest) = setup_preparation_case();
+        let (secret, signed_tx, sender, anchor, header_rlp, proof_witness, manifest) =
+            setup_preparation_case();
         let config = ClientConfig::new(
             DomainBinding::local(),
             manifest.commitment_suite_id.clone(),
@@ -471,7 +510,7 @@ mod tests {
         let recipient = SigningScalar::from_bytes([11u8; 32]).unwrap().public_key();
         let client = GhostPoolClient::new(
             config,
-            StaticWitnessProvider::new(31337, sender, anchor, proof_witness),
+            StaticWitnessProvider::new(31337, sender, anchor, proof_witness, header_rlp),
             StaticSignerWitnessProvider::new(31337, secret),
             NativeCheckingProver {
                 manifest,
@@ -508,7 +547,8 @@ mod tests {
 
     #[tokio::test]
     async fn client_rejects_prover_manifest_mismatch() {
-        let (secret, signed_tx, sender, anchor, proof_witness, manifest) = setup_preparation_case();
+        let (secret, signed_tx, sender, anchor, header_rlp, proof_witness, manifest) =
+            setup_preparation_case();
         let config = ClientConfig::new(
             DomainBinding::local(),
             manifest.commitment_suite_id.clone(),
@@ -519,7 +559,7 @@ mod tests {
         let recipient = SigningScalar::from_bytes([11u8; 32]).unwrap().public_key();
         let client = GhostPoolClient::new(
             config,
-            StaticWitnessProvider::new(31337, sender, anchor, proof_witness),
+            StaticWitnessProvider::new(31337, sender, anchor, proof_witness, header_rlp),
             StaticSignerWitnessProvider::new(31337, secret),
             NativeCheckingProver {
                 manifest: ProofBackendManifest::insecure_fixture(),
@@ -553,7 +593,8 @@ mod tests {
         let signed_tx = sign_tx(tx, &secret);
         let sender = secret.ethereum_address();
         let (state_root, proof_witness) = account_proof(sender, 7, U256::from(1_000_000_000u64));
-        let anchor = ChainAnchor::new(B256::repeat_byte(0xAA), 100, state_root, U256::from(10));
+        let (anchor, header_rlp) =
+            ghostpool_statement::test_utils::anchor_with_header(100, state_root, 10);
         let manifest = production_fixture_manifest();
         let config = ClientConfig::new(
             DomainBinding::local(),
@@ -565,7 +606,7 @@ mod tests {
         let recipient = SigningScalar::from_bytes([11u8; 32]).unwrap().public_key();
         let client = GhostPoolClient::new(
             config,
-            StaticWitnessProvider::new(31337, sender, anchor, proof_witness),
+            StaticWitnessProvider::new(31337, sender, anchor, proof_witness, header_rlp),
             StaticSignerWitnessProvider::new(31337, secret),
             NativeCheckingProver {
                 manifest,
@@ -591,9 +632,31 @@ mod tests {
         ));
     }
 
+    /// Prover that must never be reached; proves fail-fast witness checks run
+    /// before proving.
+    #[derive(Debug)]
+    struct UnreachableProver {
+        manifest: ProofBackendManifest,
+    }
+
+    #[async_trait]
+    impl ghostpool_prover::LeafProver<LeafWitness> for UnreachableProver {
+        fn manifest(&self) -> &ProofBackendManifest {
+            &self.manifest
+        }
+
+        async fn prove(
+            &self,
+            _request: LeafProvingRequest<LeafWitness>,
+        ) -> ProverResult<LeafProvingOutput> {
+            panic!("prover must not run when witness verification fails fast");
+        }
+    }
+
     #[tokio::test]
-    async fn client_rejects_remote_prover_witness_disclosure() {
-        let (secret, signed_tx, sender, anchor, proof_witness, manifest) = setup_preparation_case();
+    async fn client_rejects_bad_anchor_header_before_proving() {
+        let (secret, signed_tx, sender, anchor, _header_rlp, proof_witness, manifest) =
+            setup_preparation_case();
         let config = ClientConfig::new(
             DomainBinding::local(),
             manifest.commitment_suite_id.clone(),
@@ -604,7 +667,96 @@ mod tests {
         let recipient = SigningScalar::from_bytes([11u8; 32]).unwrap().public_key();
         let client = GhostPoolClient::new(
             config,
-            StaticWitnessProvider::new(31337, sender, anchor, proof_witness),
+            StaticWitnessProvider::new(
+                31337,
+                sender,
+                anchor,
+                proof_witness,
+                AlloyBytes::from_static(b"not the anchor header"),
+            ),
+            StaticSignerWitnessProvider::new(31337, secret),
+            UnreachableProver { manifest },
+            Secp256k1EciesEncryptionAdapter::new(
+                recipient,
+                bytes::Bytes::from_static(b"epoch-1"),
+                FixedRng { calls: 0 },
+            ),
+        );
+
+        assert!(matches!(
+            client
+                .prepare_encrypted_transaction(PrepareEncryptedTransactionRequest {
+                    signed_eip1559_tx: signed_tx,
+                    anchor,
+                    encryption_context: bytes::Bytes::new(),
+                })
+                .await
+                .unwrap_err(),
+            ClientError::WitnessVerification {
+                context: "anchor header witness",
+                ..
+            }
+        ));
+    }
+
+    #[tokio::test]
+    async fn client_rejects_bad_account_witness_before_proving() {
+        let (secret, signed_tx, sender, _anchor, _header_rlp, proof_witness, manifest) =
+            setup_preparation_case();
+        // Anchor/header agree on a state root that does not match the proof.
+        let (anchor, header_rlp) =
+            ghostpool_statement::test_utils::anchor_with_header(100, B256::repeat_byte(0x44), 10);
+        let config = ClientConfig::new(
+            DomainBinding::local(),
+            manifest.commitment_suite_id.clone(),
+            manifest.nullifier_h2c_suite_id.clone(),
+            manifest.encryption_binding_suite_id.clone(),
+            manifest.clone(),
+        );
+        let recipient = SigningScalar::from_bytes([11u8; 32]).unwrap().public_key();
+        let client = GhostPoolClient::new(
+            config,
+            StaticWitnessProvider::new(31337, sender, anchor, proof_witness, header_rlp),
+            StaticSignerWitnessProvider::new(31337, secret),
+            UnreachableProver { manifest },
+            Secp256k1EciesEncryptionAdapter::new(
+                recipient,
+                bytes::Bytes::from_static(b"epoch-1"),
+                FixedRng { calls: 0 },
+            ),
+        );
+
+        assert!(matches!(
+            client
+                .prepare_encrypted_transaction(PrepareEncryptedTransactionRequest {
+                    signed_eip1559_tx: signed_tx,
+                    anchor,
+                    encryption_context: bytes::Bytes::new(),
+                })
+                .await
+                .unwrap_err(),
+            ClientError::WitnessVerification {
+                context: "account proof witness",
+                ..
+            }
+        ));
+    }
+
+    #[tokio::test]
+    async fn client_rejects_remote_prover_witness_disclosure() {
+        let (secret, signed_tx, sender, anchor, header_rlp, proof_witness, manifest) =
+            setup_preparation_case();
+        let config = ClientConfig::new(
+            DomainBinding::local(),
+            manifest.commitment_suite_id.clone(),
+            manifest.nullifier_h2c_suite_id.clone(),
+            manifest.encryption_binding_suite_id.clone(),
+            manifest.clone(),
+        );
+        let recipient = SigningScalar::from_bytes([11u8; 32]).unwrap().public_key();
+        let client = GhostPoolClient::new(
+            config,
+            StaticWitnessProvider::new(31337, sender, anchor, proof_witness, header_rlp),
             StaticSignerWitnessProvider::new(31337, secret),
             NativeCheckingProver {
                 manifest,

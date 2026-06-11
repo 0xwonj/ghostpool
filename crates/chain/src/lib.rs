@@ -38,8 +38,8 @@ pub mod mock;
 
 pub use error::{Error, Result};
 pub use traits::{
-    AccountProofAtRequest, AccountProofProvider, ChainAnchorProvider, ChainEventSource,
-    ChainProvider, ChainProviderExt, StateProvider,
+    AccountProofAtRequest, AccountProofProvider, AnchorHeaderAtRequest, ChainAnchorProvider,
+    ChainEventSource, ChainProvider, ChainProviderExt, StateProvider,
 };
 pub use types::{
     AccountState, AnchorPolicy, BlockId, BlockInfo, ChainEvent, NewBlockEvent, ReorgEvent,

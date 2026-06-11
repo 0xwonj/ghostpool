@@ -26,6 +26,7 @@ pub struct JsonRpcChainProvider {
     endpoint: String,
     client: reqwest::Client,
     cache: Arc<JsonRpcBlockCache>,
+    allow_insecure_transport: bool,
 }
 
 impl JsonRpcChainProvider {
@@ -35,12 +36,55 @@ impl JsonRpcChainProvider {
             endpoint: endpoint.into(),
             client: reqwest::Client::new(),
             cache: Arc::new(JsonRpcBlockCache::default()),
+            allow_insecure_transport: false,
         }
+    }
+
+    /// Allow plaintext HTTP transport to non-loopback hosts.
+    ///
+    /// Witness queries disclose the queried address to the endpoint; sending
+    /// them over plaintext HTTP additionally discloses it to the network path.
+    /// This is rejected by default and must be opted into explicitly.
+    pub fn allow_insecure_transport(mut self) -> Self {
+        self.allow_insecure_transport = true;
+        self
     }
 
     /// Endpoint URL.
     pub fn endpoint(&self) -> &str {
         &self.endpoint
+    }
+
+    fn ensure_transport_allowed(&self) -> Result<()> {
+        if self.allow_insecure_transport {
+            return Ok(());
+        }
+        let url = reqwest::Url::parse(&self.endpoint)
+            .map_err(|err| Error::InvalidRequest(format!("invalid JSON-RPC endpoint: {err}")))?;
+        match url.scheme() {
+            "https" => Ok(()),
+            "http" => {
+                let host = url.host_str().unwrap_or("");
+                let trimmed = host.trim_start_matches('[').trim_end_matches(']');
+                let is_loopback = trimmed == "localhost"
+                    || trimmed
+                        .parse::<std::net::IpAddr>()
+                        .map(|ip| ip.is_loopback())
+                        .unwrap_or(false);
+                if is_loopback {
+                    Ok(())
+                } else {
+                    Err(Error::InvalidRequest(
+                        "plaintext http JSON-RPC endpoints are only allowed for loopback hosts; \
+                         use https or allow_insecure_transport()"
+                            .into(),
+                    ))
+                }
+            }
+            other => Err(Error::InvalidRequest(format!(
+                "unsupported JSON-RPC endpoint scheme: {other}"
+            ))),
+        }
     }
 
     /// Build an exact-block `eth_getProof` JSON-RPC request body.
@@ -85,6 +129,7 @@ impl JsonRpcChainProvider {
     }
 
     async fn rpc_body<T: for<'de> Deserialize<'de>>(&self, body: Value) -> Result<T> {
+        self.ensure_transport_allowed()?;
         let response = self
             .client
             .post(&self.endpoint)
@@ -154,6 +199,35 @@ impl AccountProofProvider for JsonRpcChainProvider {
             ));
         }
         proof_response.into_witness()
+    }
+
+    async fn anchor_header_rlp_at(
+        &self,
+        request: &crate::AnchorHeaderAtRequest,
+    ) -> Result<AlloyBytes> {
+        request.validate_exact_block()?;
+        let chain_id = self.endpoint_chain_id().await?;
+        if chain_id != request.chain_id {
+            return Err(Error::InvalidRequest(
+                "JSON-RPC endpoint chain_id mismatch".into(),
+            ));
+        }
+        let header: alloy_consensus::Header = self
+            .rpc(
+                "eth_getBlockByHash",
+                json!([hex_prefixed(request.anchor.block_hash.as_slice()), false]),
+                3,
+            )
+            .await?;
+        let encoded = alloy_rlp::encode(&header);
+        // Fail closed: any serde/field mismatch surfaces as a hash mismatch
+        // instead of silently re-encoding a wrong header.
+        if alloy_primitives::keccak256(&encoded) != request.anchor.block_hash {
+            return Err(Error::Provider(
+                "eth_getBlockByHash header does not hash to the requested anchor block hash".into(),
+            ));
+        }
+        Ok(encoded.into())
     }
 }
 
@@ -267,6 +341,41 @@ mod tests {
     use alloy_primitives::{B256, address};
 
     use super::*;
+
+    #[test]
+    fn plaintext_http_transport_is_loopback_only() {
+        assert!(
+            JsonRpcChainProvider::new("https://rpc.example.org")
+                .ensure_transport_allowed()
+                .is_ok()
+        );
+        assert!(
+            JsonRpcChainProvider::new("http://127.0.0.1:8545")
+                .ensure_transport_allowed()
+                .is_ok()
+        );
+        assert!(
+            JsonRpcChainProvider::new("http://localhost:8545")
+                .ensure_transport_allowed()
+                .is_ok()
+        );
+        assert!(
+            JsonRpcChainProvider::new("http://[::1]:8545")
+                .ensure_transport_allowed()
+                .is_ok()
+        );
+        assert!(
+            JsonRpcChainProvider::new("http://rpc.example.org")
+                .ensure_transport_allowed()
+                .is_err()
+        );
+        assert!(
+            JsonRpcChainProvider::new("http://rpc.example.org")
+                .allow_insecure_transport()
+                .ensure_transport_allowed()
+                .is_ok()
+        );
+    }
 
     #[test]
     fn eth_get_proof_request_uses_block_hash_not_latest() {

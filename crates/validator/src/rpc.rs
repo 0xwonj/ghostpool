@@ -55,13 +55,17 @@ struct ErrorResponse {
 }
 
 /// Build the axum router with all endpoints.
-fn build_router(pool: Arc<GhostPool>) -> Router {
+fn build_router(pool: Arc<GhostPool>, config: &RpcConfig) -> Router {
     let state = Arc::new(RpcState { pool });
 
     Router::new()
         .route("/api/v1/tx/submit", post(submit_tx))
         .route("/api/v1/pool/stats", get(pool_stats))
         .route("/api/v1/health", get(health))
+        .layer(axum::extract::DefaultBodyLimit::max(config.max_body_bytes))
+        .layer(tower::limit::ConcurrencyLimitLayer::new(
+            config.max_connections,
+        ))
         .with_state(state)
 }
 
@@ -134,7 +138,7 @@ pub fn spawn_rpc_server(
     config: &RpcConfig,
     shutdown: CancellationToken,
 ) -> tokio::task::JoinHandle<()> {
-    let router = build_router(pool);
+    let router = build_router(pool, config);
     let addr = config.listen_addr;
 
     tokio::spawn(async move {
@@ -265,7 +269,7 @@ mod tests {
     #[tokio::test]
     async fn health_endpoint() {
         let pool = test_pool();
-        let app = build_router(pool);
+        let app = build_router(pool, &RpcConfig::default());
 
         let response = app
             .oneshot(Request::get("/api/v1/health").body(Body::empty()).unwrap())
@@ -290,7 +294,7 @@ mod tests {
     #[tokio::test]
     async fn pool_stats_endpoint() {
         let pool = test_pool();
-        let app = build_router(pool);
+        let app = build_router(pool, &RpcConfig::default());
 
         let response = app
             .oneshot(
@@ -320,7 +324,7 @@ mod tests {
     async fn submit_tx_and_stats_reflects_it() {
         let domain = DomainBinding::local();
         let pool = test_pool();
-        let app = build_router(pool);
+        let app = build_router(pool, &RpcConfig::default());
 
         let envelope = make_valid_envelope(&domain);
 
@@ -376,10 +380,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn oversized_body_is_rejected_before_decode() {
+        let pool = test_pool();
+        let config = RpcConfig {
+            max_body_bytes: 1024,
+            ..RpcConfig::default()
+        };
+        let app = build_router(pool, &config);
+
+        let oversized = vec![b'x'; 2048];
+        let response = app
+            .oneshot(
+                Request::post("/api/v1/tx/submit")
+                    .header("content-type", "application/json")
+                    .body(Body::from(oversized))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    #[tokio::test]
     async fn submit_error_returns_structured_rejection_code() {
         let domain = DomainBinding::local();
         let pool = test_pool();
-        let app = build_router(pool);
+        let app = build_router(pool, &RpcConfig::default());
 
         let mut envelope = make_valid_envelope(&domain);
         envelope.set_chain_id(1);

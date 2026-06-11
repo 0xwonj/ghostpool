@@ -89,7 +89,7 @@ impl SignedEip1559TxBuilder {
             access_list: AccessList::default(),
             input: self.input.clone(),
         };
-        let signature = sign_message(B256::from(self.secret.to_bytes()), tx.signature_hash())
+        let signature = sign_message(B256::from(*self.secret.to_bytes()), tx.signature_hash())
             .map_err(|err| ClientError::Signing(format!("failed to sign EIP-1559 tx: {err}")))?;
         Ok(Bytes::from(
             tx.into_signed(signature).encoded_2718().to_vec(),

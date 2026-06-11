@@ -111,7 +111,7 @@ impl ProofBackendManifest {
                 ensure_bytes_eq(
                     "proof_serialization_id",
                     &self.proof_serialization_id,
-                    b"ghostpool/native-witness/v1",
+                    b"ghostpool/native-witness/v2",
                 )?;
                 ensure_security(&self.security, false, false, true, true, "native reference")
             }

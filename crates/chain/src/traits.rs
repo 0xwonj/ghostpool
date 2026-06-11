@@ -52,6 +52,32 @@ impl AccountProofAtRequest {
     }
 }
 
+/// Request for the RLP-encoded canonical header of an exact anchor block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnchorHeaderAtRequest {
+    /// Expected EVM chain ID.
+    pub chain_id: u64,
+    /// Exact block anchor. Providers must resolve `anchor.block_hash`.
+    pub anchor: ChainAnchor,
+}
+
+impl AnchorHeaderAtRequest {
+    /// Validate exact-block header requirements.
+    pub fn validate_exact_block(&self) -> Result<()> {
+        if self.chain_id == 0 {
+            return Err(crate::Error::InvalidRequest(
+                "chain_id must be nonzero".into(),
+            ));
+        }
+        if self.anchor.block_hash == B256::ZERO {
+            return Err(crate::Error::InvalidRequest(
+                "anchor block_hash must be nonzero".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Provider for exact-block Ethereum account proofs.
 ///
 /// This is chain-owned because the proof must come from the same state trie as
@@ -64,6 +90,16 @@ pub trait AccountProofProvider: Send + Sync + 'static {
         &self,
         request: &AccountProofAtRequest,
     ) -> Result<AccountProofWitness>;
+
+    /// Fetch the RLP-encoded canonical header for the exact anchor block.
+    ///
+    /// The returned bytes must hash (keccak256) to `anchor.block_hash`; the
+    /// statement enforces this binding in-proof and clients verify it
+    /// fail-fast before proving.
+    async fn anchor_header_rlp_at(
+        &self,
+        request: &AnchorHeaderAtRequest,
+    ) -> Result<alloy_primitives::Bytes>;
 }
 
 /// Object-safe ordered source of canonical chain events.

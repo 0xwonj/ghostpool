@@ -14,6 +14,7 @@ use ghostpool_primitives::{
 use crate::account::verify_account_proof;
 use crate::config::StatementConfig;
 use crate::error::StatementError;
+use crate::header::verify_anchor_header;
 use crate::report::StatementReport;
 use crate::tx::{check_signature_scalars, decode_signed_eip1559, intrinsic_gas};
 use crate::witness::{EncryptionBindingWitness, LeafWitness};
@@ -168,6 +169,10 @@ impl NativeChecker {
             return Err(StatementError::LimitExceeded("encryption_scheme_witness"));
         }
 
+        if witness.anchor_header_rlp.len() > limits.max_anchor_header_bytes {
+            return Err(StatementError::LimitExceeded("anchor_header_rlp"));
+        }
+
         let proof_nodes = &witness.account_proof.proof_nodes;
         if proof_nodes.len() > limits.max_account_proof_nodes {
             return Err(StatementError::LimitExceeded("account_proof_nodes"));
@@ -212,6 +217,7 @@ impl NativeStatementChecker for NativeChecker {
         self.check_protocol_binding(inputs)?;
         self.check_encryption_suite()?;
         self.check_limits(witness)?;
+        verify_anchor_header(&witness.anchor_header_rlp, inputs)?;
         let commitment_suite =
             resolve_commitment_suite(&self.config.protocol_binding.commitment_suite_id)?;
         let nullifier_h2c_suite =

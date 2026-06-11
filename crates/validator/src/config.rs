@@ -146,9 +146,16 @@ pub struct RpcConfig {
     #[serde(default = "default_listen_addr")]
     pub listen_addr: SocketAddr,
 
-    /// Maximum concurrent connections.
+    /// Maximum concurrent in-flight RPC requests.
     #[serde(default = "default_max_connections")]
     pub max_connections: usize,
+
+    /// Maximum accepted HTTP request body size in bytes.
+    ///
+    /// Bounds pre-decode work before the envelope size check runs; keep it a
+    /// small multiple of the pool's `max_envelope_size`.
+    #[serde(default = "default_max_body_bytes")]
+    pub max_body_bytes: usize,
 }
 
 fn default_listen_addr() -> SocketAddr {
@@ -159,11 +166,16 @@ fn default_max_connections() -> usize {
     100
 }
 
+fn default_max_body_bytes() -> usize {
+    256 * 1024
+}
+
 impl Default for RpcConfig {
     fn default() -> Self {
         Self {
             listen_addr: default_listen_addr(),
             max_connections: default_max_connections(),
+            max_body_bytes: default_max_body_bytes(),
         }
     }
 }
@@ -282,6 +294,11 @@ impl NodeConfig {
         }
         if self.rpc.max_connections == 0 {
             return Err(Error::Config("max_connections must be > 0".into()));
+        }
+        if self.rpc.max_body_bytes < self.pool.max_envelope_size {
+            return Err(Error::Config(
+                "max_body_bytes must be at least the pool max_envelope_size".into(),
+            ));
         }
         if self.pool.allow_insecure_test_backends && self.domain.chain_id != 31337 {
             return Err(Error::Config(
@@ -544,6 +561,7 @@ max_connections = 50
             rpc: RpcConfig {
                 listen_addr: "127.0.0.1:9999".parse().unwrap(),
                 max_connections: 42,
+                ..RpcConfig::default()
             },
             proof: ProofConfig::default(),
         };

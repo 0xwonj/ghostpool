@@ -6,9 +6,7 @@ use chacha20poly1305::{
     ChaCha20Poly1305, KeyInit, Nonce,
     aead::{Aead, Payload},
 };
-use ghostpool_primitives::{
-    CanonicalEncode, EncryptionBindingContext, EncryptionHeader, encode_b256, encode_bytes,
-};
+use ghostpool_primitives::{EncryptionBindingContext, EncryptionHeader, encode_b256, encode_bytes};
 use hkdf::Hkdf;
 use sha2::Sha256;
 use zeroize::Zeroize;
@@ -109,7 +107,7 @@ pub fn ecies_encrypt(
     let transcript = ecies_transcript(recipient_public_key, ephemeral_scalar, nonce);
     let aad = encryption_aad(context, transcript);
     let key = encryption_key(context, transcript, ephemeral_scalar)?;
-    let cipher = ChaCha20Poly1305::new((&key).into());
+    let cipher = ChaCha20Poly1305::new((&*key).into());
     let nonce = Nonce::from(transcript.nonce);
     let ciphertext = cipher
         .encrypt(
@@ -135,7 +133,7 @@ pub fn ecies_decrypt(
     }
     let aad = encryption_aad(context, transcript);
     let key = decryption_key(context, transcript, recipient_secret)?;
-    let cipher = ChaCha20Poly1305::new((&key).into());
+    let cipher = ChaCha20Poly1305::new((&*key).into());
     let nonce = Nonce::from(transcript.nonce);
     let payload = cipher
         .decrypt(
@@ -185,15 +183,15 @@ fn encryption_key(
     context: EncryptionBindingContext<'_>,
     transcript: EciesTranscript,
     ephemeral_scalar: &SigningScalar,
-) -> Result<[u8; 32], CryptoError> {
+) -> Result<zeroize::Zeroizing<[u8; 32]>, CryptoError> {
     let shared = ecdh_x_coordinate(ephemeral_scalar, transcript.recipient_public_key)?;
     let aad = encryption_aad(context, transcript);
-    let hk = Hkdf::<Sha256>::new(Some(DOMAIN_KDF_SALT), &shared);
+    let hk = Hkdf::<Sha256>::new(Some(DOMAIN_KDF_SALT), shared.as_ref());
     let mut info = Vec::with_capacity(DOMAIN_KDF_INFO.len() + aad.len());
     info.extend_from_slice(DOMAIN_KDF_INFO);
     info.extend_from_slice(&aad);
-    let mut key = [0u8; 32];
-    hk.expand(&info, &mut key)
+    let mut key = zeroize::Zeroizing::new([0u8; 32]);
+    hk.expand(&info, key.as_mut())
         .map_err(|_| CryptoError::EncryptionBindingFailed)?;
     Ok(key)
 }
@@ -202,15 +200,15 @@ fn decryption_key(
     context: EncryptionBindingContext<'_>,
     transcript: EciesTranscript,
     recipient_secret: &SigningScalar,
-) -> Result<[u8; 32], CryptoError> {
+) -> Result<zeroize::Zeroizing<[u8; 32]>, CryptoError> {
     let shared = ecdh_x_coordinate(recipient_secret, transcript.ephemeral_public_key)?;
     let aad = encryption_aad(context, transcript);
-    let hk = Hkdf::<Sha256>::new(Some(DOMAIN_KDF_SALT), &shared);
+    let hk = Hkdf::<Sha256>::new(Some(DOMAIN_KDF_SALT), shared.as_ref());
     let mut info = Vec::with_capacity(DOMAIN_KDF_INFO.len() + aad.len());
     info.extend_from_slice(DOMAIN_KDF_INFO);
     info.extend_from_slice(&aad);
-    let mut key = [0u8; 32];
-    hk.expand(&info, &mut key)
+    let mut key = zeroize::Zeroizing::new([0u8; 32]);
+    hk.expand(&info, key.as_mut())
         .map_err(|_| CryptoError::EncryptionBindingFailed)?;
     Ok(key)
 }
@@ -218,7 +216,9 @@ fn decryption_key(
 fn encryption_aad(context: EncryptionBindingContext<'_>, transcript: EciesTranscript) -> Vec<u8> {
     let mut out = Vec::new();
     encode_bytes(&mut out, DOMAIN_AAD);
-    context.encode(&mut out);
+    // Spec §10.2: the AAD embeds the same canonical §7.4 EncryptionContext
+    // bytes that the ciphertext commitment hashes, plus the ECIES transcript.
+    context.encode_canonical(&mut out);
     encode_b256(
         &mut out,
         ecies_key_provider_id(&transcript.recipient_public_key),
@@ -232,10 +232,10 @@ fn encryption_aad(context: EncryptionBindingContext<'_>, transcript: EciesTransc
 fn ecdh_x_coordinate(
     ephemeral_scalar: &SigningScalar,
     recipient_public_key: CompressedSec1Point,
-) -> Result<[u8; 32], CryptoError> {
+) -> Result<zeroize::Zeroizing<[u8; 32]>, CryptoError> {
     let shared = recipient_public_key.to_projective()? * ephemeral_scalar.scalar();
     let encoded = point_to_sec1(shared)?;
-    let mut x = [0u8; 32];
+    let mut x = zeroize::Zeroizing::new([0u8; 32]);
     x.copy_from_slice(&encoded.as_bytes()[1..]);
     Ok(x)
 }
@@ -293,7 +293,7 @@ mod tests {
             context(&header, &anchor),
             payload,
             &ciphertext,
-            &ephemeral.to_bytes(),
+            ephemeral.to_bytes().as_ref(),
         )
         .unwrap();
         let decrypted =
@@ -328,7 +328,7 @@ mod tests {
                 context(&header, &anchor),
                 b"other",
                 &ciphertext,
-                &ephemeral.to_bytes()
+                ephemeral.to_bytes().as_ref()
             ),
             Err(CryptoError::EncryptionBindingFailed)
         ));

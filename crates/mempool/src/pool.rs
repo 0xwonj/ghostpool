@@ -370,7 +370,43 @@ impl GhostPool {
             .load(Ordering::Acquire)
             .max(block.number);
         self.current_height.store(height, Ordering::Release);
+        self.evict_stale_entries(height);
         Ok(())
+    }
+
+    /// Expire and remove entries whose anchors fell out of the freshness
+    /// window at `current_height`.
+    ///
+    /// Without this, once-valid envelopes with stale anchors would occupy the
+    /// verified pool forever: handoff filtering keeps them out of builder
+    /// candidates, but `PoolFull` would never clear. Eviction bounds pool
+    /// occupancy by (funded account slots) x (freshness window).
+    fn evict_stale_entries(&self, current_height: u64) {
+        let min_height = current_height.saturating_sub(self.config.block_window);
+        let stamp = LifecycleStamp::at_block(current_height);
+        let expired = self.verified.expire_unopened_before(min_height, stamp);
+        let mut removed = 0usize;
+        for entry in self.verified.entries() {
+            if entry.envelope().anchor_block_number() >= min_height {
+                continue;
+            }
+            if self
+                .verified
+                .remove_entry_if_current(&entry.nullifier(), entry.tx_commit())
+                .is_some()
+            {
+                removed += 1;
+            }
+        }
+        if expired > 0 || removed > 0 {
+            tracing::debug!(
+                expired,
+                removed,
+                current_height,
+                min_height,
+                "evicted stale-anchored pool entries"
+            );
+        }
     }
 
     fn record_canonical_reorg(&self, event: &ReorgEvent) -> Result<()> {
@@ -404,6 +440,7 @@ impl GhostPool {
             .map(|block| block.block.number)
             .unwrap_or(event.split_block);
         self.current_height.store(new_height, Ordering::Release);
+        self.evict_stale_entries(new_height);
         Ok(())
     }
 
@@ -918,6 +955,71 @@ mod tests {
         assert_eq!(pool.stats().verified_count, 0);
         assert!(pool.raw_envelope(&nullifier).is_none());
         assert!(pool.encrypted_inclusion_candidates().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn new_block_events_evict_stale_anchor_entries() {
+        let domain = test_domain();
+        let config = PoolConfig {
+            block_window: 1,
+            ..test_config()
+        };
+        let chain = MockChainProvider::new(100);
+        chain.add_block(BlockInfo::new(
+            100,
+            B256::repeat_byte(0xFF),
+            B256::ZERO,
+            B256::ZERO,
+            1_000,
+            U256::from(10),
+        ));
+        let pool = GhostPool::new(
+            config,
+            domain.clone(),
+            chain.clone(),
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
+
+        let envelope = make_valid_envelope(&domain, 0x01, 100);
+        let nullifier = envelope.nullifier();
+        pool.submit(TransactionOrigin::Local, envelope)
+            .await
+            .unwrap();
+        assert_eq!(pool.stats().verified_count, 1);
+
+        // Block 101: anchor at 100 is still inside window 1; entry survives.
+        let block_101 = BlockInfo::new(
+            101,
+            B256::repeat_byte(0xEE),
+            B256::ZERO,
+            B256::ZERO,
+            1_012,
+            U256::from(10),
+        );
+        chain.add_block(block_101.clone());
+        chain.advance_height(101);
+        pool.apply_chain_event(&ChainEvent::NewBlock(NewBlockEvent::empty(block_101)))
+            .unwrap();
+        assert_eq!(pool.stats().verified_count, 1);
+
+        // Block 102: anchor at 100 falls out of the window; eviction runs
+        // without any explicit maintenance call.
+        let block_102 = BlockInfo::new(
+            102,
+            B256::repeat_byte(0xDD),
+            B256::ZERO,
+            B256::ZERO,
+            1_024,
+            U256::from(10),
+        );
+        chain.add_block(block_102.clone());
+        chain.advance_height(102);
+        pool.apply_chain_event(&ChainEvent::NewBlock(NewBlockEvent::empty(block_102)))
+            .unwrap();
+
+        assert_eq!(pool.stats().verified_count, 0);
+        assert!(pool.raw_envelope(&nullifier).is_none());
     }
 
     #[tokio::test]

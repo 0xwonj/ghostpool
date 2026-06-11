@@ -37,4 +37,5 @@ thiserror.workspace = true
 [dev-dependencies]
 alloy-rlp.workspace = true
 alloy-trie.workspace = true
+ghostpool-statement = { workspace = true, features = ["test-utils"] }
 tokio = { workspace = true, features = ["macros", "rt"] }

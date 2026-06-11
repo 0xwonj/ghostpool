@@ -9,8 +9,8 @@ use ghostpool_crypto::{
     NullifierH2cSuite, Rfc9380Secp256k1Sha256V1, SigningScalar, SlotId, derive_gamma,
 };
 use ghostpool_primitives::{
-    AdmissionDomainId, CanonicalEncode, ChainAnchor, EncryptionBindingSuiteId, EncryptionHeader,
-    LeafProof, LeafPublicInputs, ProtocolBinding, PublicMeta, encode_bytes, encode_u8, encode_u64,
+    AdmissionDomainId, CanonicalEncode, EncryptionBindingSuiteId, EncryptionHeader, LeafProof,
+    LeafPublicInputs, ProtocolBinding, PublicMeta, encode_bytes, encode_u8, encode_u64,
     encode_u256,
 };
 use ghostpool_proof_types::{ProofBackendKind, ProofMode};
@@ -48,7 +48,7 @@ fn test_tx() -> TxEip1559 {
 
 fn sign_tx(tx: TxEip1559, secret: &SigningScalar) -> Bytes {
     let signature =
-        sign_message(B256::from(secret.to_bytes()), tx.signature_hash()).expect("sign tx");
+        sign_message(B256::from(*secret.to_bytes()), tx.signature_hash()).expect("sign tx");
     tx.into_signed(signature).encoded_2718().into()
 }
 
@@ -127,7 +127,8 @@ fn valid_case() -> (NativeReferenceVerifier, LeafWitness, LeafPublicInputs) {
         limits: ghostpool_statement::StatementLimits::default(),
     })
     .unwrap();
-    let anchor = ChainAnchor::new(B256::repeat_byte(0xAA), 100, state_root, U256::from(10));
+    let (anchor, anchor_header_rlp) =
+        ghostpool_statement::test_utils::anchor_with_header(100, state_root, 10);
     let public_meta = PublicMeta::new(
         tx.gas_limit,
         U256::from(tx.max_fee_per_gas),
@@ -193,6 +194,7 @@ fn valid_case() -> (NativeReferenceVerifier, LeafWitness, LeafPublicInputs) {
         signed_eip1559_tx: signed_tx.clone(),
         public_meta,
         account_proof,
+        anchor_header_rlp,
         nullifier_witness: NullifierWitness {
             signing_scalar: secret,
         },
@@ -224,7 +226,7 @@ fn encode_old_payload_opening_witness(witness: &LeafWitness) -> Vec<u8> {
     for node in &witness.account_proof.proof_nodes {
         encode_bytes(&mut out, node);
     }
-    out.extend_from_slice(&witness.nullifier_witness.signing_scalar.to_bytes());
+    out.extend_from_slice(witness.nullifier_witness.signing_scalar.to_bytes().as_ref());
     encode_bytes(&mut out, &witness.signed_eip1559_tx);
     out
 }
@@ -285,8 +287,8 @@ fn native_witness_codec_round_trips_encryption_binding() {
     assert_eq!(decoded.account_proof, witness.account_proof);
     assert_eq!(decoded.encryption_binding, witness.encryption_binding);
     assert_eq!(
-        decoded.nullifier_witness.signing_scalar.to_bytes(),
-        witness.nullifier_witness.signing_scalar.to_bytes()
+        *decoded.nullifier_witness.signing_scalar.to_bytes(),
+        *witness.nullifier_witness.signing_scalar.to_bytes()
     );
 }
 

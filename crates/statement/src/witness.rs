@@ -14,6 +14,10 @@ pub struct LeafWitness {
     /// EIP-1186 account proof witness.
     pub account_proof: AccountProofWitness,
 
+    /// RLP-encoded anchor block header. The statement asserts that this header
+    /// hashes to `anchor.block_hash` and carries the public anchor fields.
+    pub anchor_header_rlp: Bytes,
+
     /// Nullifier witness.
     pub nullifier_witness: NullifierWitness,
 

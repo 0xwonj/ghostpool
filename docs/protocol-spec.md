@@ -1,6 +1,7 @@
 # GhostPool Protocol Spec
 
-Date: 2026-05-08
+Date: 2026-06-11 (revision: in-proof anchor header binding, normative
+nullifier index derivation, DoS claim restated; original draft 2026-05-08)
 
 Status: draft for implementation. This document supersedes the older research
 notes as the active implementation target. It intentionally describes the narrow protocol
@@ -360,6 +361,17 @@ tx_commit = H_wire(
 
 The leaf proof must bind to `tx_commit` and the public inputs used to derive it.
 
+### 7.6 Auxiliary Suite Domains
+
+The active suite also defines domain-separated hashes consumed by proof
+backends and verifiers (not by the envelope):
+
+```text
+"ghostpool/leaf-public-input-schema/v1"  leaf public-input schema hash
+"ghostpool/leaf-public-inputs/v1"        leaf public-input value hash
+"ghostpool/nullifier-index/v1"           nullifier index (see section 8)
+```
+
 ## 8. Nullifier Scheme
 
 GhostPool uses an ECVRF-compatible account-slot key.
@@ -381,6 +393,16 @@ nullifier_index = CommitmentSuite::nullifier_index_from_sec1_gamma(
 ```
 
 `sk` is the Ethereum account signing scalar and `address = Addr(sk * G)`.
+
+For the active `keccak256-wire/v1` suite the index derivation is normative,
+since the pool's duplicate detection and replacement semantics key on it:
+
+```text
+nullifier_index = H_wire(
+  "ghostpool/nullifier-index/v1" ||
+  u32_be_len(SEC1_compressed(Gamma)) || SEC1_compressed(Gamma)
+)
+```
 
 ### 8.1 Encrypted Path
 
@@ -511,6 +533,7 @@ signed_eip1559_transaction
 public_meta_opening
 signature_secret_or_equivalent_signature_witness
 account_proof_witness
+anchor_header_witness   (RLP-encoded anchor block header)
 nullifier_witness
 encryption_binding_witness
 ```
@@ -557,6 +580,25 @@ s is low-s
 signature recovers pk
 address = Addr(pk)
 ```
+
+### 9.3.1 Anchor Header Checks
+
+The proof must bind the public anchor tuple to one canonical header preimage
+before consuming the account proof:
+
+```text
+keccak256(anchor_header_rlp) == anchor_block_hash
+header = RLP_decode(anchor_header_rlp), no trailing bytes
+header.number == anchor_block_number
+header.state_root == anchor_state_root
+header.base_fee_per_gas is present
+header.base_fee_per_gas == anchor_base_fee_per_gas
+```
+
+With this check, a submitter cannot pair a canonical `anchor_block_hash` with
+a fabricated `anchor_state_root` or base fee: the tuple's internal consistency
+is proof-internal. The validator remains trusted only for anchor canonicality
+and freshness (§13.1), which cannot be decided in-statement.
 
 ### 9.4 Account Proof Checks
 
@@ -639,13 +681,13 @@ public_meta.max_priority_fee_per_gas == tx.max_priority_fee_per_gas
 The proof must assert:
 
 ```text
-header(anchor_block_hash).base_fee_per_gas == anchor_base_fee_per_gas
 tx.max_fee_per_gas >= anchor_base_fee_per_gas
 ```
 
-The validator must independently check the same header field from canonical
-chain data. Pending transactions must still be rechecked as the chain head
-changes.
+`anchor_base_fee_per_gas` is already header-bound in-proof by §9.3.1. The
+validator additionally checks the same anchor fields against canonical chain
+data as defense in depth and to establish canonicality and freshness. Pending
+transactions must still be rechecked as the chain head changes.
 
 The validator must enforce:
 
@@ -775,10 +817,12 @@ Given `TxEnvelope E`, the validator runs:
    - version matches protocol_version;
    - max_fee_per_gas >= max_priority_fee_per_gas;
    - gas_limit and fee fields satisfy local bounds.
-4. Commitment checks:
-   - public_meta_commitment;
+4. Commitment checks (recompute from envelope fields and compare):
    - ciphertext_commitment;
    - tx_commit.
+   The public_meta_commitment is not an envelope field; it is recomputed from
+   public_meta and consumed by both checks above and by the proof public
+   inputs, so its integrity is implied.
 5. Nullifier checks:
    - nullifier_index is not confirmed/spent;
    - replacement policy if pending entry already exists.
@@ -789,12 +833,15 @@ Given `TxEnvelope E`, the validator runs:
    - state_root(anchor_block_hash) == anchor_state_root;
    - header(anchor_block_hash).base_fee_per_gas == anchor_base_fee_per_gas;
    - base-fee admission policy is satisfied.
+   (The tuple-consistency checks are defense in depth: §9.3.1 binds the same
+   fields in-proof. Canonicality and freshness are validator-only facts.)
 7. Leaf proof verification.
 8. Insert or replace in the nullifier-keyed verified pool.
 ```
 
-Checks should remain ordered from cheap deterministic rejection to expensive
-proof verification.
+Checks must remain ordered from cheap deterministic rejection to expensive
+proof verification: constant-size field checks (steps 1-3) run before
+commitment recomputation, which hashes up to the maximum envelope size.
 
 ## 12. Replacement Policy
 
@@ -838,6 +885,9 @@ horizon and the anchor freshness window, so a proof anchored before
 confirmation cannot be replayed after the confirmation record is pruned but
 while its anchor is still fresh.
 
+Pending entries removed at confirmation time are intentionally not restored
+if their confirming block is later reverted; affected senders must resubmit.
+
 ### 13.3 Reorgs
 
 On reorg:
@@ -850,6 +900,11 @@ On reorg:
    changes are filtered or expired before builder-safe handoff.
 ```
 
+On every canonical height change (new block or reorg), entries whose anchors
+fell out of the freshness window must also be evicted from the verified pool,
+not only filtered at handoff: otherwise stale once-valid envelopes occupy pool
+capacity indefinitely (see §14.1).
+
 ## 14. Claims, Leakage, and Evidence
 
 | Property | Adversary | Trusted Component | Leakage | Evidence |
@@ -859,7 +914,32 @@ On reorg:
 | Duplicate slot conflicts detected | Malicious submitter | shared nullifier namespace assumption | same-slot equality | pool tests, DLEQ/nullifier tests |
 | Stale roots bounded | Malicious submitter | canonical chain provider | anchor block/root | freshness tests, reorg tests |
 | Bad ciphertext opening detected | Malicious submitter | encrypted-opening adapter | late failure state | valid-proof/bad-ciphertext workload |
-| DoS work bounded by admission order | spam submitter | local rate limits and proof verifier | rejection reasons | benchmark workloads |
+| DoS work bounded by admission order | spam submitter | admission check ordering, bounded per-envelope verification cost, per-slot nullifier admission bound | rejection reasons | benchmark workloads, invalid-workload measurements |
+
+### 14.1 DoS and Attribution
+
+Public mempools defend against spam partly through attribution: a visible
+sender lets nodes penalize, ban, or rate-limit accounts. GhostPool removes the
+sender, so it deliberately gives up account-level attribution at admission
+time. The protocol's DoS posture is instead:
+
+- **Unadmitted flooding:** per-envelope admission work is bounded by the
+  cheap-to-expensive check order (§11) plus at most one leaf-proof
+  verification, with no amplification. Invalid envelopes are rejected at
+  deterministic stages before proof verification whenever possible.
+- **Admitted-state occupancy:** an admitted envelope requires a valid proof of
+  solvency for a funded account at a fresh anchor, head-of-line nonce keeps at
+  most one pending entry per account slot, replacement requires a fee bump
+  (§12), and stale-anchored entries are evicted when their anchor leaves the
+  freshness window (§13.1). Pool occupancy is therefore bounded by
+  (funded account slots) x (one pending entry) over the freshness window —
+  the same economic bound a public mempool enforces per sender, achieved
+  without revealing the sender.
+- **Out of scope:** unattributable transport-level flooding is shared by all
+  sender-private systems and is delegated to standard transport defenses
+  (connection limits, request body limits, IP-level rate limiting). These are
+  deployment policy, not protocol contributions, and the prototype implements
+  only basic request-size and concurrency bounds.
 
 ## 15. Proof Backend Requirements
 
@@ -881,9 +961,19 @@ verifier key
 guest image hash
 public input encoding hash
 dev/fake proof modes disabled
-hardware
-local vs remote proving
 ```
+
+Hardware and the concrete proving environment are recorded per run in the
+evidence artifacts (`docs/evidence-contract.md`), not in the manifest; the
+local-vs-remote proving boundary is the manifest's remote-prover profile.
+
+`proof_binding_hash` in `protocol_hash` (§7.3) is the backend's protocol
+manifest hash: it deliberately covers only the fields that define the proof
+statement and its encoding, excluding the verifier identity and the security
+profile so that a verifier-crate release does not re-key transaction
+commitments. Security-profile consistency is enforced separately by manifest
+shape validation, which fail-closes mode/security mismatches for every
+backend kind.
 
 An admissible backend must reject if the proof's backend journal or public
 values do not match the expected public-input hash and `protocol_hash`.

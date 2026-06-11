@@ -25,6 +25,15 @@ pub enum ClientError {
     #[error("exact-block witness requirement failed: {0}")]
     ExactBlockWitness(String),
 
+    /// Fetched witness failed fail-fast verification against the anchor.
+    #[error("witness verification failed: {context}: {source}")]
+    WitnessVerification {
+        /// What was being verified.
+        context: &'static str,
+        /// Underlying statement relation error.
+        source: ghostpool_statement::StatementError,
+    },
+
     /// Payload encryption failed.
     #[error("encryption error: {0}")]
     Encryption(String),

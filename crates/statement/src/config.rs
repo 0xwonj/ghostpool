@@ -61,6 +61,9 @@ pub struct StatementLimits {
 
     /// Maximum encryption binding scheme-witness byte length.
     pub max_encryption_scheme_witness_bytes: usize,
+
+    /// Maximum RLP-encoded anchor header byte length.
+    pub max_anchor_header_bytes: usize,
 }
 
 impl Default for StatementLimits {
@@ -76,6 +79,7 @@ impl Default for StatementLimits {
             max_ciphertext_bytes: 512 * 1024,
             max_encryption_header_component_bytes: 64 * 1024,
             max_encryption_scheme_witness_bytes: 64 * 1024,
+            max_anchor_header_bytes: 4_096,
         }
     }
 }
@@ -106,6 +110,7 @@ pub fn encode_statement_limits(out: &mut Vec<u8>, limits: StatementLimits) {
         out,
         usize_to_u64(limits.max_encryption_scheme_witness_bytes),
     );
+    encode_u64(out, usize_to_u64(limits.max_anchor_header_bytes));
 }
 
 fn usize_to_u64(value: usize) -> u64 {

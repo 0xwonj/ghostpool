@@ -11,7 +11,10 @@ use crate::error::Result;
 /// Origin of a submitted transaction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransactionOrigin {
-    /// Submitted by this node's user — never evicted by capacity limits.
+    /// Submitted by this node's user.
+    ///
+    /// Currently informational only: capacity limits and stale-anchor
+    /// eviction apply uniformly to all origins.
     Local,
     /// Received from P2P network.
     External,

@@ -11,10 +11,10 @@ use ghostpool_crypto::{
     ecies_encrypt, ecies_key_provider_id, ecies_transcript,
 };
 use ghostpool_primitives::{
-    AdmissionDomainId, ChainAnchor, CiphertextCommitment, CommitmentSuiteId,
-    EncryptionBindingContext, EncryptionBindingSuiteId, EncryptionHeader, LeafPublicInputs,
-    NullifierH2cSuiteId, NullifierIndex, PayloadCommitment, ProtocolBinding, ProtocolHash,
-    PublicMeta, PublicMetaCommitment, TxCommit,
+    AdmissionDomainId, CiphertextCommitment, CommitmentSuiteId, EncryptionBindingContext,
+    EncryptionBindingSuiteId, EncryptionHeader, LeafPublicInputs, NullifierH2cSuiteId,
+    NullifierIndex, PayloadCommitment, ProtocolBinding, ProtocolHash, PublicMeta,
+    PublicMetaCommitment, TxCommit,
 };
 
 use crate::account::ethereum_account_trie_key;
@@ -41,7 +41,7 @@ fn test_tx() -> TxEip1559 {
 
 fn sign_tx(tx: TxEip1559, secret: &SigningScalar) -> Bytes {
     let signature =
-        sign_message(B256::from(secret.to_bytes()), tx.signature_hash()).expect("sign tx");
+        sign_message(B256::from(*secret.to_bytes()), tx.signature_hash()).expect("sign tx");
     tx.into_signed(signature).encoded_2718().into()
 }
 
@@ -112,6 +112,8 @@ struct StatementCase {
     account_balance: U256,
     account_code_hash: B256,
     anchor_base_fee_per_gas: U256,
+    /// Override the anchor/header state root away from the account-trie root.
+    state_root_override: Option<B256>,
     admission_domain_id: AdmissionDomainId,
     chain_id: u64,
     protocol_version: u8,
@@ -132,6 +134,7 @@ impl StatementCase {
             account_balance: U256::from(1_000_000_000u64),
             account_code_hash: KECCAK_EMPTY,
             anchor_base_fee_per_gas: U256::from(10),
+            state_root_override: None,
             admission_domain_id: AdmissionDomainId::default(),
             chain_id: 31337,
             protocol_version: 1,
@@ -148,11 +151,10 @@ impl StatementCase {
             self.account_balance,
             self.account_code_hash,
         );
-        let anchor = ChainAnchor::new(
-            B256::repeat_byte(0xAA),
+        let (anchor, anchor_header_rlp) = crate::test_utils::anchor_with_header(
             100,
-            state_root,
-            self.anchor_base_fee_per_gas,
+            self.state_root_override.unwrap_or(state_root),
+            self.anchor_base_fee_per_gas.to::<u64>(),
         );
         let public_meta = PublicMeta::new(
             self.tx.gas_limit,
@@ -279,6 +281,7 @@ impl StatementCase {
             signed_eip1559_tx: signed_tx.clone(),
             public_meta,
             account_proof,
+            anchor_header_rlp,
             nullifier_witness: NullifierWitness {
                 signing_scalar: self.secret.clone(),
             },
@@ -517,8 +520,11 @@ fn sender_secret_mismatch_rejected() {
 
 #[test]
 fn invalid_account_proof_rejected() {
-    let (checker, witness, mut inputs) = valid_case();
-    inputs.anchor.state_root = B256::repeat_byte(0x44);
+    // Header and anchor agree on a state root that is NOT the account-trie
+    // root, so the header binding passes and the account proof fails.
+    let mut case = StatementCase::new();
+    case.state_root_override = Some(B256::repeat_byte(0x44));
+    let (checker, witness, inputs) = case.build();
 
     assert_eq!(
         checker.check(&witness, &inputs).unwrap_err(),
@@ -527,12 +533,103 @@ fn invalid_account_proof_rejected() {
 }
 
 #[test]
-fn invalid_account_rlp_rejected() {
+fn anchor_state_root_mismatch_rejected_by_header_binding() {
+    let (checker, witness, mut inputs) = valid_case();
+    inputs.anchor.state_root = B256::repeat_byte(0x44);
+
+    assert_eq!(
+        checker.check(&witness, &inputs).unwrap_err(),
+        StatementError::AnchorStateRootMismatch
+    );
+}
+
+#[test]
+fn anchor_block_number_mismatch_rejected_by_header_binding() {
+    let (checker, witness, mut inputs) = valid_case();
+    inputs.anchor.block_number += 1;
+
+    assert_eq!(
+        checker.check(&witness, &inputs).unwrap_err(),
+        StatementError::AnchorBlockNumberMismatch
+    );
+}
+
+#[test]
+fn anchor_base_fee_mismatch_rejected_by_header_binding() {
+    let (checker, witness, mut inputs) = valid_case();
+    inputs.anchor.base_fee_per_gas += U256::from(1);
+
+    assert_eq!(
+        checker.check(&witness, &inputs).unwrap_err(),
+        StatementError::AnchorBaseFeeMismatch
+    );
+}
+
+#[test]
+fn anchor_header_without_base_fee_rejected() {
     let (checker, mut witness, mut inputs) = valid_case();
-    let sender = witness.nullifier_witness.signing_scalar.ethereum_address();
+    let header = alloy_consensus::Header {
+        number: inputs.anchor.block_number,
+        state_root: inputs.anchor.state_root,
+        base_fee_per_gas: None,
+        ..Default::default()
+    };
+    inputs.anchor.block_hash = header.hash_slow();
+    witness.anchor_header_rlp = Bytes::from(alloy_rlp::encode(&header));
+
+    assert_eq!(
+        checker.check(&witness, &inputs).unwrap_err(),
+        StatementError::AnchorBaseFeeMissing
+    );
+}
+
+#[test]
+fn non_header_bytes_with_matching_hash_rejected() {
+    let (checker, mut witness, mut inputs) = valid_case();
+    let garbage = Bytes::from_static(b"not a header");
+    inputs.anchor.block_hash = alloy_primitives::keccak256(&garbage);
+    witness.anchor_header_rlp = garbage;
+
+    assert_eq!(
+        checker.check(&witness, &inputs).unwrap_err(),
+        StatementError::AnchorHeaderRlpInvalid
+    );
+}
+
+#[test]
+fn anchor_header_with_trailing_bytes_rejected() {
+    let (checker, mut witness, mut inputs) = valid_case();
+    let mut padded = witness.anchor_header_rlp.to_vec();
+    padded.push(0x00);
+    inputs.anchor.block_hash = alloy_primitives::keccak256(&padded);
+    witness.anchor_header_rlp = padded.into();
+
+    assert_eq!(
+        checker.check(&witness, &inputs).unwrap_err(),
+        StatementError::AnchorHeaderRlpInvalid
+    );
+}
+
+#[test]
+fn oversized_anchor_header_rejected() {
+    let (mut checker, witness, inputs) = valid_case();
+    checker.config.limits.max_anchor_header_bytes = witness.anchor_header_rlp.len() - 1;
+
+    assert_eq!(
+        checker.check(&witness, &inputs).unwrap_err(),
+        StatementError::LimitExceeded("anchor_header_rlp")
+    );
+}
+
+#[test]
+fn invalid_account_rlp_rejected() {
+    // Rebuild the case so anchor and header both carry the raw-proof root.
+    let mut case = StatementCase::new();
+    let sender = case.secret.ethereum_address();
     let (state_root, account_proof) = account_proof_with_raw(sender, vec![0xFF]);
+    case.state_root_override = Some(state_root);
+    let (checker, mut witness, inputs) = case.build();
     witness.account_proof = account_proof;
-    inputs.anchor.state_root = state_root;
 
     assert_eq!(
         checker.check(&witness, &inputs).unwrap_err(),
@@ -757,13 +854,13 @@ fn ciphertext_commitment_mismatch_rejected() {
 }
 
 #[test]
-fn changed_anchor_causes_ciphertext_binding_rejection() {
+fn changed_anchor_block_hash_rejected_by_header_binding() {
     let (checker, witness, mut inputs) = valid_case();
     inputs.anchor.block_hash = B256::repeat_byte(0xFE);
 
     assert_eq!(
         checker.check(&witness, &inputs).unwrap_err(),
-        StatementError::CiphertextCommitmentMismatch
+        StatementError::AnchorHeaderHashMismatch
     );
 }
 

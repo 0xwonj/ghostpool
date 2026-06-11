@@ -60,6 +60,13 @@ impl CanonicalEncode for EncryptionHeader {
     }
 }
 
+/// Spec §7.4 `EncryptionContext` domain string.
+///
+/// This is the single normative encoding shared by the ciphertext commitment
+/// (`ghostpool-commitments`) and the ECIES binding AAD/KDF transcript
+/// (`ghostpool-crypto`); both must consume [`EncryptionBindingContext::encode_canonical`].
+pub const DOMAIN_ENCRYPTION_BINDING_CONTEXT: &[u8] = b"ghostpool/encryption-binding/v1";
+
 /// Public context that a verifiable encryption binding must authenticate.
 #[derive(Debug, Clone, Copy)]
 pub struct EncryptionBindingContext<'a> {
@@ -77,6 +84,17 @@ pub struct EncryptionBindingContext<'a> {
     pub nullifier: NullifierIndex,
     /// Hidden payload commitment.
     pub payload_commitment: PayloadCommitment,
+}
+
+impl EncryptionBindingContext<'_> {
+    /// Canonical spec §7.4 `EncryptionContext` bytes (domain-prefixed).
+    ///
+    /// Shared by the ciphertext commitment and the encrypted-envelope binding
+    /// AAD so the two relations cannot silently diverge.
+    pub fn encode_canonical(&self, out: &mut Vec<u8>) {
+        encode_bytes(out, DOMAIN_ENCRYPTION_BINDING_CONTEXT);
+        self.encode(out);
+    }
 }
 
 impl CanonicalEncode for EncryptionBindingContext<'_> {

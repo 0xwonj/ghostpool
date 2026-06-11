@@ -10,10 +10,12 @@ use ghostpool_statement::{
 use ghostpool_verifier::{VerifyError, VerifyResult};
 
 /// Native witness proof encoding domain.
-pub const NATIVE_WITNESS_DOMAIN: &[u8] = b"ghostpool/native-witness/v1";
+///
+/// v2 adds the RLP-encoded anchor header witness; v1 proofs fail closed.
+pub const NATIVE_WITNESS_DOMAIN: &[u8] = b"ghostpool/native-witness/v2";
 
 /// Native witness encoding identifier.
-pub const NATIVE_WITNESS_ENCODING_ID: &[u8] = b"ghostpool/native-witness/v1";
+pub const NATIVE_WITNESS_ENCODING_ID: &[u8] = b"ghostpool/native-witness/v2";
 
 #[cfg(test)]
 pub(super) fn encode_native_witness(witness: &LeafWitness) -> Vec<u8> {
@@ -32,7 +34,8 @@ pub(super) fn encode_native_witness(witness: &LeafWitness) -> Vec<u8> {
     for node in &witness.account_proof.proof_nodes {
         encode_bytes(&mut out, node);
     }
-    out.extend_from_slice(&witness.nullifier_witness.signing_scalar.to_bytes());
+    encode_bytes(&mut out, &witness.anchor_header_rlp);
+    out.extend_from_slice(witness.nullifier_witness.signing_scalar.to_bytes().as_ref());
     encode_u16(
         &mut out,
         witness.encryption_binding.encryption_header.scheme_id,
@@ -119,6 +122,11 @@ pub(super) fn decode_native_witness(
         }
         proof_nodes.push(Bytes::from(node.to_vec()));
     }
+    let anchor_header_rlp = Bytes::from(
+        cursor
+            .read_bounded_bytes(limits.max_anchor_header_bytes, "anchor_header_rlp")?
+            .to_vec(),
+    );
     let signing_scalar = SigningScalar::from_bytes(cursor.read_array()?)
         .map_err(|err| VerifyError::MalformedProof(err.to_string()))?;
     let encryption_header = ghostpool_primitives::EncryptionHeader::new(
@@ -159,6 +167,7 @@ pub(super) fn decode_native_witness(
             account_rlp,
             proof_nodes,
         },
+        anchor_header_rlp,
         nullifier_witness: NullifierWitness { signing_scalar },
         encryption_binding: EncryptionBindingWitness {
             encryption_header,
@@ -183,6 +192,8 @@ fn max_native_proof_size(limits: StatementLimits) -> Option<usize> {
         .checked_add(core::mem::size_of::<u64>())?
         .checked_add(node_prefix_bytes)?
         .checked_add(limits.max_account_proof_total_bytes)?
+        .checked_add(core::mem::size_of::<u32>())?
+        .checked_add(limits.max_anchor_header_bytes)?
         .checked_add(32)?
         .checked_add(core::mem::size_of::<u16>())?
         .checked_add(32)?

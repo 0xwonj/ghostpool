@@ -41,8 +41,8 @@ pub use witness::JsonRpcWitnessProvider;
 #[cfg(any(test, feature = "test-utils"))]
 pub use witness::StaticWitnessProvider;
 pub use witness::{
-    AccountProofRequest, AccountProofResponse, PrivateWitnessProvider, WitnessProviderKind,
-    WitnessProviderReport,
+    AccountProofRequest, AccountProofResponse, AnchorHeaderRequest, AnchorHeaderResponse,
+    PrivateWitnessProvider, WitnessProviderKind, WitnessProviderReport,
 };
 
 /// Long-lived user-side GhostPool client.

@@ -49,7 +49,7 @@ flowchart LR
 - `crates/primitives`: protocol data types, suite IDs, digest newtypes, and canonical encoding
 - `crates/commitments`: GhostPool-owned public commitment suite implementations
 - `crates/crypto`: secp256k1 hash-to-curve, Gamma derivation, signing scalar
-  handling, and DLEQ primitives
+  handling, DLEQ primitives, and the production ECIES encryption-binding suite
 - `crates/statement`: deterministic native leaf statement checker
 - `crates/proof-types`: proof backend manifests, journal schemas, proof
   envelopes, and protocol-binding metadata

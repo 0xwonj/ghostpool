@@ -16,7 +16,6 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[non_exhaustive]
 pub enum RejectionCode {
     PoolFull,
-    DuplicateTransaction,
     TransactionNotFound,
     NullifierUsed,
     PostProofNullifierUsed,
@@ -55,7 +54,6 @@ impl RejectionCode {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::PoolFull => "pool_full",
-            Self::DuplicateTransaction => "duplicate_transaction",
             Self::TransactionNotFound => "transaction_not_found",
             Self::NullifierUsed => "nullifier_used",
             Self::PostProofNullifierUsed => "post_proof_nullifier_used",
@@ -131,10 +129,6 @@ pub enum Error {
     /// Pool is at capacity.
     #[error("pool full: {current}/{max}")]
     PoolFull { current: usize, max: usize },
-
-    /// Transaction with this nullifier already exists.
-    #[error("duplicate transaction: {0}")]
-    DuplicateTransaction(NullifierIndex),
 
     /// Transaction not found in pool.
     #[error("transaction not found: {0}")]
@@ -359,7 +353,6 @@ impl Error {
     pub fn rejection_code(&self) -> RejectionCode {
         match self {
             Self::PoolFull { .. } => RejectionCode::PoolFull,
-            Self::DuplicateTransaction(_) => RejectionCode::DuplicateTransaction,
             Self::TransactionNotFound(_) => RejectionCode::TransactionNotFound,
             Self::NullifierUsed(_) => RejectionCode::NullifierUsed,
             Self::PostProofNullifierUsed(_) => RejectionCode::PostProofNullifierUsed,

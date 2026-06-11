@@ -54,6 +54,30 @@ pub enum StatementError {
     #[error("sender address mismatch")]
     SenderAddressMismatch,
 
+    /// Anchor header witness does not hash to the public anchor block hash.
+    #[error("anchor header hash mismatch")]
+    AnchorHeaderHashMismatch,
+
+    /// Anchor header witness is not canonical header RLP.
+    #[error("invalid anchor header RLP")]
+    AnchorHeaderRlpInvalid,
+
+    /// Anchor header number does not match the public anchor block number.
+    #[error("anchor block number mismatch")]
+    AnchorBlockNumberMismatch,
+
+    /// Anchor header state root does not match the public anchor state root.
+    #[error("anchor state root mismatch")]
+    AnchorStateRootMismatch,
+
+    /// Anchor header carries no base fee (pre-EIP-1559 header).
+    #[error("anchor base fee missing")]
+    AnchorBaseFeeMissing,
+
+    /// Anchor header base fee does not match the public anchor base fee.
+    #[error("anchor base fee mismatch")]
+    AnchorBaseFeeMismatch,
+
     /// Account proof failed.
     #[error("invalid account proof")]
     AccountProofInvalid,

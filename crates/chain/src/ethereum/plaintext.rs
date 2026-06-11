@@ -372,7 +372,7 @@ mod tests {
             input: AlloyBytes::new(),
         };
         let signature =
-            sign_message(B256::from(secret.to_bytes()), tx.signature_hash()).expect("sign tx");
+            sign_message(B256::from(*secret.to_bytes()), tx.signature_hash()).expect("sign tx");
         tx.into_signed(signature).encoded_2718().into()
     }
 

@@ -16,12 +16,15 @@ ethereum-plaintext = [
     "dep:ghostpool-crypto",
 ]
 local-synthetic = [
+    "dep:alloy-consensus",
     "dep:alloy-rlp",
     "dep:alloy-trie",
     "dep:parking_lot",
     "dep:tokio",
 ]
 json-rpc = [
+    "dep:alloy-consensus",
+    "alloy-consensus/serde",
     "dep:alloy-rlp",
     "dep:alloy-trie",
     "dep:reqwest",

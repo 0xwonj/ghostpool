@@ -1,6 +1,6 @@
 //! Test fixtures for statement-compatible leaf witnesses.
 
-use alloy_consensus::{SignableTransaction, TxEip1559, crypto::secp256k1::sign_message};
+use alloy_consensus::{Header, SignableTransaction, TxEip1559, crypto::secp256k1::sign_message};
 use alloy_eips::{Encodable2718, eip2930::AccessList};
 use alloy_primitives::{Address, B256, Bytes, TxKind, U256, address};
 use alloy_trie::{EMPTY_ROOT_HASH, HashBuilder, KECCAK_EMPTY, TrieAccount, proof::ProofRetainer};
@@ -33,6 +33,23 @@ pub struct StatementFixture {
     pub inputs: LeafPublicInputs,
     /// Exact statement config used by `checker`.
     pub config: StatementConfig,
+}
+
+/// Build a consistent `(anchor, header_rlp)` pair whose anchor block hash is
+/// the keccak hash of the returned header bytes.
+pub fn anchor_with_header(number: u64, state_root: B256, base_fee: u64) -> (ChainAnchor, Bytes) {
+    let header = Header {
+        number,
+        state_root,
+        base_fee_per_gas: Some(base_fee),
+        ..Default::default()
+    };
+    let hash = header.hash_slow();
+    let rlp = alloy_rlp::encode(&header);
+    (
+        ChainAnchor::new(hash, number, state_root, U256::from(base_fee)),
+        Bytes::from(rlp),
+    )
 }
 
 /// Build a production ECIES statement fixture for an explicit protocol binding.
@@ -110,12 +127,8 @@ impl StatementCase {
             self.account_balance,
             self.account_code_hash,
         );
-        let anchor = ChainAnchor::new(
-            B256::repeat_byte(0xAA),
-            100,
-            state_root,
-            self.anchor_base_fee_per_gas,
-        );
+        let (anchor, anchor_header_rlp) =
+            anchor_with_header(100, state_root, self.anchor_base_fee_per_gas.to::<u64>());
         let public_meta = PublicMeta::new(
             self.tx.gas_limit,
             U256::from(self.tx.max_fee_per_gas),
@@ -212,6 +225,7 @@ impl StatementCase {
             signed_eip1559_tx: signed_tx,
             public_meta,
             account_proof,
+            anchor_header_rlp,
             nullifier_witness: NullifierWitness {
                 signing_scalar: self.secret.clone(),
             },
@@ -231,8 +245,11 @@ impl StatementCase {
     }
 
     fn sign_tx(&self) -> Bytes {
-        let signature = sign_message(B256::from(self.secret.to_bytes()), self.tx.signature_hash())
-            .expect("fixture transaction signs");
+        let signature = sign_message(
+            B256::from(*self.secret.to_bytes()),
+            self.tx.signature_hash(),
+        )
+        .expect("fixture transaction signs");
         self.tx.clone().into_signed(signature).encoded_2718().into()
     }
 }

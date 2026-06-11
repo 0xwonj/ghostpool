@@ -270,6 +270,29 @@ mod tests {
         .unwrap()
     }
 
+    /// Pinned challenge/response vector for the deterministic certificate.
+    /// Round-trip tests cannot catch transcript-encoding drift that affects
+    /// prover and verifier symmetrically; an external implementation
+    /// recomputing the Fiat-Shamir transcript would diverge.
+    #[test]
+    fn dleq_certificate_matches_pinned_vector() {
+        let certificate = valid_certificate();
+        assert_eq!(
+            alloy_primitives::hex::encode(certificate.proof.challenge),
+            "1951854d52fbbc371c6ed23c654ebd7270d1f6e7a6dc8da32a267238680fc42b"
+        );
+        assert_eq!(
+            alloy_primitives::hex::encode(certificate.proof.response),
+            "b13aa51d44e22581c707bfa6c5272e2115bdc0559007df76270d1f8ad86e5d38"
+        );
+        assert_eq!(
+            alloy_primitives::hex::encode(
+                certificate.statement.gamma.to_compressed_sec1().as_bytes()
+            ),
+            "02e64d56e6c33841e370c077003063581833d3ef889abd4e3cab3c5893b6395050"
+        );
+    }
+
     #[test]
     fn dleq_certificate_verifies_and_rejects_tampering() {
         let suite = h2c_suite();

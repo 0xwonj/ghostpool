@@ -138,6 +138,22 @@ pub struct AccountProofResponse {
     pub report: WitnessProviderReport,
 }
 
+/// Request for the RLP-encoded anchor block header.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnchorHeaderRequest {
+    /// Expected EVM chain ID.
+    pub chain_id: u64,
+    /// Exact anchor whose header is required.
+    pub anchor: ChainAnchor,
+}
+
+/// Successful anchor header response.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnchorHeaderResponse {
+    /// RLP-encoded header bytes; must hash to `anchor.block_hash`.
+    pub header_rlp: alloy_primitives::Bytes,
+}
+
 /// Client-side provider for private account witnesses.
 #[async_trait]
 pub trait PrivateWitnessProvider: Send + Sync {
@@ -146,6 +162,15 @@ pub trait PrivateWitnessProvider: Send + Sync {
         &self,
         request: &AccountProofRequest,
     ) -> ClientResult<AccountProofResponse>;
+
+    /// Fetch the RLP-encoded anchor block header for in-statement binding.
+    ///
+    /// The client verifies the returned bytes against the anchor before
+    /// proving, so providers do not have to be trusted for header integrity.
+    async fn anchor_header(
+        &self,
+        request: &AnchorHeaderRequest,
+    ) -> ClientResult<AnchorHeaderResponse>;
 }
 
 /// Deterministic local witness provider for tests and offline pipelines.
@@ -156,6 +181,7 @@ pub struct StaticWitnessProvider {
     expected_address: Address,
     expected_anchor: ChainAnchor,
     witness: AccountProofWitness,
+    anchor_header_rlp: alloy_primitives::Bytes,
 }
 
 #[cfg(any(test, feature = "test-utils"))]
@@ -166,12 +192,14 @@ impl StaticWitnessProvider {
         expected_address: Address,
         expected_anchor: ChainAnchor,
         witness: AccountProofWitness,
+        anchor_header_rlp: impl Into<alloy_primitives::Bytes>,
     ) -> Self {
         Self {
             expected_chain_id,
             expected_address,
             expected_anchor,
             witness,
+            anchor_header_rlp: anchor_header_rlp.into(),
         }
     }
 }
@@ -196,6 +224,21 @@ impl PrivateWitnessProvider for StaticWitnessProvider {
         Ok(AccountProofResponse {
             witness: self.witness.clone(),
             report: WitnessProviderReport::local_mock(request),
+        })
+    }
+
+    async fn anchor_header(
+        &self,
+        request: &AnchorHeaderRequest,
+    ) -> ClientResult<AnchorHeaderResponse> {
+        if request.chain_id != self.expected_chain_id {
+            return Err(ClientError::ExactBlockWitness("chain_id mismatch".into()));
+        }
+        if request.anchor != self.expected_anchor {
+            return Err(ClientError::ExactBlockWitness("anchor mismatch".into()));
+        }
+        Ok(AnchorHeaderResponse {
+            header_rlp: self.anchor_header_rlp.clone(),
         })
     }
 }
@@ -288,6 +331,21 @@ impl PrivateWitnessProvider for ChainAccountWitnessProvider {
             report: self.report(request),
         })
     }
+
+    async fn anchor_header(
+        &self,
+        request: &AnchorHeaderRequest,
+    ) -> ClientResult<AnchorHeaderResponse> {
+        let header_rlp = self
+            .provider
+            .anchor_header_rlp_at(&ghostpool_chain::AnchorHeaderAtRequest {
+                chain_id: request.chain_id,
+                anchor: request.anchor,
+            })
+            .await
+            .map_err(|err| ClientError::WitnessProvider(err.to_string()))?;
+        Ok(AnchorHeaderResponse { header_rlp })
+    }
 }
 
 #[cfg(feature = "json-rpc")]
@@ -342,6 +400,13 @@ mod json_rpc {
             request: &AccountProofRequest,
         ) -> ClientResult<AccountProofResponse> {
             self.inner.account_proof(request).await
+        }
+
+        async fn anchor_header(
+            &self,
+            request: &AnchorHeaderRequest,
+        ) -> ClientResult<AnchorHeaderResponse> {
+            self.inner.anchor_header(request).await
         }
     }
 
@@ -414,6 +479,7 @@ mod tests {
                 account_rlp: None,
                 proof_nodes: Vec::new(),
             },
+            alloy_primitives::Bytes::from_static(b"static-header-rlp"),
         );
         let request = AccountProofRequest {
             chain_id: 31337,

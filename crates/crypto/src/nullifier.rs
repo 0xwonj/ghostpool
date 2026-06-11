@@ -140,9 +140,9 @@ impl SigningScalar {
         Self::from_bytes(bytes)
     }
 
-    /// Return the scalar bytes.
-    pub fn to_bytes(&self) -> [u8; 32] {
-        self.0.to_bytes().into()
+    /// Return the scalar bytes wrapped in a zeroize-on-drop guard.
+    pub fn to_bytes(&self) -> zeroize::Zeroizing<[u8; 32]> {
+        zeroize::Zeroizing::new(self.0.to_bytes().into())
     }
 
     /// Derive the secp256k1 public key point.
@@ -308,6 +308,17 @@ mod tests {
             address: address!("dd6b8b3dc6b7ad97db52f08a275ff4483e024cea"),
             nonce: 7,
         }
+    }
+
+    /// Pinned slot-encoding bytes: round-trip tests cannot catch encoding
+    /// drift that affects all parties symmetrically, but a second
+    /// implementation recomputing nullifiers would diverge.
+    #[test]
+    fn slot_encoding_matches_pinned_vector() {
+        assert_eq!(
+            alloy_primitives::hex::encode(encode_slot(&test_slot())),
+            "0000001667686f7374706f6f6c2f6e756c6c69666965722f7631a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a10000000000007a690100000014dd6b8b3dc6b7ad97db52f08a275ff4483e024cea0000000000000007"
+        );
     }
 
     #[test]

@@ -28,16 +28,24 @@ impl RethChainProvider {
     pub fn open(db_path: &Path) -> Result<Arc<Self>> {
         let db = reth_db::open_db_read_only(db_path, Default::default())
             .map_err(|e| Error::Database(format!("failed to open reth db: {e}")))?;
+        Self::from_database(Arc::new(db))
+    }
 
+    /// Wrap an already-open reth database environment.
+    ///
+    /// MDBX forbids opening the same environment twice within a process, so
+    /// embedders (and tests) that already hold an environment must share it.
+    pub fn from_database(db: Arc<DatabaseEnv>) -> Result<Arc<Self>> {
         let tx = db
             .tx()
             .map_err(|e| Error::Database(format!("failed to open read tx: {e}")))?;
 
         // Find the current tip by scanning CanonicalHeaders backwards
         let height = Self::find_tip_height(&tx)?;
+        drop(tx);
 
         Ok(Arc::new(Self {
-            db: Arc::new(db),
+            db,
             height: AtomicU64::new(height),
         }))
     }
@@ -89,6 +97,21 @@ impl RethChainProvider {
         )))
     }
 
+    /// Re-read the canonical tip from the database and update the cached height.
+    ///
+    /// `current_height` must follow the live database: a height frozen at
+    /// `open()` time would pin the freshness window forever (new anchors
+    /// rejected as future, old anchors fresh indefinitely).
+    fn refresh_height(&self) -> Result<u64> {
+        let tx = self
+            .db
+            .tx()
+            .map_err(|e| Error::Database(format!("tx error: {e}")))?;
+        let height = Self::find_tip_height(&tx)?;
+        self.height.store(height, Ordering::Release);
+        Ok(height)
+    }
+
     /// Resolve a hash only if it is the canonical hash for its block number.
     fn canonical_number_for_hash(tx: &impl DbTx, hash: B256) -> Result<Option<u64>> {
         let Some(number) = tx
@@ -111,7 +134,9 @@ impl RethChainProvider {
 
 impl ChainProvider for RethChainProvider {
     fn current_height(&self) -> u64 {
-        self.height.load(Ordering::Acquire)
+        // Fall back to the last observed height only if the DB read fails.
+        self.refresh_height()
+            .unwrap_or_else(|_| self.height.load(Ordering::Acquire))
     }
 
     fn block_info(&self, id: BlockId) -> Result<Option<BlockInfo>> {
@@ -132,7 +157,7 @@ impl ChainProvider for RethChainProvider {
     }
 
     fn finalized_height(&self) -> Result<Option<u64>> {
-        let height = self.height.load(Ordering::Acquire);
+        let height = self.refresh_height()?;
         // Approximate: finalized ≈ latest - 64 (2 epochs)
         Ok(if height > 64 { Some(height - 64) } else { None })
     }
@@ -187,9 +212,10 @@ mod tests {
         };
         let header_hash = header.hash_slow();
 
+        let db = Arc::new(
+            reth_db::init_db(db_path, DatabaseArguments::test()).expect("initialize reth db"),
+        );
         {
-            let db =
-                reth_db::init_db(db_path, DatabaseArguments::test()).expect("initialize reth db");
             let tx = db.tx_mut().expect("open write tx");
             tx.put::<tables::CanonicalHeaders>(header.number, header_hash)
                 .expect("write canonical header");
@@ -200,7 +226,7 @@ mod tests {
             tx.commit().expect("commit reth fixture");
         }
 
-        let provider = RethChainProvider::open(db_path).expect("open reth db provider");
+        let provider = RethChainProvider::from_database(db.clone()).expect("open reth db provider");
 
         assert_eq!(provider.current_height(), header.number);
 
@@ -230,6 +256,35 @@ mod tests {
             !provider
                 .has_state(BlockId::Hash(B256::repeat_byte(0xFF)))
                 .expect("unknown hash does not resolve")
+        );
+
+        // The provider must observe canonical blocks appended after open():
+        // a height frozen at startup would pin the freshness window.
+        let next_header = Header {
+            number: 8,
+            parent_hash: header_hash,
+            state_root: B256::repeat_byte(0x33),
+            timestamp: 1_714_000_019,
+            base_fee_per_gas: Some(43),
+            ..Default::default()
+        };
+        let next_hash = next_header.hash_slow();
+        {
+            let tx = db.tx_mut().expect("open write tx");
+            tx.put::<tables::CanonicalHeaders>(next_header.number, next_hash)
+                .expect("write canonical header");
+            tx.put::<tables::HeaderNumbers>(next_hash, next_header.number)
+                .expect("write header number index");
+            tx.put::<tables::Headers>(next_header.number, next_header.clone())
+                .expect("write header body");
+            tx.commit().expect("commit appended block");
+        }
+
+        assert_eq!(provider.current_height(), next_header.number);
+        assert!(
+            provider
+                .has_state(BlockId::Hash(next_hash))
+                .expect("appended hash resolves as canonical")
         );
     }
 }

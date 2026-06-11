@@ -86,6 +86,8 @@ pub struct LocalSyntheticAccountSnapshot {
 pub struct LocalSyntheticBlockSnapshot {
     /// Public block data.
     pub block: BlockInfo,
+    /// RLP-encoded canonical header whose keccak hash is `block.hash`.
+    pub header_rlp: alloy_primitives::Bytes,
     /// Anchor derived from `block`.
     pub anchor: ghostpool_primitives::ChainAnchor,
     /// Account snapshots keyed by address.
@@ -301,23 +303,19 @@ impl LocalSyntheticSnapshotBuilder {
         let mut blocks_by_hash = HashMap::new();
         let mut snapshots = HashMap::new();
         let mut anchor = None;
+        let mut parent_hash =
+            hash_label_number(b"ghostpool-chain/local-synthetic-parent", start_block);
         for block_number in start_block..=self.block_number {
-            let block_hash =
-                hash_label_number(b"ghostpool-chain/local-synthetic-anchor", block_number);
-            let parent_hash = if block_number > start_block {
-                hash_label_number(
-                    b"ghostpool-chain/local-synthetic-anchor",
-                    block_number.saturating_sub(1),
-                )
-            } else {
-                hash_label_number(
-                    b"ghostpool-chain/local-synthetic-parent",
-                    block_number.saturating_sub(1),
-                )
-            };
             let timestamp = self
                 .timestamp
                 .saturating_sub(self.block_number.saturating_sub(block_number) * 12);
+            let (block_hash, header_rlp) = build_synthetic_header(
+                block_number,
+                parent_hash,
+                state_root,
+                timestamp,
+                self.base_fee_per_gas,
+            )?;
             let block = BlockInfo::new(
                 block_number,
                 block_hash,
@@ -326,9 +324,11 @@ impl LocalSyntheticSnapshotBuilder {
                 timestamp,
                 self.base_fee_per_gas,
             );
+            parent_hash = block_hash;
             let block_anchor = block.anchor();
             let snapshot = LocalSyntheticBlockSnapshot {
                 block: block.clone(),
+                header_rlp,
                 anchor: block_anchor,
                 accounts: accounts.clone(),
                 proof_nodes: proof_nodes.clone(),
@@ -455,7 +455,13 @@ impl LocalSyntheticChainProvider {
                 accounts,
                 proof_nodes,
             } = build_account_snapshots(&account_list);
-            let block_hash = hash_projected_block(&parent, state_root, &projection);
+            let (block_hash, header_rlp) = build_synthetic_header(
+                next_number,
+                parent.hash,
+                state_root,
+                projection.timestamp,
+                projection.base_fee_per_gas,
+            )?;
             let block = BlockInfo::new(
                 next_number,
                 block_hash,
@@ -470,6 +476,7 @@ impl LocalSyntheticChainProvider {
             let confirmed_artifacts = projection.confirmed_artifacts.clone();
             let snapshot = LocalSyntheticBlockSnapshot {
                 block: block.clone(),
+                header_rlp,
                 anchor,
                 accounts,
                 proof_nodes,
@@ -580,6 +587,25 @@ impl AccountProofProvider for LocalSyntheticChainProvider {
             account_rlp: Some(alloy_rlp::encode(account.account.trie_account()).to_vec()),
             proof_nodes: proof_nodes_for_target(&snapshot.proof_nodes, &key),
         })
+    }
+
+    async fn anchor_header_rlp_at(
+        &self,
+        request: &crate::AnchorHeaderAtRequest,
+    ) -> Result<alloy_primitives::Bytes> {
+        request.validate_exact_block()?;
+        let state = self.state.read();
+        if request.chain_id != state.chain_id {
+            return Err(Error::InvalidRequest("chain_id mismatch".into()));
+        }
+        let snapshot = state
+            .snapshots
+            .get(&request.anchor.block_hash)
+            .ok_or(Error::StateNotAvailable(request.anchor.block_hash))?;
+        if snapshot.anchor != request.anchor {
+            return Err(Error::InvalidRequest("anchor mismatch".into()));
+        }
+        Ok(snapshot.header_rlp.clone())
     }
 }
 
@@ -873,29 +899,27 @@ fn hash_label_number(label: &[u8], number: u64) -> B256 {
     keccak256(input)
 }
 
-fn hash_projected_block(
-    parent: &BlockInfo,
+/// Build a real `alloy_consensus::Header` for a synthetic block so anchors can
+/// be verified against header RLP in-statement. Returns `(hash, header_rlp)`.
+fn build_synthetic_header(
+    number: u64,
+    parent_hash: B256,
     state_root: B256,
-    projection: &LocalSyntheticBlockProjection,
-) -> B256 {
-    let mut input = Vec::new();
-    input.extend_from_slice(b"ghostpool-chain/local-synthetic-projected-block/v1");
-    input.extend_from_slice(parent.hash.as_slice());
-    input.extend_from_slice(&(parent.number + 1).to_be_bytes());
-    input.extend_from_slice(state_root.as_slice());
-    input.extend_from_slice(&projection.timestamp.to_be_bytes());
-    input.extend_from_slice(&projection.base_fee_per_gas.to_be_bytes::<32>());
-    input.extend_from_slice(&(projection.included_candidates.len() as u64).to_be_bytes());
-    for candidate in &projection.included_candidates {
-        input.extend_from_slice(candidate.nullifier.as_ref());
-        input.extend_from_slice(candidate.tx_commit.as_ref());
-        input.extend_from_slice(candidate.ciphertext_commitment.as_ref());
-    }
-    input.extend_from_slice(&(projection.confirmed_artifacts.len() as u64).to_be_bytes());
-    for artifact in &projection.confirmed_artifacts {
-        input.extend_from_slice(artifact.artifact_hash().as_slice());
-    }
-    keccak256(input)
+    timestamp: u64,
+    base_fee_per_gas: U256,
+) -> Result<(B256, alloy_primitives::Bytes)> {
+    let base_fee = u64::try_from(base_fee_per_gas)
+        .map_err(|_| Error::InvalidRequest("synthetic base fee per gas must fit in u64".into()))?;
+    let header = alloy_consensus::Header {
+        number,
+        parent_hash,
+        state_root,
+        timestamp,
+        base_fee_per_gas: Some(base_fee),
+        ..Default::default()
+    };
+    let hash = header.hash_slow();
+    Ok((hash, alloy_rlp::encode(&header).into()))
 }
 
 #[cfg(test)]

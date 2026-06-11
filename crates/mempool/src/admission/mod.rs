@@ -62,6 +62,9 @@ impl AdmissionPipeline {
     }
 
     /// Run all admission checks in order.
+    ///
+    /// Constant-size field checks run before commitment recomputation, which
+    /// keccak-hashes up to `max_envelope_size` bytes (spec §11 step order).
     pub async fn process(
         &self,
         envelope: &TxEnvelope,
@@ -69,9 +72,9 @@ impl AdmissionPipeline {
     ) -> Result<()> {
         self.check_size(envelope)?;
         self.check_domain(envelope)?;
+        self.check_public_fee_sanity(envelope)?;
         self.check_ciphertext_commitment(envelope)?;
         self.check_tx_commitment(envelope)?;
-        self.check_public_fee_sanity(envelope)?;
         self.check_nullifier(envelope, checker)?;
         self.check_freshness(envelope)?;
         self.check_public_anchor_fee_policy(envelope)?;

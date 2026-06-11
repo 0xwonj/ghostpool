@@ -25,6 +25,7 @@ risc0-zkvm = { workspace = true, optional = true }
 rmp-serde = { workspace = true, optional = true }
 
 [dev-dependencies]
+ghostpool-statement = { workspace = true, features = ["test-utils"] }
 tokio = { workspace = true, features = ["test-util", "macros"] }
 tokio-test.workspace = true
 alloy-consensus.workspace = true
@@ -36,7 +37,9 @@ k256.workspace = true
 [features]
 default = []
 insecure = []
-test-utils = []
+# Compatibility alias: pulling in test helpers makes the insecure fixture
+# verifier inclusion explicit in the feature graph instead of silent.
+test-utils = ["insecure"]
 native-reference = ["dep:ghostpool-crypto", "dep:ghostpool-statement"]
 sp1 = [
     "dep:ghostpool-statement",
