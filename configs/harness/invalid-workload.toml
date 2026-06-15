@@ -9,13 +9,20 @@ block_window = 4
 [workload]
 kind = "invalid-mix"
 total_transactions = 96
-invalid_fraction = [0.0, 0.25, 0.5]
+# The zero fraction collapses to ONE baseline run (rejection_class = "none");
+# the plan expansion drops the per-class duplicates the cross product makes.
+invalid_fraction = [0.0, 0.1, 0.5, 0.9]
+# `mixed` rotates through every other class round-robin in this order.
 rejection_class = [
     "malformed-envelope",
     "invalid-proof",
-    "duplicate-nullifier",
+    "duplicate-resubmission",
     "stale-anchor",
     "confirmed-nullifier-resubmission",
+    "underpriced-public-meta",
+    "insufficient-replacement-bump",
+    "equivocation-replacement",
+    "mixed",
 ]
 arrival_rate = 24
 pool_size = 128

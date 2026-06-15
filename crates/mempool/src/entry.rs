@@ -129,6 +129,24 @@ pub struct EncryptedInclusionCandidate {
 }
 
 impl EncryptedInclusionCandidate {
+    /// Canonical builder-visible wire size in bytes.
+    ///
+    /// Measured by serializing exactly the fields a builder receives, so
+    /// bandwidth metrics report real serialized sizes rather than constants.
+    pub fn wire_size(&self) -> usize {
+        use ghostpool_primitives::{CanonicalEncode, encode_u64};
+        let mut out = Vec::new();
+        self.nullifier.encode(&mut out);
+        self.tx_commit.encode(&mut out);
+        self.payload_commitment.encode(&mut out);
+        self.ciphertext_commitment.encode(&mut out);
+        self.public_meta.encode(&mut out);
+        self.anchor.encode(&mut out);
+        encode_u64(&mut out, self.admitted_at.block_number);
+        encode_u64(&mut out, self.candidate_sequence);
+        out.len()
+    }
+
     /// Build an encrypted inclusion candidate from the current verified entry.
     pub(crate) fn from_entry(entry: &VerifiedEntry) -> Self {
         Self {
@@ -185,5 +203,36 @@ impl OpenedPayloadDiagnostic {
             admitted_at: entry.admitted_at,
             opened_at,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloy_primitives::{B256, U256};
+
+    use super::*;
+
+    #[test]
+    fn candidate_wire_size_is_measured_serialization() {
+        let candidate = EncryptedInclusionCandidate {
+            nullifier: NullifierIndex::from_raw(B256::repeat_byte(0x01)),
+            tx_commit: TxCommit::from_raw(B256::repeat_byte(0x02)),
+            payload_commitment: PayloadCommitment::from_raw(B256::repeat_byte(0x03)),
+            ciphertext_commitment: CiphertextCommitment::from_raw(B256::repeat_byte(0x04)),
+            public_meta: PublicMeta::new(21_000, U256::from(100), U256::from(2)),
+            anchor: ChainAnchor::new(
+                B256::repeat_byte(0x05),
+                7,
+                B256::repeat_byte(0x06),
+                U256::from(10),
+            ),
+            admitted_at: LifecycleStamp::at_block(7),
+            candidate_sequence: 3,
+        };
+
+        // 4 commitments (32 each) + meta (8+32+32) + anchor (32+8+32+32)
+        // + stamp u64 + sequence u64 = 320 bytes.
+        assert_eq!(candidate.wire_size(), 320);
+        assert!(candidate.wire_size() > 96);
     }
 }

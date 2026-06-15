@@ -13,6 +13,7 @@ const BANDWIDTH_METRICS: &[(&str, &str)] = &[
     ("ciphertext_bytes", "ciphertext"),
     ("public_input_bytes", "public-input"),
     ("proof_bytes", "proof"),
+    ("baseline_signed_tx_bytes", "baseline-signed-tx"),
     (
         "builder_visible_candidate_bytes",
         "builder-visible-candidate",
@@ -84,6 +85,8 @@ const INVALID_WORKLOAD_METRICS: &[&str] = &[
     "pre_proof_rejection_count",
     "post_proof_rejection_count",
     "valid_latency_under_attack_blocks",
+    "valid_admission_wall_us_p95",
+    "replacement_observed_count",
     "avoided_verifier_work",
     "builder_visible_candidate_pollution",
 ];
@@ -92,14 +95,41 @@ const NULLIFIER_CONFLICT_METRICS: &[&str] = &[
     "nullifier_attempt_count",
     "nullifier_admitted_count",
     "nullifier_conflict_rejection_count",
-    "shared_namespace_path_count",
+    // Shared-namespace observations are emitted for EVERY duplicate-slot
+    // run (encrypted-only runs reduce to paths_observed = 1.0), so they are
+    // safe to require here.
+    "namespace_paths_observed",
+    "plaintext_confirmed_count",
+    "encrypted_pending_removed_by_plaintext_count",
 ];
 
 const RETENTION_REORG_METRICS: &[&str] = &[
-    "retained_count",
-    "pruned_count",
-    "rollback_count",
+    "confirmed_store_retained",
+    "confirmed_store_pruned",
+    "confirmed_store_rolled_back",
+    "verified_pool_evicted_count",
     "final_pool_size",
+];
+
+/// Every §10.3 state count is REQUIRED: a missing count means the run failed
+/// to demonstrate the opening state machine.
+const OPENING_LIFECYCLE_REQUIRED_METRICS: &[&str] = &[
+    "opened_valid_count",
+    "opened_invalid_ciphertext_count",
+    "opened_invalid_payload_commitment_count",
+    "expired_unopened_count",
+    "admitted_pre_decryption_count",
+];
+
+const OPENING_LIFECYCLE_METRICS: &[&str] = &[
+    "opened_valid_count",
+    "opened_invalid_ciphertext_count",
+    "opened_invalid_payload_commitment_count",
+    "expired_unopened_count",
+    "admitted_pre_decryption_count",
+    "evicted_count",
+    "opening_wall_us_p95",
+    "opening_wall_us_sample_count",
 ];
 
 #[derive(Debug, Serialize)]
@@ -257,6 +287,25 @@ pub fn write_figure_inputs(run_root: &Path, figure_root: &Path) -> HarnessResult
         outputs.push("retention-reorg.csv".to_owned());
     }
 
+    if has_family(&rows, "opening-lifecycle") {
+        write_metric_family_inputs(
+            &rows,
+            figure_root,
+            "opening-lifecycle.csv",
+            "opening-lifecycle",
+            OPENING_LIFECYCLE_METRICS,
+            OPENING_LIFECYCLE_REQUIRED_METRICS,
+            &[
+                "input_backend",
+                "input_proof_mode",
+                "input_evidence_kind",
+                "input_set",
+                "opening_adapter_tiers",
+            ],
+        )?;
+        outputs.push("opening-lifecycle.csv".to_owned());
+    }
+
     if outputs.is_empty() {
         return Err(HarnessError::InvalidMetric(
             "no supported figure input metrics found".into(),
@@ -279,6 +328,7 @@ fn clear_known_outputs(figure_root: &Path) -> HarnessResult<()> {
         "invalid-workload.csv",
         "nullifier-conflict.csv",
         "retention-reorg.csv",
+        "opening-lifecycle.csv",
         "bandwidth-overhead.svg",
         "figure-inputs.json",
     ] {
@@ -574,5 +624,91 @@ mod tests {
 
         assert!(proof_csv.contains("131072"));
         assert!(!proof_csv.contains("999"));
+    }
+
+    #[test]
+    fn bandwidth_inputs_include_plain_signed_tx_baseline() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let run_root = tempdir.path().join("run");
+        let figure_root = run_root.join("figures");
+        let mut dimensions = BTreeMap::new();
+        dimensions.insert("metric_family".into(), "bandwidth-overhead".into());
+
+        let rows = vec![
+            metrics::metric_row("size", "envelope_bytes", 1_273_105.0, "bytes", &dimensions)
+                .unwrap(),
+            metrics::metric_row("size", "proof_bytes", 1_272_800.0, "bytes", &dimensions).unwrap(),
+            metrics::metric_row(
+                "size",
+                "baseline_signed_tx_bytes",
+                112.0,
+                "bytes",
+                &dimensions,
+            )
+            .unwrap(),
+        ];
+        metrics::write_metrics_csv(&run_root.join("metrics.csv"), &rows).unwrap();
+
+        write_figure_inputs(&run_root, &figure_root).unwrap();
+        let bandwidth_csv =
+            std::fs::read_to_string(figure_root.join("bandwidth-overhead.csv")).unwrap();
+
+        assert!(bandwidth_csv.contains("baseline-signed-tx"));
+        assert!(bandwidth_csv.contains(",112,bytes"));
+    }
+
+    fn opening_dimensions() -> BTreeMap<String, String> {
+        let mut dimensions = BTreeMap::new();
+        dimensions.insert("metric_family".into(), "opening-lifecycle".into());
+        dimensions.insert("input_backend".into(), "native".into());
+        dimensions.insert("input_proof_mode".into(), "insecure-native".into());
+        dimensions.insert(
+            "input_evidence_kind".into(),
+            "local-synthetic-runtime".into(),
+        );
+        dimensions.insert("input_set".into(), "generated-eip1559".into());
+        dimensions.insert(
+            "opening_adapter_tiers".into(),
+            "secp256k1-ecies+abstract-no-binding".into(),
+        );
+        dimensions
+    }
+
+    #[test]
+    fn opening_inputs_require_every_state_count() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let run_root = tempdir.path().join("run");
+        let figure_root = run_root.join("figures");
+        let dimensions = opening_dimensions();
+        let counts = [
+            ("opened_valid_count", 2.0),
+            ("opened_invalid_ciphertext_count", 2.0),
+            ("opened_invalid_payload_commitment_count", 2.0),
+            ("expired_unopened_count", 2.0),
+            ("admitted_pre_decryption_count", 2.0),
+        ];
+        let rows = counts
+            .iter()
+            .map(|(metric, value)| {
+                metrics::metric_row("opening", metric, *value, "tx", &dimensions).unwrap()
+            })
+            .collect::<Vec<_>>();
+        metrics::write_metrics_csv(&run_root.join("metrics.csv"), &rows).unwrap();
+
+        write_figure_inputs(&run_root, &figure_root).unwrap();
+        let opening_csv =
+            std::fs::read_to_string(figure_root.join("opening-lifecycle.csv")).unwrap();
+        assert!(opening_csv.contains("opened_invalid_payload_commitment_count"));
+        assert!(opening_csv.contains("secp256k1-ecies+abstract-no-binding"));
+
+        // Dropping one required state count must fail the figure input.
+        let partial = rows[1..].to_vec();
+        metrics::write_metrics_csv(&run_root.join("metrics.csv"), &partial).unwrap();
+        let error = write_figure_inputs(&run_root, &figure_root)
+            .expect_err("missing state count must error");
+        assert!(
+            error.to_string().contains("opened_valid_count"),
+            "unexpected error: {error}"
+        );
     }
 }

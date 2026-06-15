@@ -19,12 +19,25 @@ sp1 = [
 sp1-native-gnark = ["sp1", "ghostpool-prover-backends/sp1-native-gnark"]
 
 [dependencies]
+alloy-consensus.workspace = true
 alloy-primitives.workspace = true
 clap.workspace = true
-ghostpool-chain = { workspace = true, features = ["local-synthetic"] }
+ghostpool-chain = { workspace = true, features = [
+    "local-synthetic",
+    "ethereum-plaintext",
+] }
 ghostpool-client = { workspace = true, features = ["chain-provider"] }
-ghostpool-crypto.workspace = true
+ghostpool-commitments.workspace = true
+# `test-utils` exposes `prove_dleq_with_nonce`: the mixed-namespace runtime
+# derives its DLEQ nonces deterministically from the run seed so identical
+# configs replay identical certificates.
+ghostpool-crypto = { workspace = true, features = ["test-utils"] }
 ghostpool-mempool.workspace = true
+# `test-utils` exposes `EchoOpeningAdapter`: the opening-lifecycle runtime
+# demonstrates `opened_invalid_payload_commitment` through an explicitly
+# labeled abstract no-binding adapter (D6) — the production ECIES in-statement
+# binding excludes that state by construction.
+ghostpool-opening = { workspace = true, features = ["test-utils"] }
 ghostpool-primitives = { workspace = true, features = ["test-utils"] }
 ghostpool-proof-types.workspace = true
 ghostpool-prover.workspace = true

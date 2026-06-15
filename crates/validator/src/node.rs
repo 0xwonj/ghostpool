@@ -179,8 +179,17 @@ impl<C: ChainProvider> Node<C> {
             }
         }
 
-        if let Err(err) = self.pool.apply_chain_event(event) {
-            match event {
+        match self.pool.apply_chain_event(event) {
+            Ok(outcome) => {
+                if !outcome.evicted.is_empty() || outcome.expired_unopened > 0 {
+                    info!(
+                        evicted = outcome.evicted.len(),
+                        expired_unopened = outcome.expired_unopened,
+                        "evicted stale-anchored pool entries"
+                    );
+                }
+            }
+            Err(err) => match event {
                 ChainEvent::NewBlock(event) => {
                     warn!(
                         error = %err,
@@ -195,7 +204,7 @@ impl<C: ChainProvider> Node<C> {
                         "failed to apply chain event to pool"
                     );
                 }
-            }
+            },
         }
     }
 

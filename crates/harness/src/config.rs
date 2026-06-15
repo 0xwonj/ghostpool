@@ -105,6 +105,8 @@ pub fn parse_plan_config(
         }
     }
 
+    let pending_runs = collapse_zero_invalid_fraction_runs(pending_runs);
+
     if pending_runs.is_empty() {
         return Err(HarnessError::InvalidConfig(
             "config expands to zero run rows".into(),
@@ -119,6 +121,43 @@ pub fn parse_plan_config(
         generated_at_unix: unix_now(),
         runs,
     })
+}
+
+/// `invalid-mix` baseline rows (`invalid_fraction == 0`) exercise no
+/// rejection class, so crossing the zero fraction with a `rejection_class`
+/// axis would emit one identical baseline run per class. Pin the baseline's
+/// class label to `none` and drop the duplicate rows the cross product
+/// produced (dimension maps carry every param label, so dimension equality
+/// is run equality).
+fn collapse_zero_invalid_fraction_runs(pending_runs: Vec<PendingRun>) -> Vec<PendingRun> {
+    let mut seen_baselines = HashSet::new();
+    let mut collapsed = Vec::with_capacity(pending_runs.len());
+    for mut pending in pending_runs {
+        let zero_fraction_baseline = pending.workload.kind == "invalid-mix"
+            && pending
+                .workload
+                .params
+                .get("invalid_fraction")
+                .and_then(Value::as_f64)
+                == Some(0.0)
+            && pending.workload.params.contains_key("rejection_class");
+        if zero_fraction_baseline {
+            pending
+                .workload
+                .params
+                .insert("rejection_class".into(), Value::String("none".into()));
+            pending
+                .dimensions
+                .insert("workload_rejection_class".into(), "none".into());
+            // Only normalized baseline rows are deduplicated; any other
+            // duplicate expansion still fails run-id assignment loudly.
+            if !seen_baselines.insert(pending.dimensions.clone()) {
+                continue;
+            }
+        }
+        collapsed.push(pending);
+    }
+    collapsed
 }
 
 #[derive(Debug)]
@@ -533,6 +572,60 @@ metrics = ["admission-load"]
         let error = parse_plan_config(config, "inline", &PathBuf::from("inline.toml"))
             .expect_err("empty axis should fail");
         assert!(error.to_string().contains("empty array"));
+    }
+
+    #[test]
+    fn zero_invalid_fraction_collapses_class_axis_to_one_baseline_run() {
+        let config = r#"
+name = "invalid-collapse"
+
+[environment]
+kind = "local-synthetic"
+users = 4
+
+[workload]
+kind = "invalid-mix"
+total_transactions = 4
+invalid_fraction = [0.0, 0.5]
+rejection_class = ["malformed-envelope", "invalid-proof"]
+arrival_rate = 2
+
+[input]
+kind = "generated-eip1559"
+
+[path]
+kind = "admission-runtime"
+
+[proof]
+kind = "insecure-native"
+
+[verifier]
+kind = "matching"
+
+[builder]
+kind = "local-builder"
+capacity = 2
+
+[measure]
+metrics = ["invalid-workload"]
+"#;
+
+        let plan = parse_plan_config(config, "inline", &PathBuf::from("inline.toml")).unwrap();
+        // one collapsed baseline + (1 non-zero fraction x 2 classes)
+        assert_eq!(plan.runs.len(), 3);
+        let baselines = plan
+            .runs
+            .iter()
+            .filter(|run| run.dimensions["workload_invalid_fraction"] == "0.0")
+            .collect::<Vec<_>>();
+        assert_eq!(baselines.len(), 1);
+        assert_eq!(baselines[0].dimensions["workload_rejection_class"], "none");
+        assert_eq!(
+            baselines[0].workload.params["rejection_class"]
+                .as_str()
+                .unwrap(),
+            "none"
+        );
     }
 
     #[test]

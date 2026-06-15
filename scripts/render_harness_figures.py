@@ -64,19 +64,21 @@ CLASS_ORDER = [
 ]
 
 COMPONENT_LABELS = {
+    "baseline-signed-tx": "Plain\nEIP-1559 tx",
     "ciphertext": "Ciphertext",
     "public-input": "Public\ninput",
-    "proof": "Proof",
-    "envelope": "Envelope",
+    "proof": "Proof\nonly",
+    "envelope": "Envelope\n+ proof",
     "builder-visible-candidate": "Candidate",
     "confirmed-nullifier": "Nullifier",
 }
 
 COMPONENT_ORDER = [
+    "envelope",
+    "proof",
+    "baseline-signed-tx",
     "ciphertext",
     "public-input",
-    "proof",
-    "envelope",
     "builder-visible-candidate",
     "confirmed-nullifier",
 ]
@@ -125,7 +127,7 @@ def main() -> None:
         ("sp1-proof-cost", render_proof_cost),
         ("verifier-throughput", render_verifier_throughput),
         ("mempool-verify-stress", render_mempool_verify_stress),
-        ("bandwidth-overhead", render_bandwidth_overhead),
+        ("size", render_bandwidth_overhead),
         ("appendix-nullifier-conflict", render_nullifier_table),
         ("appendix-retention-reorg", render_retention_table),
     ]
@@ -531,6 +533,9 @@ def render_bandwidth_overhead(
     if df.empty:
         return []
     df["value"] = numeric(df["value"])
+    df = df[df["component"].isin(["envelope", "proof", "baseline-signed-tx"])].copy()
+    if df.empty:
+        return []
     df["_order"] = df["component"].map(
         {name: index for index, name in enumerate(COMPONENT_ORDER)}
     )
@@ -538,10 +543,10 @@ def render_bandwidth_overhead(
 
     fig, ax = plt.subplots(figsize=(3.35, 2.35), constrained_layout=True)
     x = np.arange(len(df))
-    colors = [PALETTE["blue"], PALETTE["green"], PALETTE["orange"], PALETTE["red"]]
+    colors = [PALETTE["blue"], PALETTE["orange"], PALETTE["green"]]
     ax.bar(x, df["value"], color=colors[: len(df)])
     ax.set_yscale("log")
-    ax.set_title("Prepared artifact size")
+    ax.set_title("Size comparison")
     ax.set_ylabel("bytes (log scale)")
     ax.set_xticks(x)
     ax.set_xticklabels(

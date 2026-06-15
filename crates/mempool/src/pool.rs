@@ -35,6 +35,19 @@ use crate::traits::{
 };
 use crate::verified::{InsertOutcome, VerifiedPool};
 
+/// Pool-side effects of applying one canonical chain event.
+///
+/// Surfaced so node logging and measurement harnesses can observe evictions
+/// instead of inferring them from pool-size diffs.
+#[derive(Debug, Clone, Default)]
+pub struct ChainEventOutcome {
+    /// Nullifiers of verified-pool entries evicted because their anchors left
+    /// the freshness window.
+    pub evicted: Vec<NullifierIndex>,
+    /// Entries whose opening state moved to `ExpiredUnopened`.
+    pub expired_unopened: usize,
+}
+
 /// Main pool instance combining admission and verified storage.
 pub struct GhostPool {
     verified: VerifiedPool,
@@ -339,7 +352,10 @@ impl GhostPool {
     }
 
     /// Apply an ordered canonical chain event to pool lifecycle state.
-    pub fn apply_chain_event(&self, event: &ChainEvent) -> Result<()> {
+    ///
+    /// Returns the pool-side effects so callers (node logging, measurement
+    /// harnesses) can observe evictions instead of inferring them.
+    pub fn apply_chain_event(&self, event: &ChainEvent) -> Result<ChainEventOutcome> {
         match event {
             ChainEvent::NewBlock(event) => {
                 self.record_canonical_block(&event.block, &event.confirmed_nullifier_artifacts)
@@ -352,7 +368,7 @@ impl GhostPool {
         &self,
         block: &BlockInfo,
         confirmed_artifacts: &[ConfirmedNullifierArtifact],
-    ) -> Result<()> {
+    ) -> Result<ChainEventOutcome> {
         self.validate_confirmed_artifacts(confirmed_artifacts)?;
         let mut confirmed = self.confirmed.write();
         let mut next_confirmed = confirmed.clone();
@@ -370,8 +386,7 @@ impl GhostPool {
             .load(Ordering::Acquire)
             .max(block.number);
         self.current_height.store(height, Ordering::Release);
-        self.evict_stale_entries(height);
-        Ok(())
+        Ok(self.evict_stale_entries(height))
     }
 
     /// Expire and remove entries whose anchors fell out of the freshness
@@ -381,11 +396,11 @@ impl GhostPool {
     /// verified pool forever: handoff filtering keeps them out of builder
     /// candidates, but `PoolFull` would never clear. Eviction bounds pool
     /// occupancy by (funded account slots) x (freshness window).
-    fn evict_stale_entries(&self, current_height: u64) {
+    fn evict_stale_entries(&self, current_height: u64) -> ChainEventOutcome {
         let min_height = current_height.saturating_sub(self.config.block_window);
         let stamp = LifecycleStamp::at_block(current_height);
-        let expired = self.verified.expire_unopened_before(min_height, stamp);
-        let mut removed = 0usize;
+        let expired_unopened = self.verified.expire_unopened_before(min_height, stamp);
+        let mut evicted = Vec::new();
         for entry in self.verified.entries() {
             if entry.envelope().anchor_block_number() >= min_height {
                 continue;
@@ -395,21 +410,25 @@ impl GhostPool {
                 .remove_entry_if_current(&entry.nullifier(), entry.tx_commit())
                 .is_some()
             {
-                removed += 1;
+                evicted.push(entry.nullifier());
             }
         }
-        if expired > 0 || removed > 0 {
+        if expired_unopened > 0 || !evicted.is_empty() {
             tracing::debug!(
-                expired,
-                removed,
+                expired_unopened,
+                evicted = evicted.len(),
                 current_height,
                 min_height,
                 "evicted stale-anchored pool entries"
             );
         }
+        ChainEventOutcome {
+            evicted,
+            expired_unopened,
+        }
     }
 
-    fn record_canonical_reorg(&self, event: &ReorgEvent) -> Result<()> {
+    fn record_canonical_reorg(&self, event: &ReorgEvent) -> Result<ChainEventOutcome> {
         let mut confirmed = self.confirmed.write();
         let mut next_confirmed = confirmed.clone();
         let removed_blocks: Vec<BlockInfo> = event
@@ -440,8 +459,7 @@ impl GhostPool {
             .map(|block| block.block.number)
             .unwrap_or(event.split_block);
         self.current_height.store(new_height, Ordering::Release);
-        self.evict_stale_entries(new_height);
-        Ok(())
+        Ok(self.evict_stale_entries(new_height))
     }
 
     fn confirmed_retention_horizon_blocks(&self) -> u64 {
@@ -679,10 +697,12 @@ mod tests {
             block,
             confirmed_artifacts.to_vec(),
         )))
+        .map(|_| ())
     }
 
     fn apply_chain_reorg(pool: &GhostPool, event: ReorgEvent) -> Result<()> {
         pool.apply_chain_event(&ChainEvent::Reorg(event))
+            .map(|_| ())
     }
 
     fn plaintext_confirmed_artifact(
@@ -1004,7 +1024,8 @@ mod tests {
         assert_eq!(pool.stats().verified_count, 1);
 
         // Block 102: anchor at 100 falls out of the window; eviction runs
-        // without any explicit maintenance call.
+        // without any explicit maintenance call and reports the evicted
+        // nullifier in the outcome.
         let block_102 = BlockInfo::new(
             102,
             B256::repeat_byte(0xDD),
@@ -1015,9 +1036,11 @@ mod tests {
         );
         chain.add_block(block_102.clone());
         chain.advance_height(102);
-        pool.apply_chain_event(&ChainEvent::NewBlock(NewBlockEvent::empty(block_102)))
+        let outcome = pool
+            .apply_chain_event(&ChainEvent::NewBlock(NewBlockEvent::empty(block_102)))
             .unwrap();
 
+        assert_eq!(outcome.evicted, vec![nullifier]);
         assert_eq!(pool.stats().verified_count, 0);
         assert!(pool.raw_envelope(&nullifier).is_none());
     }

@@ -28,7 +28,7 @@ use rand_core::{CryptoRng, RngCore};
 
 use crate::error::{HarnessError, HarnessResult};
 use crate::execution::ExecutionOutput;
-use crate::metrics::{MetricRow, metric_row};
+use crate::metrics::{self, MetricRow, metric_row};
 use crate::params;
 use crate::plan::RunPlan;
 use crate::proof::RuntimeProver;
@@ -268,7 +268,7 @@ impl<'a> ProofCorpusRuntime<'a> {
                 user.address, anchor.block_hash
             ))
         })?;
-        let prepared = self
+        let (prepared, baseline_signed_tx_bytes) = self
             .prepare_envelope(&user, anchor, account_state.nonce, index)
             .await?;
         let proof = prepared.envelope.leaf_proof().clone();
@@ -282,6 +282,7 @@ impl<'a> ProofCorpusRuntime<'a> {
             public_input_bytes: encoded_size(&prepared.public_inputs),
             envelope_bytes: prepared.envelope.size(),
             ciphertext_bytes: prepared.envelope.ciphertext().len(),
+            baseline_signed_tx_bytes,
         };
 
         self.trace.push(
@@ -307,19 +308,27 @@ impl<'a> ProofCorpusRuntime<'a> {
                 ),
                 ("public_input_bytes", sample.public_input_bytes.to_string()),
                 ("envelope_bytes", sample.envelope_bytes.to_string()),
+                (
+                    "baseline_signed_tx_bytes",
+                    sample.baseline_signed_tx_bytes.to_string(),
+                ),
             ]),
         );
 
         Ok(sample)
     }
 
+    /// Prepare one encrypted envelope and return it with the byte length of
+    /// the plain signed EIP-1559 transaction it wraps (the encoded-2718 bytes
+    /// fed to `prepare_encrypted_transaction`) — the measured bandwidth
+    /// baseline a non-private submission of the same transaction would cost.
     async fn prepare_envelope(
         &self,
         user: &RuntimeUser,
         anchor: ChainAnchor,
         nonce: u64,
         tx_index: u64,
-    ) -> HarnessResult<ghostpool_client::PreparedEncryptedTransaction> {
+    ) -> HarnessResult<(ghostpool_client::PreparedEncryptedTransaction, usize)> {
         let manifest = self.prover.manifest().clone();
         let config = ClientConfig::new(
             self.domain.clone(),
@@ -346,14 +355,18 @@ impl<'a> ProofCorpusRuntime<'a> {
                 .map_err(|err| {
                     HarnessError::Runtime(format!("failed to sign generated tx: {err}"))
                 })?;
-        client
+        let baseline_signed_tx_bytes = signed_tx.len();
+        let prepared = client
             .prepare_encrypted_transaction(PrepareEncryptedTransactionRequest {
                 signed_eip1559_tx: signed_tx,
                 anchor,
                 encryption_context: Bytes::new(),
             })
             .await
-            .map_err(|err| HarnessError::Runtime(format!("failed to prepare encrypted tx: {err}")))
+            .map_err(|err| {
+                HarnessError::Runtime(format!("failed to prepare encrypted tx: {err}"))
+            })?;
+        Ok((prepared, baseline_signed_tx_bytes))
     }
 }
 
@@ -377,6 +390,8 @@ struct ProofCorpusSample {
     public_input_bytes: usize,
     envelope_bytes: usize,
     ciphertext_bytes: usize,
+    /// Byte length of the plain signed EIP-1559 tx the envelope wraps.
+    baseline_signed_tx_bytes: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -436,17 +451,22 @@ fn proof_cost_metrics(
         .collect::<Vec<_>>();
     let total_prove_ms = proof_times.iter().sum::<f64>();
     let sample_count = samples.len() as f64;
+    let run_id = &run.run_id;
     let metric_values = [
         ("proof_sample_count", sample_count, "samples"),
         ("prove_elapsed_ms", total_prove_ms, "ms"),
         (
             "proof_bytes",
-            average_usize(samples.iter().map(|sample| sample.proof_bytes)),
+            mean_usize("proof_bytes", run_id, samples.iter().map(|s| s.proof_bytes))?,
             "bytes",
         ),
         (
             "public_input_bytes",
-            average_usize(samples.iter().map(|sample| sample.public_input_bytes)),
+            mean_usize(
+                "public_input_bytes",
+                run_id,
+                samples.iter().map(|s| s.public_input_bytes),
+            )?,
             "bytes",
         ),
         (
@@ -454,9 +474,21 @@ fn proof_cost_metrics(
             total_prove_ms / sample_count,
             "ms",
         ),
-        ("prove_p50_ms", percentile(proof_times.clone(), 0.50), "ms"),
-        ("prove_p95_ms", percentile(proof_times.clone(), 0.95), "ms"),
-        ("prove_p99_ms", percentile(proof_times, 0.99), "ms"),
+        (
+            "prove_p50_ms",
+            metrics::named_percentile("prove_p50_ms", run_id, &proof_times, 0.50)?,
+            "ms",
+        ),
+        (
+            "prove_p95_ms",
+            metrics::named_percentile("prove_p95_ms", run_id, &proof_times, 0.95)?,
+            "ms",
+        ),
+        (
+            "prove_p99_ms",
+            metrics::named_percentile("prove_p99_ms", run_id, &proof_times, 0.99)?,
+            "ms",
+        ),
         (
             "unique_proof_count",
             unique_proof_count(samples) as f64,
@@ -475,27 +507,50 @@ fn bandwidth_metrics(
     let mut dimensions = base_dimensions.clone();
     dimensions.insert("metric_family".into(), "bandwidth-overhead".into());
     dimensions.insert("bandwidth_source".into(), "prepared-proof-corpus".into());
+    let run_id = &run.run_id;
     let metric_values = [
         (
             "ciphertext_bytes",
-            average_usize(samples.iter().map(|sample| sample.ciphertext_bytes)),
+            mean_usize(
+                "ciphertext_bytes",
+                run_id,
+                samples.iter().map(|s| s.ciphertext_bytes),
+            )?,
             "bytes",
         ),
         (
             "public_input_bytes",
-            average_usize(samples.iter().map(|sample| sample.public_input_bytes)),
+            mean_usize(
+                "public_input_bytes",
+                run_id,
+                samples.iter().map(|s| s.public_input_bytes),
+            )?,
             "bytes",
         ),
         (
             "proof_bytes",
-            average_usize(samples.iter().map(|sample| sample.proof_bytes)),
+            mean_usize("proof_bytes", run_id, samples.iter().map(|s| s.proof_bytes))?,
             "bytes",
         ),
         (
             "envelope_bytes",
-            average_usize(samples.iter().map(|sample| sample.envelope_bytes)),
+            mean_usize(
+                "envelope_bytes",
+                run_id,
+                samples.iter().map(|s| s.envelope_bytes),
+            )?,
             "bytes",
         ),
+        (
+            "baseline_signed_tx_bytes",
+            mean_usize(
+                "baseline_signed_tx_bytes",
+                run_id,
+                samples.iter().map(|s| s.baseline_signed_tx_bytes),
+            )?,
+            "bytes",
+        ),
+        ("bandwidth_sample_count", samples.len() as f64, "samples"),
     ];
     metric_values
         .into_iter()
@@ -579,15 +634,19 @@ fn replay_verifier_sweep(
             ),
             (
                 "verify_p50_ms",
-                percentile(durations_ms.clone(), 0.50),
+                metrics::named_percentile("verify_p50_ms", &run.run_id, &durations_ms, 0.50)?,
                 "ms",
             ),
             (
                 "verify_p95_ms",
-                percentile(durations_ms.clone(), 0.95),
+                metrics::named_percentile("verify_p95_ms", &run.run_id, &durations_ms, 0.95)?,
                 "ms",
             ),
-            ("verify_p99_ms", percentile(durations_ms, 0.99), "ms"),
+            (
+                "verify_p99_ms",
+                metrics::named_percentile("verify_p99_ms", &run.run_id, &durations_ms, 0.99)?,
+                "ms",
+            ),
             ("unique_proof_count", unique_count as f64, "proofs"),
             ("verifier_invocation_count", invocation_count, "invocations"),
         ];
@@ -880,32 +939,62 @@ fn mempool_stress_metrics(
         ),
         (
             "submit_latency_p50_ms",
-            percentile(observation.submit_latencies_ms.clone(), 0.50),
+            metrics::named_percentile(
+                "submit_latency_p50_ms",
+                &run.run_id,
+                &observation.submit_latencies_ms,
+                0.50,
+            )?,
             "ms",
         ),
         (
             "submit_latency_p95_ms",
-            percentile(observation.submit_latencies_ms.clone(), 0.95),
+            metrics::named_percentile(
+                "submit_latency_p95_ms",
+                &run.run_id,
+                &observation.submit_latencies_ms,
+                0.95,
+            )?,
             "ms",
         ),
         (
             "submit_latency_p99_ms",
-            percentile(observation.submit_latencies_ms.clone(), 0.99),
+            metrics::named_percentile(
+                "submit_latency_p99_ms",
+                &run.run_id,
+                &observation.submit_latencies_ms,
+                0.99,
+            )?,
             "ms",
         ),
         (
             "verify_latency_p50_ms",
-            percentile(observation.verify_latencies_ms.clone(), 0.50),
+            metrics::named_percentile(
+                "verify_latency_p50_ms",
+                &run.run_id,
+                &observation.verify_latencies_ms,
+                0.50,
+            )?,
             "ms",
         ),
         (
             "verify_latency_p95_ms",
-            percentile(observation.verify_latencies_ms.clone(), 0.95),
+            metrics::named_percentile(
+                "verify_latency_p95_ms",
+                &run.run_id,
+                &observation.verify_latencies_ms,
+                0.95,
+            )?,
             "ms",
         ),
         (
             "verify_latency_p99_ms",
-            percentile(observation.verify_latencies_ms.clone(), 0.99),
+            metrics::named_percentile(
+                "verify_latency_p99_ms",
+                &run.run_id,
+                &observation.verify_latencies_ms,
+                0.99,
+            )?,
             "ms",
         ),
         (
@@ -1118,13 +1207,14 @@ fn encoded_size(value: &impl CanonicalEncode) -> usize {
     encoded.len()
 }
 
-fn average_usize(values: impl Iterator<Item = usize>) -> f64 {
-    let values = values.collect::<Vec<_>>();
-    if values.is_empty() {
-        0.0
-    } else {
-        values.iter().sum::<usize>() as f64 / values.len() as f64
-    }
+/// Mean over usize observations via the shared empty-erroring [`metrics::mean`].
+fn mean_usize(
+    metric: &str,
+    run_id: &str,
+    values: impl Iterator<Item = usize>,
+) -> HarnessResult<f64> {
+    let values = values.map(|value| value as f64).collect::<Vec<_>>();
+    metrics::named_mean(metric, run_id, &values)
 }
 
 fn unique_proof_count(samples: &[ProofCorpusSample]) -> usize {
@@ -1133,15 +1223,6 @@ fn unique_proof_count(samples: &[ProofCorpusSample]) -> usize {
         .map(|sample| sample.proof.data.clone())
         .collect::<BTreeSet<_>>()
         .len()
-}
-
-fn percentile(mut values: Vec<f64>, quantile: f64) -> f64 {
-    if values.is_empty() {
-        return 0.0;
-    }
-    values.sort_by(|a, b| a.total_cmp(b));
-    let index = ((values.len() - 1) as f64 * quantile).round() as usize;
-    values[index]
 }
 
 struct StressRecordingVerifier {

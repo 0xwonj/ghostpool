@@ -15,6 +15,53 @@ anchor is fresh and the slot has not been consumed, and plaintext Ethereum
 transactions can join the same slot namespace through a lightweight DLEQ
 certificate.
 
+## Reproduce
+
+Run the reproducible script:
+
+```bash
+bash scripts/reproduce.sh
+```
+
+The script rebuilds `target/sp1/ghostpool-sp1-leaf`, runs the committed
+`configs/harness/sp1-reproducible-measurements.toml` harness config, and prints
+the output directory when it finishes. By default the outputs are written under
+`target/sp1-measurements/repro-<commit>-<utc>/`:
+
+```text
+rendered-figures/size.png
+rendered-figures/sp1-proof-cost.png
+rendered-figures/verifier-throughput.png
+sp1-measurements-summary.md
+sp1-measurements-summary.json
+environment.txt
+```
+
+The default config generates one real SP1 compressed proof so the command
+remains a practical reproduction check, but it can still take a few minutes
+because it runs the real SP1 compressed prover. Increase `samples` and `users`
+in a copied config for a larger run.
+
+The run renders three PNG figures for the local synthetic SP1 compressed PoC
+path: `size.png`, `sp1-proof-cost.png`, and `verifier-throughput.png`. The
+summary reports the four headline measurements:
+
+- size: `envelope_bytes`, `proof_bytes`, `baseline_signed_tx_bytes`
+- proving time: `prove_time_per_sample_ms`, `prove_p50_ms`, `prove_p95_ms`, `prove_p99_ms`
+- verification time: `verify_time_per_sample_ms`, `verify_p50_ms`, `verify_p95_ms`, `verify_p99_ms`
+- throughput: `verifier_throughput_per_sec`
+
+Timings are host-dependent; the script records the git commit, dirty state, tool
+versions, config, and SP1 ELF SHA-256 in `environment.txt`.
+
+Useful overrides:
+
+```bash
+SP1_MEASURE_OUT=target/sp1-measurements/my-run bash scripts/reproduce.sh
+BUILD_SP1_ELF=never bash scripts/reproduce.sh
+GHOSTPOOL_SP1_LEAF_ELF=/path/to/ghostpool-sp1-leaf bash scripts/reproduce.sh
+```
+
 ## Protocol Path
 
 ```mermaid

@@ -6,6 +6,7 @@ use crate::metrics::MetricRow;
 use crate::plan::RunPlan;
 use crate::runtime::trace::RuntimeTrace;
 
+#[derive(Debug)]
 pub struct ExecutionOutput {
     pub metrics: Vec<MetricRow>,
     pub trace: Option<RuntimeTrace>,

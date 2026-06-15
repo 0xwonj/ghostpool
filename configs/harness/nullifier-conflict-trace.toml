@@ -9,7 +9,10 @@ users = 16
 kind = "duplicate-slot"
 slots = 16
 attempts_per_slot = 3
-include_plaintext_compatible = 0
+# The first 4 slots are consumed through the plaintext-DLEQ namespace path
+# (real certificate, verified through the chain plaintext adapter); the
+# remaining 12 run the encrypted duplicate-attempt path.
+include_plaintext_compatible = 4
 
 [input]
 kind = "generated-eip1559"

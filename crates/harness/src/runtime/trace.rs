@@ -65,7 +65,6 @@ impl RuntimeTrace {
         });
     }
 
-    #[cfg(test)]
     pub fn events_of_kind<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a RuntimeEvent> {
         self.events.iter().filter(move |event| event.kind == kind)
     }

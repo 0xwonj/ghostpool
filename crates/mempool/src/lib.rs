@@ -19,6 +19,6 @@ pub mod verified;
 pub use config::PoolConfig;
 pub use entry::{EncryptedInclusionCandidate, OpenedPayloadDiagnostic};
 pub use error::{Error, RejectionCode, Result};
-pub use pool::GhostPool;
+pub use pool::{ChainEventOutcome, GhostPool};
 pub use traits::{NullifierChecker, PoolStats, SubmitResult, TransactionOrigin, TransactionPool};
 pub use verified::InsertOutcome;

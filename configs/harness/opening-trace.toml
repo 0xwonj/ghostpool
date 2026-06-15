@@ -1,0 +1,40 @@
+name = "opening-trace"
+seed = 0
+
+[environment]
+kind = "local-synthetic"
+users = 8
+# Small freshness window so the expired_unopened phase (one empty block per
+# window slot) stays fast.
+block_window = 8
+
+# Exercises the full spec §10.3 opening state machine through
+# `pool.apply_opening`: entries partition across opened_valid (real ECIES
+# adapter + real transcript), opened_invalid_ciphertext (real adapter +
+# tampered transcript), opened_invalid_payload_commitment (explicitly-labeled
+# abstract no-binding adapter — the production ECIES in-statement binding
+# excludes this state by construction), and expired_unopened (left unopened
+# past the freshness window). admitted_pre_decryption is the implicit initial
+# state, observed for the expiry group before the expiry phase.
+[workload]
+kind = "opening-lifecycle"
+entries = 8
+
+[input]
+kind = "generated-eip1559"
+
+[path]
+kind = "admission-runtime"
+
+[proof]
+kind = "insecure-native"
+
+[verifier]
+kind = "matching"
+workers = 1
+
+[builder]
+kind = "local-builder"
+
+[measure]
+metrics = ["opening-lifecycle"]

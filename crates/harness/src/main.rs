@@ -8,6 +8,7 @@ mod metrics;
 mod params;
 mod plan;
 mod proof;
+mod reduce;
 mod report;
 mod runner;
 mod runtime;

@@ -55,6 +55,70 @@ pub fn metric_row(
     })
 }
 
+/// Nearest-rank (ceil) percentile over unsorted samples.
+///
+/// Errors on an empty sample set instead of fabricating 0.0 — an empty
+/// distribution is a run defect, not a datum.
+pub fn percentile(samples: &[f64], p: f64) -> HarnessResult<f64> {
+    if samples.is_empty() {
+        return Err(HarnessError::InvalidMetric(
+            "percentile over empty sample set".into(),
+        ));
+    }
+    if !p.is_finite() || !(0.0..=1.0).contains(&p) {
+        return Err(HarnessError::InvalidMetric(format!(
+            "percentile rank {p} outside [0, 1]"
+        )));
+    }
+    let mut sorted = samples.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let rank = ((p * sorted.len() as f64).ceil() as usize).clamp(1, sorted.len());
+    Ok(sorted[rank - 1])
+}
+
+/// Arithmetic mean. Errors on an empty sample set instead of fabricating 0.0.
+pub fn mean(samples: &[f64]) -> HarnessResult<f64> {
+    if samples.is_empty() {
+        return Err(HarnessError::InvalidMetric(
+            "mean over empty sample set".into(),
+        ));
+    }
+    Ok(samples.iter().sum::<f64>() / samples.len() as f64)
+}
+
+/// Maximum sample. Errors on an empty sample set instead of fabricating 0.0.
+pub fn max_value(samples: &[f64]) -> HarnessResult<f64> {
+    if samples.is_empty() {
+        return Err(HarnessError::InvalidMetric(
+            "max over empty sample set".into(),
+        ));
+    }
+    Ok(samples.iter().copied().fold(f64::NEG_INFINITY, f64::max))
+}
+
+/// [`percentile`] with errors rewritten to name the metric and run.
+pub fn named_percentile(metric: &str, run_id: &str, samples: &[f64], p: f64) -> HarnessResult<f64> {
+    percentile(samples, p).map_err(|err| name_stat_error(metric, run_id, err))
+}
+
+/// [`mean`] with errors rewritten to name the metric and run.
+pub fn named_mean(metric: &str, run_id: &str, samples: &[f64]) -> HarnessResult<f64> {
+    mean(samples).map_err(|err| name_stat_error(metric, run_id, err))
+}
+
+/// [`max_value`] with errors rewritten to name the metric and run.
+pub fn named_max(metric: &str, run_id: &str, samples: &[f64]) -> HarnessResult<f64> {
+    max_value(samples).map_err(|err| name_stat_error(metric, run_id, err))
+}
+
+fn name_stat_error(metric: &str, run_id: &str, err: HarnessError) -> HarnessError {
+    let reason = match err {
+        HarnessError::InvalidMetric(reason) => reason,
+        other => other.to_string(),
+    };
+    HarnessError::InvalidMetric(format!("{metric} for {run_id}: {reason}"))
+}
+
 pub fn summarize(rows: &[MetricRow]) -> Summary {
     let mut run_ids = BTreeSet::new();
     let mut metrics = BTreeMap::new();
@@ -186,6 +250,36 @@ mod tests {
         let error = metric_row("run", "bad", f64::INFINITY, "bytes", &dimensions)
             .expect_err("infinite metric should fail");
         assert!(error.to_string().contains("not finite"));
+    }
+
+    #[test]
+    fn percentile_uses_nearest_rank_ceil() {
+        let samples = [4.0, 1.0, 3.0, 2.0];
+
+        assert_eq!(percentile(&samples, 0.0).unwrap(), 1.0);
+        assert_eq!(percentile(&samples, 0.5).unwrap(), 2.0);
+        assert_eq!(percentile(&samples, 0.75).unwrap(), 3.0);
+        assert_eq!(percentile(&samples, 0.95).unwrap(), 4.0);
+        assert_eq!(percentile(&samples, 1.0).unwrap(), 4.0);
+    }
+
+    #[test]
+    fn stats_error_on_empty_sample_sets() {
+        assert!(percentile(&[], 0.5).is_err());
+        assert!(mean(&[]).is_err());
+        assert!(max_value(&[]).is_err());
+
+        let error = named_percentile("admission_wall_us_p95", "run-1", &[], 0.95)
+            .expect_err("empty samples must fail");
+        assert!(error.to_string().contains("admission_wall_us_p95"));
+        assert!(error.to_string().contains("run-1"));
+    }
+
+    #[test]
+    fn percentile_rejects_out_of_range_rank() {
+        assert!(percentile(&[1.0], 1.5).is_err());
+        assert!(percentile(&[1.0], -0.1).is_err());
+        assert!(percentile(&[1.0], f64::NAN).is_err());
     }
 
     #[test]
