@@ -47,20 +47,31 @@ PALETTE = {
     "grid": "#D9D9D9",
 }
 
+# Labels for the invalid-workload rejection classes emitted by the harness
+# (crates/harness/src/execution/admission_runtime.rs). Keep this in sync with
+# the emitted class names; unknown classes fall back to the raw string.
 CLASS_LABELS = {
     "malformed-envelope": "Malformed",
     "invalid-proof": "Bad proof",
-    "duplicate-nullifier": "Duplicate",
+    "duplicate-resubmission": "Duplicate\nslot",
     "stale-anchor": "Stale anchor",
+    "underpriced-public-meta": "Underpriced",
+    "insufficient-replacement-bump": "Low bump",
+    "equivocation-replacement": "Equivocation",
     "confirmed-nullifier-resubmission": "Confirmed\nresubmit",
+    "mixed": "Mixed",
 }
 
 CLASS_ORDER = [
     "malformed-envelope",
     "stale-anchor",
-    "duplicate-nullifier",
-    "confirmed-nullifier-resubmission",
+    "underpriced-public-meta",
+    "duplicate-resubmission",
+    "insufficient-replacement-bump",
+    "equivocation-replacement",
     "invalid-proof",
+    "confirmed-nullifier-resubmission",
+    "mixed",
 ]
 
 COMPONENT_LABELS = {
@@ -205,6 +216,20 @@ def numeric(series: pd.Series, default: float = 0.0) -> pd.Series:
     return pd.to_numeric(series, errors="coerce").fillna(default)
 
 
+def require_column(row: pd.Series, column: str) -> object:
+    """Return a cell value, failing loudly if the figure input lacks the column.
+
+    Paper tables must never render a silently blank cell because a reducer
+    metric was renamed, so a missing column is a hard error rather than "".
+    """
+    if column not in row.index:
+        raise KeyError(
+            f"figure input is missing expected column '{column}'; "
+            f"available columns: {sorted(row.index)}"
+        )
+    return row[column]
+
+
 def render_admission_load(
     tables: dict[str, pd.DataFrame], out: Path, stem: str, formats: list[str]
 ) -> list[Path]:
@@ -303,8 +328,10 @@ def render_invalid_workload(
     max_rejections = 0.0
     for ax, fraction in zip(axes, fractions):
         group = df[df["workload_invalid_fraction"] == fraction].copy()
-        group["_order"] = group["rejection_class"].map(
-            {name: index for index, name in enumerate(CLASS_ORDER)}
+        group["_order"] = (
+            group["rejection_class"]
+            .map({name: index for index, name in enumerate(CLASS_ORDER)})
+            .fillna(len(CLASS_ORDER))
         )
         group = group.sort_values("_order")
         x = np.arange(len(group))
@@ -362,6 +389,12 @@ def render_proof_cost(
     proof_bytes = float(row["proof_bytes"])
     public_input_bytes = float(row["public_input_bytes"])
     samples = int(float(row["proof_sample_count"]))
+    proof_mode = str(row.get("input_proof_mode", "")).strip()
+    mode_title = {
+        "sp1-compressed": "SP1 compressed",
+        "sp1-groth16": "SP1 Groth16",
+        "sp1-plonk": "SP1 PLONK",
+    }.get(proof_mode, proof_mode or "Proof")
 
     fig, ax = plt.subplots(figsize=(3.35, 2.35), constrained_layout=True)
     ax.bar([0], [avg_s], width=0.45, color=PALETTE["blue"], label="mean")
@@ -371,7 +404,7 @@ def render_proof_cost(
         (0.54, p99_s, PALETTE["red"], "p99"),
     ]:
         ax.scatter([x], [y], s=28, marker="D", color=color, label=label, zorder=3)
-    ax.set_title("SP1 compressed proving cost")
+    ax.set_title(f"{mode_title} proving cost")
     ax.set_ylabel("seconds per proof")
     ax.set_xticks([0])
     ax.set_xticklabels([f"n={samples}"])
@@ -567,10 +600,10 @@ def render_nullifier_table(
         return []
     row = df.iloc[0]
     data = [
-        ["attempts", row.get("nullifier_attempt_count", "")],
-        ["admitted", row.get("nullifier_admitted_count", "")],
-        ["conflict rejected", row.get("nullifier_conflict_rejection_count", "")],
-        ["shared namespace paths", row.get("shared_namespace_path_count", "")],
+        ["attempts", require_column(row, "nullifier_attempt_count")],
+        ["admitted", require_column(row, "nullifier_admitted_count")],
+        ["conflict rejected", require_column(row, "nullifier_conflict_rejection_count")],
+        ["shared namespace paths", require_column(row, "namespace_paths_observed")],
     ]
     return render_table(out, stem, formats, "Nullifier conflict trace", data)
 
@@ -583,10 +616,10 @@ def render_retention_table(
         return []
     row = df.iloc[0]
     data = [
-        ["retained", row.get("retained_count", "")],
-        ["pruned", row.get("pruned_count", "")],
-        ["rolled back", row.get("rollback_count", "")],
-        ["final pool size", row.get("final_pool_size", "")],
+        ["retained", require_column(row, "confirmed_store_retained")],
+        ["pruned", require_column(row, "confirmed_store_pruned")],
+        ["rolled back", require_column(row, "confirmed_store_rolled_back")],
+        ["final pool size", require_column(row, "final_pool_size")],
     ]
     return render_table(out, stem, formats, "Retention and reorg trace", data)
 
