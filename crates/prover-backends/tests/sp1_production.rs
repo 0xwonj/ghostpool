@@ -95,6 +95,57 @@ async fn sp1_compressed_proof_verifies_against_production_fixture() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires built SP1 guest ELF and full local SP1 Groth16 proving"]
+async fn sp1_groth16_proof_verifies_against_admission_manifest() {
+    sp1_sdk::utils::setup_logger();
+
+    if !cfg!(feature = "sp1-native-gnark") && !docker_daemon_available() {
+        panic!(
+            "SP1 Groth16 finalization requires a running Docker daemon by default; \
+             alternatively run with `--features sp1,sp1-native-gnark` in an \
+             environment with the native GNARK toolchain"
+        );
+    }
+
+    let elf = read_sp1_leaf_elf();
+    let prover = Sp1LeafCpuProver::setup_default_domain(Sp1ProofKind::Groth16, elf)
+        .await
+        .expect("SP1 setup should derive an admission manifest from the real guest ELF");
+    let manifest = prover.manifest().clone();
+    assert!(manifest.security.admission_eligible);
+    assert!(manifest.security.zero_knowledge);
+    assert!(
+        manifest
+            .encryption_binding_suite_id
+            .is_admission_supported()
+    );
+
+    let fixture = production_fixture_with_protocol_binding(manifest.protocol_binding());
+    let output = prover
+        .prove(LeafProvingRequest {
+            inputs: fixture.inputs.clone(),
+            witness: fixture.witness,
+        })
+        .await
+        .expect("SP1 Groth16 proving should accept the production fixture witness");
+    println!("groth16 leaf proof payload bytes: {}", output.proof.data.len());
+
+    let verifier =
+        Sp1Verifier::from_manifest(manifest.clone()).expect("manifest should load in verifier");
+    let report = verifier
+        .verify(&output.proof, &fixture.inputs)
+        .await
+        .expect("SP1 verifier should accept the generated Groth16 proof");
+
+    assert_eq!(output.report.manifest_hash, manifest.manifest_hash());
+    assert_eq!(report.manifest_hash, manifest.manifest_hash());
+    assert!(output.report.privacy_profile.local_prover);
+    assert!(!output.report.privacy_profile.remote_witness_disclosure);
+    assert!(report.privacy_profile.admission_eligible);
+    assert!(report.privacy_profile.zero_knowledge);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires built SP1 guest ELF and full local SP1 PLONK proving"]
 async fn sp1_plonk_proof_verifies_against_admission_manifest() {
     sp1_sdk::utils::setup_logger();
