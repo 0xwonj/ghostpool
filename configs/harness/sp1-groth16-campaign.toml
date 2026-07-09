@@ -1,0 +1,36 @@
+name = "sp1-groth16-campaign"
+seed = 0
+
+[environment]
+kind = "local-synthetic"
+users = 30
+
+[workload]
+kind = "generated-proof-corpus"
+# One real SP1 Groth16 admission proof. The Groth16 wrap needs a running
+# Docker daemon (sp1-gnark) or the sp1-native-gnark feature.
+samples = 30
+tx_count_sweep = "1"
+mode_sweep = "burst"
+submit_window_ms = 0
+pool_size = 8
+
+[input]
+kind = "generated-eip1559"
+
+[path]
+kind = "proof-corpus-runtime"
+
+[proof]
+kind = "sp1-groth16"
+
+[verifier]
+kind = "matching"
+worker_sweep = "1,2,4,8"
+replay_iterations = 1000
+
+[builder]
+kind = "none"
+
+[measure]
+metrics = ["proof-cost", "verifier-throughput", "bandwidth-overhead"]

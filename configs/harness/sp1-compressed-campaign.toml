@@ -1,0 +1,36 @@
+name = "sp1-compressed-campaign"
+seed = 0
+
+[environment]
+kind = "local-synthetic"
+users = 100
+
+[workload]
+kind = "generated-proof-corpus"
+# Paper measurement campaign: 100 real SP1 compressed proofs with a
+# 1000-invocation verifier replay per worker row.
+samples = 100
+tx_count_sweep = "1"
+mode_sweep = "burst"
+submit_window_ms = 0
+pool_size = 8
+
+[input]
+kind = "generated-eip1559"
+
+[path]
+kind = "proof-corpus-runtime"
+
+[proof]
+kind = "sp1-compressed"
+
+[verifier]
+kind = "matching"
+worker_sweep = "1,2,4,8"
+replay_iterations = 1000
+
+[builder]
+kind = "none"
+
+[measure]
+metrics = ["proof-cost", "verifier-throughput", "bandwidth-overhead"]
