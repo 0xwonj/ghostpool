@@ -122,6 +122,44 @@ async fn sp1_execute_reports_guest_cycles() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires built SP1 guest ELF; times a core (unwrapped) SP1 proof for the cost ablation"]
+async fn sp1_core_prove_timing_ablation() {
+    sp1_sdk::utils::setup_logger();
+
+    let elf = read_sp1_leaf_elf();
+    let prover = Sp1LeafCpuProver::setup_default_domain(Sp1ProofKind::Compressed, elf.clone())
+        .await
+        .expect("SP1 setup should derive a compressed preflight manifest from the real guest ELF");
+    let manifest = prover.manifest().clone();
+
+    let fixture = production_fixture_with_protocol_binding(manifest.protocol_binding());
+    let input = build_sp1_leaf_guest_input(manifest, fixture.inputs, fixture.witness)
+        .expect("fixture witness should encode as guest input");
+    let encoded_input =
+        ghostpool_sp1_leaf_types::encode_sp1_leaf_guest_input(&input).expect("input encodes");
+    let mut stdin = sp1_sdk::SP1Stdin::new();
+    stdin.write_slice(&encoded_input);
+
+    let client = sp1_sdk::CpuProver::new().await;
+    let proving_key = sp1_sdk::Prover::setup(&client, elf.into())
+        .await
+        .expect("setup should succeed");
+    let started = std::time::Instant::now();
+    use sp1_sdk::ProveRequest;
+    let proof = sp1_sdk::Prover::prove(&client, &proving_key, stdin)
+        .core()
+        .await
+        .expect("core proving should succeed on the production fixture");
+    let elapsed = started.elapsed();
+    let serialized = bincode::serialize(&proof).expect("core proof serializes");
+    println!(
+        "core prove time: {:.1}s, serialized core proof bytes: {}",
+        elapsed.as_secs_f64(),
+        serialized.len()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires built SP1 guest ELF and full local SP1 Groth16 proving"]
 async fn sp1_groth16_proof_verifies_against_admission_manifest() {
     sp1_sdk::utils::setup_logger();
