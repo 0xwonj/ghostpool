@@ -148,13 +148,13 @@ run_root="${out}/run"
 figures="${out}/figures"
 rendered_figures="${out}/rendered-figures"
 
-cargo run -p ghostpool-harness --features sp1 -- \
+cargo run --release -p ghostpool-harness --features sp1 -- \
   plan "${config}" --out "${plan}"
-cargo run -p ghostpool-harness --features sp1 -- \
+cargo run --release -p ghostpool-harness --features sp1 -- \
   run "${plan}" --out "${run_root}"
-cargo run -p ghostpool-harness --features sp1 -- \
+cargo run --release -p ghostpool-harness --features sp1 -- \
   report "${run_root}" --out "${out}/report.md"
-cargo run -p ghostpool-harness --features sp1 -- \
+cargo run --release -p ghostpool-harness --features sp1 -- \
   figure-inputs "${run_root}" --out "${figures}"
 uv run --locked python scripts/render_harness_figures.py \
   --input "${figures}" \

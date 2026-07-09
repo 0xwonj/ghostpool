@@ -126,7 +126,7 @@ fn validate_run_shape(run: &RunPlan) -> HarnessResult<()> {
     expect_supported_kind(
         "proof",
         &run.proof.kind,
-        &["insecure-native", "sp1-compressed"],
+        &["insecure-native", "sp1-compressed", "sp1-groth16"],
         run,
     )?;
     expect_kind("verifier", &run.verifier.kind, "matching", run)?;
@@ -2369,6 +2369,9 @@ fn pool_config_for_proof(run: &RunPlan) -> HarnessResult<PoolConfig> {
         "insecure-native" | "sp1-compressed" => {
             Ok(PoolConfig::default().with_insecure_test_backends())
         }
+        // The Groth16 manifest is admission-eligible and zero-knowledge, so it
+        // must pass the production admission policy unchanged.
+        "sp1-groth16" => Ok(PoolConfig::default()),
         other => Err(HarnessError::UnsupportedRun(format!(
             "{} uses unsupported proof kind `{other}` for admission-runtime",
             run.run_id

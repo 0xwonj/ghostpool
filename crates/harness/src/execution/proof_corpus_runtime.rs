@@ -89,7 +89,7 @@ fn validate_run_shape(run: &RunPlan) -> HarnessResult<()> {
     expect_supported_kind(
         "proof",
         &run.proof.kind,
-        &["sp1-compressed", "insecure-native"],
+        &["sp1-compressed", "sp1-groth16", "insecure-native"],
         run,
     )?;
     expect_kind("verifier", &run.verifier.kind, "matching", run)?;
@@ -104,9 +104,9 @@ fn validate_run_shape(run: &RunPlan) -> HarnessResult<()> {
     for measurement in &run.measurements {
         match measurement.kind.as_str() {
             "proof-cost" | "verifier-throughput" | "bandwidth-overhead" => {
-                if run.proof.kind != "sp1-compressed" {
+                if run.proof.kind != "sp1-compressed" && run.proof.kind != "sp1-groth16" {
                     return Err(HarnessError::UnsupportedRun(format!(
-                        "{} uses {} with proof kind `{}`; expected `sp1-compressed`",
+                        "{} uses {} with proof kind `{}`; expected `sp1-compressed` or `sp1-groth16`",
                         run.run_id, measurement.kind, run.proof.kind
                     )));
                 }

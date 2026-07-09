@@ -193,7 +193,10 @@ async fn sp1_groth16_proof_verifies_against_admission_manifest() {
         })
         .await
         .expect("SP1 Groth16 proving should accept the production fixture witness");
-    println!("groth16 leaf proof payload bytes: {}", output.proof.data.len());
+    println!(
+        "groth16 leaf proof payload bytes: {}",
+        output.proof.data.len()
+    );
 
     let verifier =
         Sp1Verifier::from_manifest(manifest.clone()).expect("manifest should load in verifier");

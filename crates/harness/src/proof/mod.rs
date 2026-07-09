@@ -32,7 +32,7 @@ pub enum RuntimeProver {
     #[cfg(feature = "insecure")]
     InsecureNative(InsecureNativeProver),
     #[cfg(feature = "sp1")]
-    Sp1Compressed(Sp1LeafCpuProver),
+    Sp1(Sp1LeafCpuProver),
 }
 
 impl RuntimeProver {
@@ -56,7 +56,7 @@ impl LeafProver<LeafWitness> for RuntimeProver {
             #[cfg(feature = "insecure")]
             Self::InsecureNative(prover) => prover.manifest(),
             #[cfg(feature = "sp1")]
-            Self::Sp1Compressed(prover) => prover.manifest(),
+            Self::Sp1(prover) => prover.manifest(),
         }
     }
 
@@ -68,7 +68,7 @@ impl LeafProver<LeafWitness> for RuntimeProver {
             #[cfg(feature = "insecure")]
             Self::InsecureNative(prover) => prover.prove(request).await,
             #[cfg(feature = "sp1")]
-            Self::Sp1Compressed(prover) => prover.prove(request).await,
+            Self::Sp1(prover) => prover.prove(request).await,
         }
     }
 }
@@ -76,7 +76,8 @@ impl LeafProver<LeafWitness> for RuntimeProver {
 pub async fn build(run: &RunPlan, domain: &DomainBinding) -> HarnessResult<RuntimeProofStack> {
     match run.proof.kind.as_str() {
         "insecure-native" => build_insecure_native(run, domain),
-        "sp1-compressed" => build_sp1_compressed(run, domain).await,
+        "sp1-compressed" => build_sp1(run, domain, "compressed").await,
+        "sp1-groth16" => build_sp1(run, domain, "groth16").await,
         other => Err(HarnessError::UnsupportedRun(format!(
             "{} uses unsupported proof kind `{other}` for admission-runtime",
             run.run_id
@@ -119,17 +120,28 @@ fn build_insecure_native(
 }
 
 #[cfg(feature = "sp1")]
-async fn build_sp1_compressed(
+async fn build_sp1(
     run: &RunPlan,
     domain: &DomainBinding,
+    kind: &str,
 ) -> HarnessResult<RuntimeProofStack> {
+    let proof_kind = match kind {
+        "compressed" => Sp1ProofKind::Compressed,
+        "groth16" => Sp1ProofKind::Groth16,
+        other => {
+            return Err(HarnessError::UnsupportedRun(format!(
+                "{} uses unsupported SP1 proof kind `{other}`",
+                run.run_id
+            )));
+        }
+    };
     let elf_path = sp1_elf_path(run)?;
     let elf = std::fs::read(&elf_path).map_err(|source| HarnessError::Io {
         path: elf_path.clone(),
         source,
     })?;
     let prover = Sp1LeafCpuProver::setup(
-        Sp1ProofKind::Compressed,
+        proof_kind,
         elf,
         domain.fork_ruleset_id.clone(),
         domain.admission_domain_id,
@@ -138,7 +150,7 @@ async fn build_sp1_compressed(
     .await
     .map_err(|error| {
         HarnessError::Runtime(format!(
-            "{} failed to initialize SP1 compressed prover from {}: {error}",
+            "{} failed to initialize SP1 {kind} prover from {}: {error}",
             run.run_id,
             elf_path.display()
         ))
@@ -150,18 +162,19 @@ async fn build_sp1_compressed(
         ))
     })?;
     Ok(RuntimeProofStack {
-        prover: RuntimeProver::Sp1Compressed(prover),
+        prover: RuntimeProver::Sp1(prover),
         verifier: Arc::new(verifier),
     })
 }
 
 #[cfg(not(feature = "sp1"))]
-async fn build_sp1_compressed(
+async fn build_sp1(
     run: &RunPlan,
     _domain: &DomainBinding,
+    kind: &str,
 ) -> HarnessResult<RuntimeProofStack> {
     Err(HarnessError::UnsupportedRun(format!(
-        "{} requires ghostpool-harness feature `sp1` for proof kind `sp1-compressed`",
+        "{} requires ghostpool-harness feature `sp1` for proof kind `sp1-{kind}`",
         run.run_id
     )))
 }
