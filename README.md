@@ -141,32 +141,28 @@ cargo test --workspace --all-targets
 
 ## Harness Artifacts
 
-Local synthetic stream harness:
+The lean harness expands a TOML config into an explicit run plan, executes it
+through the real protocol stack (client preparation, prover/verifier backends,
+mempool admission, local builder) against a local synthetic chain, and reduces
+the recorded runtime trace into datasets, reports, and figure inputs:
 
 ```bash
-bash scripts/harness_local.sh
+cargo run --release -p ghostpool-harness -- plan configs/harness/admission-load.toml --out target/harness/admission-load/plan.json
+cargo run --release -p ghostpool-harness -- run target/harness/admission-load/plan.json --out target/harness/admission-load/run
+cargo run --release -p ghostpool-harness -- report target/harness/admission-load/run --out target/harness/admission-load/report.md
+cargo run --release -p ghostpool-harness -- figure-inputs target/harness/admission-load/run --out target/harness/admission-load/figures
+python3 scripts/render_harness_figures.py target/harness/admission-load/figures --out target/harness/admission-load/rendered
 ```
 
-Or directly:
+Committed configs under `configs/harness/` cover admission load, the
+invalid-workload rejection matrix, nullifier-conflict and mixed plaintext-DLEQ
+namespace traces, retention/reorg traces, opening lifecycle, and the SP1
+proof-corpus measurements (`sp1-*` configs; the `sp1` feature and a built guest
+ELF are required, and `sp1-groth16` additionally needs a running Docker daemon
+for the GNARK wrap). Metric reducers operate only on the recorded runtime
+trace. The harness does not claim live Ethereum performance, real builder or
+Reth txpool integration, full EVM execution, or exact gas accounting.
 
-```bash
-cargo run -p ghostpool-harness -- \
-  --backend local-synthetic \
-  --scenario local-stream \
-  --blocks 3 \
-  --users generated:2 \
-  --txs-per-block 1 \
-  --prover insecure-native \
-  --out target/harness/local-stream
-```
-
-The generated bundle contains `manifest.json`, `summary.json`, `claims.json`,
-privacy-classed lifecycle JSONL files, and builder-visible encrypted candidate
-records. The local backend uses deterministic in-process chain data and
-deterministic local ECIES randomness, but the scenario itself runs the real
-client preparation path, proof boundary, mempool admission, encrypted
-inclusion-candidate selection, nonce-only synthetic projection, and canonical
-confirmed-nullifier filtering. It does not claim live Ethereum performance, real
-builder or Reth txpool integration, full EVM execution, exact gas accounting, or
-opened-payload builder handoff. Recorded, JSON-RPC, and Reth harness modes fail
-fast until their complete event/witness/transaction lifecycles are implemented.
+Scripts for the archived paper-evaluation suite live in `scripts/archive/`
+(see `scripts/archive/README.md`); they target `crates/harness-archive` and do
+not run against the current harness.
