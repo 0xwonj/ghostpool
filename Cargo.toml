@@ -135,3 +135,12 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 3
+
+# SP1 precompile patches. These forks route SHA-256 and keccak256 hashing to
+# SP1 syscalls inside the riscv32im-succinct-zkvm-elf guest and compile to the
+# unmodified upstream implementations on native targets. The k256 patch is not
+# usable here: the in-statement nullifier derivation needs the `hash2curve`
+# feature, which the patched fork rejects in the zkvm.
+[patch.crates-io]
+sha2 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", package = "sha2", tag = "patch-sha2-0.10.9-sp1-6.0.0" }
+sha3 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", package = "sha3", tag = "patch-sha3-0.11.0-sp1-6.0.0" }
