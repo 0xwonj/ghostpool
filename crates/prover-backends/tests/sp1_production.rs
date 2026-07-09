@@ -7,7 +7,7 @@ use std::{
 };
 
 use ghostpool_prover::{LeafProver, LeafProvingRequest};
-use ghostpool_prover_backends::sp1::{Sp1LeafCpuProver, Sp1ProofKind};
+use ghostpool_prover_backends::sp1::{Sp1LeafCpuProver, Sp1ProofKind, build_sp1_leaf_guest_input};
 use ghostpool_statement::test_utils::production_fixture_with_protocol_binding;
 use ghostpool_verifier::LeafVerifier;
 use ghostpool_verifier_backends::Sp1Verifier;
@@ -92,6 +92,33 @@ async fn sp1_compressed_proof_verifies_against_production_fixture() {
             .iter()
             .any(|warning| warning.contains("not claimed zero-knowledge"))
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires built SP1 guest ELF; executes the guest and prints the cycle report"]
+async fn sp1_execute_reports_guest_cycles() {
+    sp1_sdk::utils::setup_logger();
+
+    let elf = read_sp1_leaf_elf();
+    let prover = Sp1LeafCpuProver::setup_default_domain(Sp1ProofKind::Compressed, elf.clone())
+        .await
+        .expect("SP1 setup should derive a compressed preflight manifest from the real guest ELF");
+    let manifest = prover.manifest().clone();
+
+    let fixture = production_fixture_with_protocol_binding(manifest.protocol_binding());
+    let input = build_sp1_leaf_guest_input(manifest, fixture.inputs, fixture.witness)
+        .expect("fixture witness should encode as guest input");
+    let encoded_input =
+        ghostpool_sp1_leaf_types::encode_sp1_leaf_guest_input(&input).expect("input encodes");
+    let mut stdin = sp1_sdk::SP1Stdin::new();
+    stdin.write_slice(&encoded_input);
+
+    let client = sp1_sdk::CpuProver::new().await;
+    let (_public_values, report) = sp1_sdk::Prover::execute(&client, elf.into(), stdin)
+        .await
+        .expect("guest execution should succeed on the production fixture");
+    println!("total instructions: {}", report.total_instruction_count());
+    println!("syscall counts:\n{:#?}", report.syscall_counts);
 }
 
 #[tokio::test(flavor = "multi_thread")]
