@@ -61,12 +61,16 @@ jobs:
             args: -p ghostpool-verifier-backends --features native-reference
           - name: prover-backends/sp1
             args: -p ghostpool-prover-backends --features sp1
+            # sp1-sdk builds prost protobuf definitions for the network prover.
+            protoc: true
           - name: validator/mock+sp1
             args: -p ghostpool-validator --features mock,verifier-sp1
           - name: client/json-rpc
             args: -p ghostpool-client --features json-rpc
           - name: harness/sp1
             args: -p ghostpool-harness --features sp1
+            # pulls prover-backends/sp1, hence sp1-sdk, hence protoc.
+            protoc: true
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -76,6 +80,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.name }}
+      # Only the sp1-sdk-dependent jobs need protoc. The verifier-only sp1 job
+      # deliberately does not: verification pulls sp1-verifier, not sp1-sdk,
+      # which is what keeps the stored-fixture job cheap.
+      - if: matrix.protoc
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
       # clippy rather than check, so feature-gated code is linted too.
       - run: cargo clippy --all-targets --locked ${{ matrix.args }} -- -D warnings
 

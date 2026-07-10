@@ -139,6 +139,21 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-targets
 ```
 
+Building anything that pulls `sp1-sdk` (the `sp1` feature of
+`ghostpool-prover-backends`, and therefore of `ghostpool-harness`) additionally
+needs `protoc`, because the SDK compiles protobuf definitions for its network
+prover:
+
+```bash
+sudo apt-get install -y protobuf-compiler   # Debian/Ubuntu
+```
+
+Verification does not: `ghostpool-verifier-backends`'s `sp1` feature pulls only
+`sp1-verifier`. That is what lets the committed proof fixtures
+(`crates/verifier-backends/tests/fixtures/`) be checked in CI without a guest
+ELF, a proving key, or Docker. See
+[docs/design/ci-and-proof-fixtures.md](docs/design/ci-and-proof-fixtures.md).
+
 ## Harness Artifacts
 
 The lean harness expands a TOML config into an explicit run plan, executes it
