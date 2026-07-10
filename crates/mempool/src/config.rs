@@ -58,6 +58,14 @@ impl PoolConfig {
                 "reorg_horizon_blocks must be > 0".into(),
             ));
         }
+        // A zero bump lets a slot owner replace an entry at an identical fee,
+        // degenerating replacement into free churn (each replacement still
+        // costs a full leaf-proof verification and resets opening progress).
+        if self.min_price_bump == 0 {
+            return Err(crate::Error::InvalidConfig(
+                "min_price_bump must be > 0".into(),
+            ));
+        }
         Ok(())
     }
 
