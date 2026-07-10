@@ -1,0 +1,9 @@
+{
+  "mode": "groth16",
+  "git_commit": "4366712cc67f24f0e2098344090c47bf8ec0bbe6",
+  "git_dirty": false,
+  "guest_elf_sha256": "91c3b65090b73e2552580de3edc6cbc2f167a4b268b87d5d2cc07124a647fc9a",
+  "sp1_toolchain": "cargo-prove sp1 (d454975 2026-04-11T01:54:01.305546215Z)",
+  "generated_at_utc": "20260710T094001Z",
+  "generated_on": "Linux x86_64"
+}

@@ -1,0 +1,16 @@
+{
+  "nullifier": "0x22b737c8499b4aa96284b68b11c9e3cf94f871412a7d5e0e9d21430400281f15",
+  "payload_commitment": "0x7fd7eb6df025af676e2dd56b93c5cadd1bdbe386e56a9898c483db5cf9093a7a",
+  "ciphertext_commitment": "0x13449422e0b303bc1a5face22b3fccf129a457bbde90526aba19ff04d9aac3c8",
+  "public_meta_commitment": "0x1d4e3e0305d9679d8f186cecc6d1c3df1a98e6a5075bc21ffb2fa104be3753c3",
+  "tx_commit": "0xc4b7e9e4f4a2b25846c61b75ccb39e3c8b7a246f6e1c662774639b79975f4618",
+  "anchor": {
+    "block_hash": "0xfa7c71f03d95dcb24d200e6dbfef5a1609b62b5968494228b9a73ad4e95feca5",
+    "block_number": 100,
+    "state_root": "0x32aa7a9910c5a28f8e7dc0216ac1c46cf322bef82f95c32a64e3fd35565a1955",
+    "base_fee_per_gas": "0xa"
+  },
+  "chain_id": 31337,
+  "protocol_hash": "0x4fb9f4a1edcb5dbec9572dcfcf4584b2398d8c2483028c2aa42f85d510debf2b",
+  "protocol_version": 1
+}
