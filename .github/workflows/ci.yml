@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Pinned so the artifact reproduces against a known compiler. The SP1 guest is
+  # built out-of-band with `cargo prove` under its own toolchain, which is why
+  # this is pinned here rather than in a repo-level rust-toolchain.toml.
+  #
+  # Deliberately no global `RUSTFLAGS: -D warnings`: cargo would apply it to
+  # dependencies as well, so a warning in an upstream crate would fail the build.
+  # Warnings are denied per-invocation on the clippy commands instead.
+  RUST_VERSION: 1.96.0
+
+jobs:
+  lint:
+    name: fmt + clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  test:
+    name: workspace tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --all-targets --locked
+
+  features:
+    name: clippy ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: verifier-backends/sp1
+            args: -p ghostpool-verifier-backends --features sp1
+          - name: verifier-backends/risc0
+            args: -p ghostpool-verifier-backends --features risc0
+          - name: verifier-backends/native-reference
+            args: -p ghostpool-verifier-backends --features native-reference
+          - name: prover-backends/sp1
+            args: -p ghostpool-prover-backends --features sp1
+          - name: validator/mock+sp1
+            args: -p ghostpool-validator --features mock,verifier-sp1
+          - name: client/json-rpc
+            args: -p ghostpool-client --features json-rpc
+          - name: harness/sp1
+            args: -p ghostpool-harness --features sp1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
+      # clippy rather than check, so feature-gated code is linted too.
+      - run: cargo clippy --all-targets --locked ${{ matrix.args }} -- -D warnings
+
+  fixtures:
+    name: stored proof fixtures
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: Swatinem/rust-cache@v2
+      # Verifies the committed real SP1 proofs and asserts that every tamper is
+      # rejected. Verification needs only the manifest and the circuit verifying
+      # key that sp1-verifier embeds as a constant, so this job requires no guest
+      # ELF, no proving key, and no Docker -- unlike proof generation, which
+      # needs ~40 GB of memory and is therefore run manually
+      # (scripts/regenerate_proof_fixtures.sh).
+      - run: cargo test -p ghostpool-verifier-backends --features sp1 --test proof_fixtures --locked

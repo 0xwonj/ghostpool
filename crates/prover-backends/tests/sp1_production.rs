@@ -262,3 +262,77 @@ async fn sp1_plonk_proof_verifies_against_admission_manifest() {
     assert!(report.privacy_profile.admission_eligible);
     assert!(report.privacy_profile.zero_knowledge);
 }
+
+/// Directory holding the committed proof fixtures consumed by
+/// `ghostpool-verifier-backends`'s `proof_fixtures` test.
+fn proof_fixture_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../verifier-backends/tests/fixtures")
+}
+
+/// Generate one real proof and write the fixture triple for `mode_name`.
+///
+/// Provenance (git commit, guest ELF sha256, SP1 version) is written separately
+/// by `scripts/regenerate_proof_fixtures.sh`, which owns the environment facts.
+async fn write_proof_fixture(proof_kind: Sp1ProofKind, mode_name: &str) {
+    let elf = read_sp1_leaf_elf();
+    let prover = Sp1LeafCpuProver::setup_default_domain(proof_kind, elf)
+        .await
+        .expect("SP1 setup should derive a manifest from the real guest ELF");
+    let manifest = prover.manifest().clone();
+
+    let fixture = production_fixture_with_protocol_binding(manifest.protocol_binding());
+    let output = prover
+        .prove(LeafProvingRequest {
+            inputs: fixture.inputs.clone(),
+            witness: fixture.witness,
+        })
+        .await
+        .expect("proving should accept the production fixture witness");
+
+    // Fail closed: never write a fixture that does not verify.
+    let verifier =
+        Sp1Verifier::from_manifest(manifest.clone()).expect("manifest should load in verifier");
+    verifier
+        .verify(&output.proof, &fixture.inputs)
+        .await
+        .expect("generated proof must verify before it is committed as a fixture");
+
+    let dir = proof_fixture_dir();
+    fs::create_dir_all(&dir).expect("fixture dir should be creatable");
+    fs::write(
+        dir.join(format!("{mode_name}.envelope.bin")),
+        &output.proof.data,
+    )
+    .expect("write envelope");
+    fs::write(
+        dir.join(format!("{mode_name}.public_inputs.json")),
+        serde_json::to_vec_pretty(&fixture.inputs).expect("serialize public inputs"),
+    )
+    .expect("write public inputs");
+    fs::write(
+        dir.join(format!("{mode_name}.manifest.json")),
+        serde_json::to_vec_pretty(&manifest).expect("serialize manifest"),
+    )
+    .expect("write manifest");
+
+    println!(
+        "wrote {mode_name} fixture: {} proof bytes",
+        output.proof.data.len()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "regenerates committed proof fixtures; needs the guest ELF, ~40GB RAM, and Docker for the Groth16 wrap"]
+async fn regenerate_proof_fixtures() {
+    sp1_sdk::utils::setup_logger();
+
+    write_proof_fixture(Sp1ProofKind::Compressed, "compressed").await;
+
+    if !cfg!(feature = "sp1-native-gnark") && !docker_daemon_available() {
+        panic!(
+            "the Groth16 fixture needs a running Docker daemon (sp1-gnark) by default; \
+             alternatively run with `--features sp1,sp1-native-gnark`"
+        );
+    }
+    write_proof_fixture(Sp1ProofKind::Groth16, "groth16").await;
+}

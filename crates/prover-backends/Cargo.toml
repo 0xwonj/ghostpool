@@ -45,3 +45,4 @@ thiserror.workspace = true
 ghostpool-verifier.workspace = true
 ghostpool-statement = { workspace = true, features = ["test-utils"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+serde_json.workspace = true

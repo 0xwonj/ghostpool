@@ -28,6 +28,7 @@ rmp-serde = { workspace = true, optional = true }
 ghostpool-statement = { workspace = true, features = ["test-utils"] }
 tokio = { workspace = true, features = ["test-util", "macros"] }
 tokio-test.workspace = true
+serde_json.workspace = true
 alloy-consensus.workspace = true
 alloy-eips.workspace = true
 alloy-trie.workspace = true
