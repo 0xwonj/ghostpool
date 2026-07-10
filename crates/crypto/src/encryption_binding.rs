@@ -9,7 +9,6 @@ use chacha20poly1305::{
 use ghostpool_primitives::{EncryptionBindingContext, EncryptionHeader, encode_b256, encode_bytes};
 use hkdf::Hkdf;
 use sha2::Sha256;
-use zeroize::Zeroize;
 
 use crate::{CompressedSec1Point, CryptoError, SigningScalar, nullifier::point_to_sec1};
 
@@ -157,11 +156,10 @@ pub fn verify_ecies_binding(
     if scheme_witness.len() != 32 {
         return Err(CryptoError::InvalidEncryptionWitness);
     }
-    let mut scalar_bytes = [0u8; 32];
+    let mut scalar_bytes = zeroize::Zeroizing::new([0u8; 32]);
     scalar_bytes.copy_from_slice(scheme_witness);
-    let ephemeral_witness = SigningScalar::from_bytes(scalar_bytes)
+    let ephemeral_witness = SigningScalar::from_bytes(*scalar_bytes)
         .map_err(|_| CryptoError::InvalidEncryptionWitness)?;
-    scalar_bytes.zeroize();
     let transcript = parse_ecies_transcript(context.encryption_header)?;
     if ephemeral_witness.public_key() != transcript.ephemeral_public_key {
         return Err(CryptoError::InvalidEncryptionWitness);

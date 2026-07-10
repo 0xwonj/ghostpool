@@ -43,7 +43,7 @@ pub struct NullifierWitness {
 }
 
 /// Encrypted-envelope binding witness.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EncryptionBindingWitness {
     /// Public encryption header from the envelope.
     pub encryption_header: EncryptionHeader,
@@ -51,6 +51,18 @@ pub struct EncryptionBindingWitness {
     /// Ciphertext bytes from the envelope.
     pub ciphertext: Bytes,
 
-    /// Scheme-specific private witness bytes for the binding relation.
+    /// Scheme-specific private witness bytes for the binding relation. For the
+    /// production ECIES suite this is the ephemeral secret scalar, so it must
+    /// never appear in logs or error output.
     pub scheme_witness: Bytes,
+}
+
+impl core::fmt::Debug for EncryptionBindingWitness {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("EncryptionBindingWitness")
+            .field("encryption_header", &self.encryption_header)
+            .field("ciphertext_len", &self.ciphertext.len())
+            .field("scheme_witness", &"<redacted>")
+            .finish()
+    }
 }
