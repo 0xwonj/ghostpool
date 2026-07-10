@@ -932,3 +932,67 @@ fn tx_commit_mismatch_rejected() {
         StatementError::TxCommitMismatch
     );
 }
+
+#[test]
+fn tx_level_chain_id_mismatch_rejected() {
+    // The public chain_id matches the config (so the §9.2.1 config check passes),
+    // but the signed transaction carries a different chain_id. This must trip the
+    // §9.3 tx-level chain-id equality check, not the earlier config check.
+    let mut case = StatementCase::new();
+    case.tx.chain_id = 1;
+    let (checker, witness, inputs) = case.build();
+    assert_eq!(inputs.chain_id, case.chain_id);
+    assert_eq!(inputs.chain_id, checker.config.chain_id);
+
+    assert_eq!(
+        checker.check(&witness, &inputs).unwrap_err(),
+        StatementError::ChainIdMismatch
+    );
+}
+
+#[test]
+fn public_protocol_version_mismatch_rejected() {
+    // Mutating only the public protocol_version (leaving protocol_hash intact)
+    // must be rejected by the §9.2.1 protocol-binding check.
+    let (checker, witness, mut inputs) = valid_case();
+    inputs.protocol_version = checker.config.protocol_version.wrapping_add(1);
+
+    assert_eq!(
+        checker.check(&witness, &inputs).unwrap_err(),
+        StatementError::ProtocolBindingMismatch
+    );
+}
+
+#[test]
+fn access_list_intrinsic_gas_is_counted() {
+    use alloy_eips::eip2930::AccessListItem;
+
+    // One access-list address and two storage keys add 2400 + 2*1900 gas on top
+    // of the base + calldata terms (§9.6).
+    let expected_intrinsic = 21_000 + 8 + 32 + 2_400 + 2 * 1_900;
+
+    // Positive direction: the report reflects the access-list terms.
+    let mut case = StatementCase::new();
+    case.tx.access_list = AccessList(vec![AccessListItem {
+        address: address!("00000000000000000000000000000000000000aa"),
+        storage_keys: vec![B256::repeat_byte(0x11), B256::repeat_byte(0x22)],
+    }]);
+    case.tx.gas_limit = expected_intrinsic;
+    let (checker, witness, inputs) = case.build();
+    let report = checker.check(&witness, &inputs).unwrap();
+    assert_eq!(report.intrinsic_gas, expected_intrinsic);
+
+    // Negative direction: one gas unit below the access-list-inclusive intrinsic
+    // is rejected, proving the 2400/1900 terms are enforced.
+    let mut case = StatementCase::new();
+    case.tx.access_list = AccessList(vec![AccessListItem {
+        address: address!("00000000000000000000000000000000000000aa"),
+        storage_keys: vec![B256::repeat_byte(0x11), B256::repeat_byte(0x22)],
+    }]);
+    case.tx.gas_limit = expected_intrinsic - 1;
+    let (checker, witness, inputs) = case.build();
+    assert_eq!(
+        checker.check(&witness, &inputs).unwrap_err(),
+        StatementError::IntrinsicGasTooLow
+    );
+}
