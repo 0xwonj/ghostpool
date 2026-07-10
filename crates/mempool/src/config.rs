@@ -214,6 +214,31 @@ mod tests {
     }
 
     #[test]
+    fn production_config_rejects_compressed_manifest_even_if_flagged_admission_eligible() {
+        // A compressed preflight manifest is a known non-production backend. Even
+        // if its admission_eligible flag is forced true (manifest confusion), the
+        // pool must reject it because the proof mode is Sp1Compressed.
+        let mut manifest =
+            ghostpool_verifier_backends::sp1_production_preflight_manifest_for_domain(
+                ProofMode::Sp1Compressed,
+                B256::repeat_byte(0x11),
+                B256::repeat_byte(0x22),
+                Bytes::from_static(DEFAULT_FORK_RULESET_ID),
+                DEFAULT_ADMISSION_DOMAIN_ID,
+                EncryptionBindingSuiteId::secp256k1_ecies_chacha20poly1305_sha256_v1(),
+            )
+            .unwrap();
+        manifest.security.admission_eligible = true;
+        assert!(manifest.is_known_non_production_backend());
+
+        assert!(
+            PoolConfig::default()
+                .validate_proof_backend(&manifest)
+                .is_err()
+        );
+    }
+
+    #[test]
     fn insecure_test_config_accepts_fixture_manifest() {
         let manifest = ProofBackendManifest::insecure_fixture();
         PoolConfig::default()

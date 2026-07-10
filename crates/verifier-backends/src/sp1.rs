@@ -731,6 +731,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sp1_verifier_rejects_envelope_mode_mismatch_before_sdk() {
+        // A proof whose envelope mode differs from the manifest mode must be
+        // rejected before any SNARK verification. This is the "compressed proof
+        // presented to a Groth16 (admission) gate" path.
+        let manifest = sp1_manifest(
+            ProofMode::Sp1Groth16,
+            B256::repeat_byte(0x11),
+            B256::repeat_byte(0x22),
+        );
+        let inputs = inputs(manifest.protocol_hash().unwrap());
+        let proof = Sp1ProofEnvelope {
+            proof_mode: ProofMode::Sp1Compressed,
+            sp1_version: SP1_CIRCUIT_VERSION.into(),
+            proof_bytes: Bytes::from_static(b"not a real proof"),
+            public_values: Bytes::from(encode_sp1_journal(&manifest, &inputs).unwrap()),
+            provenance_metadata: None,
+        };
+        let verifier = Sp1Verifier::from_manifest(manifest).unwrap();
+        let err = verifier
+            .verify(&LeafProof::new(proof.encode()), &inputs)
+            .await
+            .unwrap_err();
+
+        assert!(matches!(err, VerifyError::UnsupportedProofFormat(_)));
+    }
+
+    #[tokio::test]
     async fn sp1_verifier_reaches_sdk_for_matching_fake_snark_envelope() {
         let manifest = sp1_manifest(
             ProofMode::Sp1Plonk,
