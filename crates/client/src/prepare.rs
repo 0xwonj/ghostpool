@@ -7,6 +7,7 @@ use alloy_primitives::U256;
 use ghostpool_commitments::{CiphertextCommitmentInput, CommitmentSuite, TxCommitInput};
 use ghostpool_crypto::{NullifierH2cSuite, SlotId, derive_gamma, resolve_nullifier_h2c_suite};
 use ghostpool_primitives::{LeafPublicInputs, PROTOCOL_VERSION, PublicMeta, TxEnvelopeBuilder};
+use ghostpool_proof_types::RemoteProverProfile;
 use ghostpool_prover::{LeafProver, LeafProvingRequest};
 use ghostpool_statement::{LeafWitness, NullifierWitness};
 
@@ -38,6 +39,20 @@ where
         if self.config.domain.version != PROTOCOL_VERSION {
             return Err(ClientError::InvalidConfig("unsupported protocol version"));
         }
+        // Pre-flight privacy gate: refuse to hand any witness material to a
+        // prover whose manifest declares a remote prover. A remote prover would
+        // see the signing scalar, account proof, and plaintext transaction,
+        // defeating the privacy goal. This runs before any witness is fetched or
+        // proved; the post-proof `local_prover` report check below remains as
+        // defense-in-depth against an adapter that misreports its profile.
+        if matches!(
+            self.config.proof_manifest.security.remote_prover,
+            RemoteProverProfile::Remote { .. }
+        ) {
+            return Err(ClientError::UnsupportedOperation(
+                "proof manifest declares a remote prover; local proving is required for private admission",
+            ));
+        }
 
         let signed_tx = decode_signed_eip1559(&request.signed_eip1559_tx)?;
         let tx = signed_tx.tx();
@@ -65,6 +80,12 @@ where
             ));
         }
 
+        // Witness-provider locality is a configuration-level trust assumption:
+        // the account-proof request discloses `sender` and the anchor to the
+        // provider, so a provider pointed at a third-party endpoint leaks the
+        // address. The provider reports disclosure facts after the fact
+        // (`WitnessProviderReport`), but locality itself is not enforced here;
+        // production deployments must configure a local witness provider.
         let account_response = self
             .witness_provider
             .account_proof(&AccountProofRequest {
@@ -762,6 +783,50 @@ mod tests {
                 manifest,
                 privacy_profile: remote_privacy_profile(),
             },
+            Secp256k1EciesEncryptionAdapter::new(
+                recipient,
+                bytes::Bytes::from_static(b"epoch-1"),
+                FixedRng { calls: 0 },
+            ),
+        );
+
+        assert!(matches!(
+            client
+                .prepare_encrypted_transaction(PrepareEncryptedTransactionRequest {
+                    signed_eip1559_tx: signed_tx,
+                    anchor,
+                    encryption_context: bytes::Bytes::new(),
+                })
+                .await
+                .unwrap_err(),
+            ClientError::UnsupportedOperation(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn client_rejects_declared_remote_prover_manifest_before_witness() {
+        // A manifest that declares a remote prover must be refused pre-flight,
+        // before any witness is fetched or handed to the prover. UnreachableProver
+        // panics if reached, so passing proves the witness never leaves the client.
+        let (secret, signed_tx, sender, anchor, header_rlp, proof_witness, mut manifest) =
+            setup_preparation_case();
+        manifest.security.remote_prover = RemoteProverProfile::Remote {
+            provider_id: bytes::Bytes::from_static(b"remote-prover-1"),
+            witness_disclosure: "remote prover receives the full leaf witness".into(),
+        };
+        let config = ClientConfig::new(
+            DomainBinding::local(),
+            manifest.commitment_suite_id.clone(),
+            manifest.nullifier_h2c_suite_id.clone(),
+            manifest.encryption_binding_suite_id.clone(),
+            manifest.clone(),
+        );
+        let recipient = SigningScalar::from_bytes([11u8; 32]).unwrap().public_key();
+        let client = GhostPoolClient::new(
+            config,
+            StaticWitnessProvider::new(31337, sender, anchor, proof_witness, header_rlp),
+            StaticSignerWitnessProvider::new(31337, secret),
+            UnreachableProver { manifest },
             Secp256k1EciesEncryptionAdapter::new(
                 recipient,
                 bytes::Bytes::from_static(b"epoch-1"),
