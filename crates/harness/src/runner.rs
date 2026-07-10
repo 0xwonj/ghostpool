@@ -161,7 +161,14 @@ fn git_dirty() -> Option<bool> {
 }
 
 fn host_summary() -> String {
-    let hostname = std::env::var("HOSTNAME").unwrap_or_else(|_| "unknown-host".into());
+    // `HOSTNAME` is a shell variable that is usually not exported to child
+    // processes, so read the kernel hostname and fall back to the env var.
+    let hostname = fs::read_to_string("/proc/sys/kernel/hostname")
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .or_else(|| std::env::var("HOSTNAME").ok())
+        .unwrap_or_else(|| "unknown-host".into());
     format!("{hostname}/{}", std::env::consts::ARCH)
 }
 

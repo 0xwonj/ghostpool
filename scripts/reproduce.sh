@@ -137,6 +137,13 @@ cp "${config}" "${out}/config.toml"
   echo "sp1_elf=${elf}"
   echo "sp1_elf_sha256=${elf_hash}"
   echo
+  echo "hostname=$(hostname 2>/dev/null || echo unknown)"
+  echo "kernel=$(uname -sr 2>/dev/null || echo unknown)"
+  echo "cpu_model=$(LC_ALL=C lscpu 2>/dev/null | sed -n 's/^Model name:[[:space:]]*//p' | head -n1)"
+  echo "cpu_cores=$(nproc 2>/dev/null || echo unknown)"
+  echo "cpu_governor=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || echo unknown)"
+  echo "mem_total_kb=$(sed -n 's/^MemTotal:[[:space:]]*//p' /proc/meminfo 2>/dev/null || echo unknown)"
+  echo
   cargo --version
   rustc -Vv
   cargo prove --version
@@ -176,10 +183,14 @@ headline = {
     ("proof-cost", "prove_p50_ms"): "proving time",
     ("proof-cost", "prove_p95_ms"): "proving time",
     ("proof-cost", "prove_p99_ms"): "proving time",
-    ("verifier-throughput", "verify_time_per_sample_ms"): "verification time",
+    ("proof-cost", "prove_max_ms"): "proving time",
+    # verify latency percentiles are per-invocation service time; the
+    # wall-ms-per-invocation metric is inverse throughput, not latency, so it is
+    # intentionally excluded from the latency headline.
     ("verifier-throughput", "verify_p50_ms"): "verification time",
     ("verifier-throughput", "verify_p95_ms"): "verification time",
     ("verifier-throughput", "verify_p99_ms"): "verification time",
+    ("verifier-throughput", "verify_max_ms"): "verification time",
     ("verifier-throughput", "verifier_throughput_per_sec"): "verifier throughput",
 }
 dimension_columns = [

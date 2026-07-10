@@ -445,15 +445,23 @@ fn proof_cost_metrics(
     samples: &[ProofCorpusSample],
     base_dimensions: &BTreeMap<String, String>,
 ) -> HarnessResult<Vec<MetricRow>> {
-    let proof_times = samples
+    // Exclude warmup samples from the timing statistics: the first prove call
+    // pays one-time backend setup (recursion-circuit init, and for Groth16 the
+    // gnark artifact install / Docker spin-up), so at small sample counts it
+    // would otherwise pin prove_max/p99 to a cold-start outlier. proof_bytes and
+    // unique-proof accounting still use every sample.
+    let warmup = warmup_count(run, samples.len())?;
+    let measured = &samples[warmup..];
+    let proof_times = measured
         .iter()
         .map(|sample| sample.prove_elapsed_ms)
         .collect::<Vec<_>>();
     let total_prove_ms = proof_times.iter().sum::<f64>();
-    let sample_count = samples.len() as f64;
+    let measured_count = measured.len() as f64;
     let run_id = &run.run_id;
     let metric_values = [
-        ("proof_sample_count", sample_count, "samples"),
+        ("proof_sample_count", measured_count, "samples"),
+        ("prove_warmup_samples", warmup as f64, "samples"),
         ("prove_elapsed_ms", total_prove_ms, "ms"),
         (
             "proof_bytes",
@@ -471,12 +479,17 @@ fn proof_cost_metrics(
         ),
         (
             "prove_time_per_sample_ms",
-            total_prove_ms / sample_count,
+            total_prove_ms / measured_count,
             "ms",
         ),
         (
             "prove_p50_ms",
             metrics::named_percentile("prove_p50_ms", run_id, &proof_times, 0.50)?,
+            "ms",
+        ),
+        (
+            "prove_p90_ms",
+            metrics::named_percentile("prove_p90_ms", run_id, &proof_times, 0.90)?,
             "ms",
         ),
         (
@@ -490,13 +503,31 @@ fn proof_cost_metrics(
             "ms",
         ),
         (
+            "prove_max_ms",
+            metrics::named_max("prove_max_ms", run_id, &proof_times)?,
+            "ms",
+        ),
+        (
             "unique_proof_count",
             unique_proof_count(samples) as f64,
             "proofs",
         ),
-        ("proof_invocation_count", sample_count, "invocations"),
+        ("proof_invocation_count", measured_count, "invocations"),
     ];
     metric_rows(run, "proof-cost", base_dimensions, metric_values)
+}
+
+/// Number of leading samples to discard as warmup before computing timing
+/// statistics. Defaults to 1 when there is more than one sample (so the
+/// one-shot reproduce config with a single sample keeps that sample), and is
+/// overridable via the workload `warmup_samples` parameter. Clamped so at least
+/// one measured sample always remains.
+fn warmup_count(run: &RunPlan, sample_count: usize) -> HarnessResult<usize> {
+    let default = usize::from(sample_count > 1);
+    let requested = params::optional_u64(&run.workload.params, "warmup_samples")?
+        .map(|value| value as usize)
+        .unwrap_or(default);
+    Ok(requested.min(sample_count.saturating_sub(1)))
 }
 
 fn bandwidth_metrics(
@@ -622,8 +653,11 @@ fn replay_verifier_sweep(
         let metric_values = [
             ("verify_sample_count", invocation_count, "samples"),
             ("verify_elapsed_ms", elapsed_ms, "ms"),
+            // Wall time per invocation across `workers` concurrent workers. This
+            // is inverse throughput, NOT per-invocation latency: at W workers it
+            // is roughly latency / W. Use the percentiles below for latency.
             (
-                "verify_time_per_sample_ms",
+                "verify_wall_ms_per_invocation",
                 elapsed_ms / invocation_count,
                 "ms",
             ),
@@ -638,6 +672,11 @@ fn replay_verifier_sweep(
                 "ms",
             ),
             (
+                "verify_p90_ms",
+                metrics::named_percentile("verify_p90_ms", &run.run_id, &durations_ms, 0.90)?,
+                "ms",
+            ),
+            (
                 "verify_p95_ms",
                 metrics::named_percentile("verify_p95_ms", &run.run_id, &durations_ms, 0.95)?,
                 "ms",
@@ -645,6 +684,11 @@ fn replay_verifier_sweep(
             (
                 "verify_p99_ms",
                 metrics::named_percentile("verify_p99_ms", &run.run_id, &durations_ms, 0.99)?,
+                "ms",
+            ),
+            (
+                "verify_max_ms",
+                metrics::named_max("verify_max_ms", &run.run_id, &durations_ms)?,
                 "ms",
             ),
             ("unique_proof_count", unique_count as f64, "proofs"),
@@ -1009,11 +1053,11 @@ fn mempool_stress_metrics(
         .collect()
 }
 
-fn metric_rows(
+fn metric_rows<const N: usize>(
     run: &RunPlan,
     family: &str,
     base_dimensions: &BTreeMap<String, String>,
-    values: [(&str, f64, &str); 10],
+    values: [(&str, f64, &str); N],
 ) -> HarnessResult<Vec<MetricRow>> {
     let mut dimensions = base_dimensions.clone();
     dimensions.insert("metric_family".into(), family.to_owned());

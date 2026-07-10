@@ -24,13 +24,16 @@ const BANDWIDTH_METRICS: &[(&str, &str)] = &[
 
 const PROOF_COST_METRICS: &[&str] = &[
     "proof_sample_count",
+    "prove_warmup_samples",
     "prove_elapsed_ms",
     "proof_bytes",
     "public_input_bytes",
     "prove_time_per_sample_ms",
     "prove_p50_ms",
+    "prove_p90_ms",
     "prove_p95_ms",
     "prove_p99_ms",
+    "prove_max_ms",
     "unique_proof_count",
     "proof_invocation_count",
 ];
@@ -38,11 +41,13 @@ const PROOF_COST_METRICS: &[&str] = &[
 const VERIFIER_THROUGHPUT_METRICS: &[&str] = &[
     "verify_sample_count",
     "verify_elapsed_ms",
-    "verify_time_per_sample_ms",
+    "verify_wall_ms_per_invocation",
     "verifier_throughput_per_sec",
     "verify_p50_ms",
+    "verify_p90_ms",
     "verify_p95_ms",
     "verify_p99_ms",
+    "verify_max_ms",
     "unique_proof_count",
     "verifier_invocation_count",
 ];
