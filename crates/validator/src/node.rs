@@ -209,9 +209,15 @@ impl<C: ChainProvider> Node<C> {
     }
 
     fn is_stale_new_block_event(&self, event: &ghostpool_chain::NewBlockEvent) -> bool {
-        !matches!(
+        // Treat the event as stale only when the provider positively reports a
+        // DIFFERENT canonical block at this height. A not-yet-indexed block
+        // (`Ok(None)`) or a transient provider error (`Err`) must not drop the
+        // event and its confirmed-nullifier artifacts, which would silently
+        // disable replay protection (spec §13.2) whenever the provider lags the
+        // event stream.
+        matches!(
             self.chain.block_info(BlockId::Number(event.block.number)),
-            Ok(Some(canonical)) if canonical.hash == event.block.hash
+            Ok(Some(canonical)) if canonical.hash != event.block.hash
         )
     }
 }
@@ -511,5 +517,61 @@ mod tests {
         assert!(node.pool().is_confirmed(&new_nullifier));
         assert!(!node.pool().is_confirmed(&old_nullifier));
         assert_eq!(node.pool().stats().current_height, 101);
+    }
+
+    #[test]
+    fn lagging_provider_does_not_drop_new_block_event() {
+        // The provider has not yet indexed block 101 (block_info returns None).
+        // The event must still be applied so its confirmed nullifier is recorded,
+        // rather than being dropped as stale (spec §13.2 replay protection).
+        let chain = MockChainProvider::new(100);
+        let node = new_test_node(chain.clone());
+        let nullifier = NullifierIndex::from_raw(B256::repeat_byte(0x07));
+
+        node.handle_chain_event(&ChainEvent::NewBlock(NewBlockEvent {
+            block: BlockInfo::new(
+                101,
+                B256::repeat_byte(0x01),
+                B256::ZERO,
+                B256::ZERO,
+                1001,
+                alloy_primitives::U256::from(10),
+            ),
+            confirmed_nullifier_artifacts: vec![confirmed_artifact(nullifier)],
+        }));
+
+        assert!(node.pool().is_confirmed(&nullifier));
+    }
+
+    #[test]
+    fn provider_reporting_different_canonical_hash_drops_event() {
+        // The provider reports a DIFFERENT canonical block at height 101, so the
+        // event is genuinely stale and must be dropped (its nullifier not
+        // recorded).
+        let chain = MockChainProvider::new(100);
+        chain.add_block(BlockInfo::new(
+            101,
+            B256::repeat_byte(0xCC),
+            B256::ZERO,
+            B256::ZERO,
+            1001,
+            alloy_primitives::U256::from(10),
+        ));
+        let node = new_test_node(chain.clone());
+        let nullifier = NullifierIndex::from_raw(B256::repeat_byte(0x08));
+
+        node.handle_chain_event(&ChainEvent::NewBlock(NewBlockEvent {
+            block: BlockInfo::new(
+                101,
+                B256::repeat_byte(0x01),
+                B256::ZERO,
+                B256::ZERO,
+                1001,
+                alloy_primitives::U256::from(10),
+            ),
+            confirmed_nullifier_artifacts: vec![confirmed_artifact(nullifier)],
+        }));
+
+        assert!(!node.pool().is_confirmed(&nullifier));
     }
 }

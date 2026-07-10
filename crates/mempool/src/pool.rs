@@ -369,16 +369,57 @@ impl GhostPool {
         block: &BlockInfo,
         confirmed_artifacts: &[ConfirmedNullifierArtifact],
     ) -> Result<ChainEventOutcome> {
-        self.validate_confirmed_artifacts(confirmed_artifacts)?;
+        // Validate each artifact independently and skip (rather than abort on)
+        // any that are malformed or out-of-domain. Aborting the whole block
+        // would leave every other legitimately confirmed nullifier unrecorded
+        // and therefore re-admittable while its anchor is still fresh, silently
+        // breaking the spec §13.2 replay guarantee for the rest of the block.
+        let mut valid_artifacts = Vec::with_capacity(confirmed_artifacts.len());
+        for artifact in confirmed_artifacts {
+            match self.validate_confirmed_artifact(artifact) {
+                Ok(()) => valid_artifacts.push(artifact.clone()),
+                Err(err) => tracing::warn!(
+                    error = %err,
+                    nullifier = ?artifact.nullifier_index,
+                    block = block.number,
+                    "skipping invalid confirmed-nullifier artifact"
+                ),
+            }
+        }
+
+        let horizon = self.confirmed_retention_horizon_blocks();
         let mut confirmed = self.confirmed.write();
         let mut next_confirmed = confirmed.clone();
-        next_confirmed.record_block(
-            block,
-            confirmed_artifacts,
-            self.confirmed_retention_horizon_blocks(),
-        )?;
+        // Fast path: record the whole batch atomically (also prunes for this
+        // block height even when the batch is empty). Only if a cross-block
+        // nullifier conflict aborts the atomic batch do we rebuild and record
+        // per-artifact, so one conflicting nullifier cannot drop the rest.
+        let recorded: Vec<&ConfirmedNullifierArtifact> =
+            match next_confirmed.record_block(block, &valid_artifacts, horizon) {
+                Ok(()) => valid_artifacts.iter().collect(),
+                Err(_) => {
+                    next_confirmed = confirmed.clone();
+                    let mut ok = Vec::new();
+                    for artifact in &valid_artifacts {
+                        match next_confirmed.record_block(
+                            block,
+                            std::slice::from_ref(artifact),
+                            horizon,
+                        ) {
+                            Ok(()) => ok.push(artifact),
+                            Err(err) => tracing::warn!(
+                                error = %err,
+                                nullifier = ?artifact.nullifier_index,
+                                block = block.number,
+                                "skipping conflicting confirmed-nullifier artifact"
+                            ),
+                        }
+                    }
+                    ok
+                }
+            };
         *confirmed = next_confirmed;
-        for artifact in confirmed_artifacts {
+        for artifact in recorded {
             self.verified.remove_entry(&artifact.nullifier_index);
         }
         let height = self
@@ -469,55 +510,62 @@ impl GhostPool {
     }
 
     fn validate_confirmed_artifacts(&self, artifacts: &[ConfirmedNullifierArtifact]) -> Result<()> {
+        for artifact in artifacts {
+            self.validate_confirmed_artifact(artifact)?;
+        }
+        Ok(())
+    }
+
+    /// Validate a single confirmed-nullifier artifact against the admission
+    /// domain. Used per-artifact so one malformed artifact cannot void the
+    /// replay protection of the other nullifiers confirmed in the same block.
+    fn validate_confirmed_artifact(&self, artifact: &ConfirmedNullifierArtifact) -> Result<()> {
         let domain = self.admission.domain();
         let commitment_suite_id = self.admission.commitment_suite().id();
         let nullifier_h2c_suite_id = self.admission.nullifier_h2c_suite_id();
 
-        for artifact in artifacts {
-            artifact.validate_shape().map_err(|err| match err {
-                ArtifactError::InvalidCompressedSec1 { field } => {
-                    crate::Error::InvalidConfirmedNullifierArtifact { reason: field }
-                }
-                ArtifactError::InvalidConfirmedNullifierShape { reason } => {
-                    crate::Error::InvalidConfirmedNullifierArtifact { reason }
-                }
-                _ => crate::Error::InvalidConfirmedNullifierArtifact {
-                    reason: "unknown artifact validation error",
-                },
-            })?;
+        artifact.validate_shape().map_err(|err| match err {
+            ArtifactError::InvalidCompressedSec1 { field } => {
+                crate::Error::InvalidConfirmedNullifierArtifact { reason: field }
+            }
+            ArtifactError::InvalidConfirmedNullifierShape { reason } => {
+                crate::Error::InvalidConfirmedNullifierArtifact { reason }
+            }
+            _ => crate::Error::InvalidConfirmedNullifierArtifact {
+                reason: "unknown artifact validation error",
+            },
+        })?;
 
-            if artifact.chain_id != domain.chain_id {
-                return Err(crate::Error::ConfirmedNullifierChainMismatch {
-                    expected: domain.chain_id,
-                    got: artifact.chain_id,
-                });
-            }
-            if artifact.protocol_version != domain.version {
-                return Err(crate::Error::ConfirmedNullifierVersionMismatch {
-                    expected: domain.version,
-                    got: artifact.protocol_version,
-                });
-            }
-            if artifact.admission_domain_id != domain.admission_domain_id {
-                return Err(crate::Error::ConfirmedNullifierAdmissionDomainMismatch {
-                    expected: domain.admission_domain_id.into_inner(),
-                    got: artifact.admission_domain_id.into_inner(),
-                });
-            }
-            if artifact.commitment_suite_id.as_bytes() != commitment_suite_id.as_bytes() {
-                return Err(crate::Error::ConfirmedNullifierCommitmentSuiteMismatch {
-                    expected: commitment_suite_id.to_bytes(),
-                    got: artifact.commitment_suite_id.to_bytes(),
-                });
-            }
-            if artifact.nullifier_h2c_suite_id.as_bytes() != nullifier_h2c_suite_id.as_bytes() {
-                return Err(crate::Error::ConfirmedNullifierH2cSuiteMismatch {
-                    expected: nullifier_h2c_suite_id.to_bytes(),
-                    got: artifact.nullifier_h2c_suite_id.to_bytes(),
-                });
-            }
+        if artifact.chain_id != domain.chain_id {
+            return Err(crate::Error::ConfirmedNullifierChainMismatch {
+                expected: domain.chain_id,
+                got: artifact.chain_id,
+            });
         }
-
+        if artifact.protocol_version != domain.version {
+            return Err(crate::Error::ConfirmedNullifierVersionMismatch {
+                expected: domain.version,
+                got: artifact.protocol_version,
+            });
+        }
+        if artifact.admission_domain_id != domain.admission_domain_id {
+            return Err(crate::Error::ConfirmedNullifierAdmissionDomainMismatch {
+                expected: domain.admission_domain_id.into_inner(),
+                got: artifact.admission_domain_id.into_inner(),
+            });
+        }
+        if artifact.commitment_suite_id.as_bytes() != commitment_suite_id.as_bytes() {
+            return Err(crate::Error::ConfirmedNullifierCommitmentSuiteMismatch {
+                expected: commitment_suite_id.to_bytes(),
+                got: artifact.commitment_suite_id.to_bytes(),
+            });
+        }
+        if artifact.nullifier_h2c_suite_id.as_bytes() != nullifier_h2c_suite_id.as_bytes() {
+            return Err(crate::Error::ConfirmedNullifierH2cSuiteMismatch {
+                expected: nullifier_h2c_suite_id.to_bytes(),
+                got: artifact.nullifier_h2c_suite_id.to_bytes(),
+            });
+        }
         Ok(())
     }
 
@@ -539,6 +587,10 @@ impl NullifierChecker for GhostPool {
 
     fn pending_public_meta(&self, nullifier: &NullifierIndex) -> Option<PublicMeta> {
         self.verified.pending_public_meta(nullifier)
+    }
+
+    fn is_full(&self) -> bool {
+        self.verified.is_full()
     }
 }
 
@@ -1224,27 +1276,22 @@ mod tests {
         let mut artifact = confirmed_artifact(&domain, nullifier);
         artifact.chain_id = 1;
 
-        let err = pool
-            .apply_chain_event(&ChainEvent::NewBlock(NewBlockEvent::new(
-                BlockInfo::new(
-                    101,
-                    B256::repeat_byte(0x01),
-                    B256::ZERO,
-                    B256::ZERO,
-                    1_001,
-                    U256::from(10),
-                ),
-                vec![artifact],
-            )))
-            .unwrap_err();
+        // A cross-domain artifact is skipped rather than aborting the block, so
+        // the event applies and the out-of-domain nullifier is simply not
+        // confirmed (its replay protection was never claimed for this domain).
+        pool.apply_chain_event(&ChainEvent::NewBlock(NewBlockEvent::new(
+            BlockInfo::new(
+                101,
+                B256::repeat_byte(0x01),
+                B256::ZERO,
+                B256::ZERO,
+                1_001,
+                U256::from(10),
+            ),
+            vec![artifact],
+        )))
+        .unwrap();
 
-        assert!(matches!(
-            err,
-            crate::Error::ConfirmedNullifierChainMismatch {
-                expected: 31337,
-                got: 1
-            }
-        ));
         assert!(!pool.is_confirmed(&nullifier));
     }
 
@@ -1262,27 +1309,59 @@ mod tests {
         let mut artifact = confirmed_artifact(&domain, nullifier);
         artifact.source_kind = ConfirmedNullifierSourceKind::ExternalDomainArtifact;
 
-        let err = pool
-            .apply_chain_event(&ChainEvent::NewBlock(NewBlockEvent::new(
-                BlockInfo::new(
-                    101,
-                    B256::repeat_byte(0x01),
-                    B256::ZERO,
-                    B256::ZERO,
-                    1_001,
-                    U256::from(10),
-                ),
-                vec![artifact],
-            )))
-            .unwrap_err();
+        // An unsupported-source artifact is skipped rather than aborting the
+        // block; the event applies and the nullifier is not confirmed.
+        pool.apply_chain_event(&ChainEvent::NewBlock(NewBlockEvent::new(
+            BlockInfo::new(
+                101,
+                B256::repeat_byte(0x01),
+                B256::ZERO,
+                B256::ZERO,
+                1_001,
+                U256::from(10),
+            ),
+            vec![artifact],
+        )))
+        .unwrap();
 
-        assert!(matches!(
-            err,
-            crate::Error::InvalidConfirmedNullifierArtifact {
-                reason: "external-domain artifact source kind is unsupported"
-            }
-        ));
         assert!(!pool.is_confirmed(&nullifier));
+    }
+
+    #[tokio::test]
+    async fn one_invalid_artifact_does_not_void_the_rest_of_the_block() {
+        let domain = test_domain();
+        let pool = GhostPool::new(
+            test_config(),
+            domain.clone(),
+            mock_chain(B256::repeat_byte(0xFF)),
+            Arc::new(InsecureFixtureVerifier::new()),
+        )
+        .unwrap();
+        let good = NullifierIndex::from_raw(B256::repeat_byte(0x01));
+        let bad = NullifierIndex::from_raw(B256::repeat_byte(0x02));
+        let good_artifact = confirmed_artifact(&domain, good);
+        let mut bad_artifact = confirmed_artifact(&domain, bad);
+        bad_artifact.chain_id = 1; // out-of-domain, must be skipped
+
+        pool.apply_chain_event(&ChainEvent::NewBlock(NewBlockEvent::new(
+            BlockInfo::new(
+                101,
+                B256::repeat_byte(0x11),
+                B256::ZERO,
+                B256::ZERO,
+                1_001,
+                U256::from(10),
+            ),
+            vec![bad_artifact, good_artifact],
+        )))
+        .unwrap();
+
+        // The valid nullifier is confirmed (its replay protection survives) even
+        // though a sibling artifact in the same block was invalid; the invalid
+        // one is skipped, and the block advances.
+        assert!(pool.is_confirmed(&good));
+        assert!(!pool.is_confirmed(&bad));
+        assert_eq!(pool.stats().current_height, 101);
     }
 
     #[tokio::test]
@@ -1755,7 +1834,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn failed_new_block_does_not_advance_height() {
+    async fn conflicting_confirmation_is_skipped_and_block_advances() {
         let domain = test_domain();
         let pool = GhostPool::new(
             test_config(),
@@ -1779,25 +1858,24 @@ mod tests {
         )
         .unwrap();
 
-        let err = pool
-            .apply_chain_event(&ChainEvent::NewBlock(NewBlockEvent::new(
-                BlockInfo::new(
-                    102,
-                    B256::repeat_byte(0x12),
-                    B256::ZERO,
-                    B256::ZERO,
-                    1_002,
-                    U256::from(10),
-                ),
-                vec![confirmed_artifact(&domain, nullifier)],
-            )))
-            .unwrap_err();
+        // Block 102 re-confirms the same nullifier in a different block: the
+        // conflicting artifact is skipped (the block-101 confirmation is kept)
+        // and the block still applies and advances the height, rather than
+        // aborting the whole event.
+        pool.apply_chain_event(&ChainEvent::NewBlock(NewBlockEvent::new(
+            BlockInfo::new(
+                102,
+                B256::repeat_byte(0x12),
+                B256::ZERO,
+                B256::ZERO,
+                1_002,
+                U256::from(10),
+            ),
+            vec![confirmed_artifact(&domain, nullifier)],
+        )))
+        .unwrap();
 
-        assert!(matches!(
-            err,
-            crate::Error::ConflictingConfirmedNullifier { nullifier: n, .. } if n == nullifier
-        ));
-        assert_eq!(pool.stats().current_height, 101);
+        assert_eq!(pool.stats().current_height, 102);
         assert!(pool.is_confirmed(&nullifier));
     }
 

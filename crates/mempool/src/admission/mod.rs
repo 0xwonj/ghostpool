@@ -204,6 +204,16 @@ impl AdmissionPipeline {
                 &existing_meta,
                 self.config.min_price_bump,
             )?;
+        } else if checker.is_full() {
+            // Reject a new-nullifier envelope before proof verification when the
+            // pool is saturated, so a full pool does not spend a leaf-proof
+            // verification per rejected envelope. Replacements (handled above)
+            // still proceed. The post-proof insert remains the authoritative
+            // capacity gate against a concurrent fill between here and insert.
+            return Err(Error::PoolFull {
+                current: self.config.max_verified_size,
+                max: self.config.max_verified_size,
+            });
         }
 
         Ok(())
@@ -255,6 +265,10 @@ impl AdmissionPipeline {
             });
         };
 
+        // The accepted anchor range is the inclusive window
+        // [current_height - block_window, current_height], i.e. block_window + 1
+        // distinct heights. Pool occupancy is therefore bounded by
+        // (funded account slots) x (block_window + 1).
         let min_height = current_height.saturating_sub(self.config.block_window);
         if block.hash != anchor || block.number < min_height || block.number > current_height {
             return Err(Error::StaleLeafAnchor {

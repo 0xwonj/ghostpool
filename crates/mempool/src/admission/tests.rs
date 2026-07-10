@@ -22,6 +22,7 @@ use super::*;
 struct TestChecker {
     confirmed: HashSet<NullifierIndex>,
     pending: HashMap<NullifierIndex, PublicMeta>,
+    full: bool,
 }
 
 impl TestChecker {
@@ -29,6 +30,7 @@ impl TestChecker {
         Self {
             confirmed: HashSet::new(),
             pending: HashMap::new(),
+            full: false,
         }
     }
 
@@ -38,6 +40,10 @@ impl TestChecker {
 
     fn add_pending(&mut self, n: NullifierIndex, meta: PublicMeta) {
         self.pending.insert(n, meta);
+    }
+
+    fn set_full(&mut self, full: bool) {
+        self.full = full;
     }
 }
 
@@ -52,6 +58,10 @@ impl NullifierChecker for TestChecker {
 
     fn pending_public_meta(&self, nullifier: &NullifierIndex) -> Option<PublicMeta> {
         self.pending.get(nullifier).cloned()
+    }
+
+    fn is_full(&self) -> bool {
+        self.full
     }
 }
 
@@ -449,6 +459,57 @@ async fn insufficient_replacement_bump_rejected_before_proof_verification() {
 
     assert!(matches!(err, Error::ReplacementRejected { .. }));
     assert_eq!(verifier.calls(), 0);
+}
+
+#[tokio::test]
+async fn full_pool_rejects_new_nullifier_before_proof_verification() {
+    let domain = test_domain();
+    let anchor = B256::repeat_byte(0xFF);
+    let verifier = Arc::new(CountingVerifier::default());
+    let leaf_verifier: Arc<dyn LeafVerifier> = verifier.clone();
+    let pipeline = AdmissionPipeline::new(
+        domain.clone(),
+        test_config(),
+        mock_chain(anchor),
+        leaf_verifier,
+    )
+    .unwrap();
+    let mut checker = TestChecker::new();
+    checker.set_full(true);
+    let envelope = make_valid_envelope(&domain, anchor);
+
+    // A new nullifier into a full pool is rejected before any proof work.
+    let err = pipeline.process(&envelope, &checker).await.unwrap_err();
+    assert!(matches!(err, Error::PoolFull { .. }));
+    assert_eq!(verifier.calls(), 0);
+}
+
+#[tokio::test]
+async fn full_pool_still_admits_replacement_of_pending_nullifier() {
+    let domain = test_domain();
+    let anchor = B256::repeat_byte(0xFF);
+    let pipeline = AdmissionPipeline::new(
+        domain.clone(),
+        test_config(),
+        mock_chain(anchor),
+        Arc::new(InsecureFixtureVerifier::new()),
+    )
+    .unwrap();
+    let mut checker = TestChecker::new();
+    checker.set_full(true);
+    let envelope = make_valid_envelope_with_meta(
+        &domain,
+        ChainAnchor::new(anchor, 100, B256::ZERO, U256::from(10)),
+        PublicMeta::new(21_000, U256::from(200), U256::from(20)),
+    );
+    // Existing pending entry with a lower fee: the new one is a valid bump, so a
+    // full pool must not reject it (replacements do not grow occupancy).
+    checker.add_pending(
+        envelope.nullifier(),
+        PublicMeta::new(21_000, U256::from(100), U256::from(10)),
+    );
+
+    pipeline.process(&envelope, &checker).await.unwrap();
 }
 
 #[tokio::test]

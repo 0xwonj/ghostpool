@@ -55,6 +55,14 @@ pub trait NullifierChecker: Send + Sync {
 
     /// Public metadata for a pending transaction with this nullifier, if any.
     fn pending_public_meta(&self, nullifier: &NullifierIndex) -> Option<PublicMeta>;
+
+    /// Whether the verified pool is at capacity. Used to reject a new-nullifier
+    /// envelope before proof verification when the pool is full (replacements of
+    /// an existing pending nullifier must still proceed). Defaults to `false`
+    /// so the authoritative post-proof capacity check remains the gate.
+    fn is_full(&self) -> bool {
+        false
+    }
 }
 
 /// Core pool interface.
