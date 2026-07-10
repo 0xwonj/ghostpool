@@ -48,6 +48,9 @@ if [[ ! -f "${elf}" ]]; then
   echo "build it with cargo prove (see --help)" >&2
   exit 1
 fi
+# cargo runs the test binary with the crate directory as its cwd, so the ELF
+# path handed to it must be absolute.
+elf="$(realpath "${elf}")"
 
 dirty=false
 if [[ -n "$(git status --short --untracked-files=no)" ]]; then
