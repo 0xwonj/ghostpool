@@ -27,7 +27,11 @@ kind = "sp1-groth16"
 [verifier]
 kind = "matching"
 worker_sweep = "1,2,4,8"
-replay_iterations = 1000
+# Each iteration replays the whole proof corpus, so invocations per worker row =
+# replay_iterations * samples. 100 * 30 = 3000 invocations per row, which pins
+# the verify p99 comfortably; the Groth16 verifier runs at ~237 ms, so a larger
+# value buys no statistical power and costs hours of wall clock.
+replay_iterations = 100
 
 [builder]
 kind = "none"
