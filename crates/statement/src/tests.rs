@@ -996,3 +996,53 @@ fn access_list_intrinsic_gas_is_counted() {
         StatementError::IntrinsicGasTooLow
     );
 }
+
+#[test]
+fn y_parity_above_one_rejected() {
+    // The signed EIP-1559 tx encodes y_parity as the byte immediately after the
+    // access-list header (0xc0 for the empty list here) and before the r/s
+    // 32-byte strings: `... 0xc0 <y_parity> 0xa0 <32B r> 0xa0 <32B s>`. Force
+    // y_parity to 2 and require the decode boundary to reject it.
+    let (checker, witness, inputs) = valid_case();
+    let mut tx = witness.signed_eip1559_tx.to_vec();
+    let parity_index = tx.len() - 67;
+    assert_eq!(tx[parity_index - 1], 0xc0, "empty access-list header");
+    assert!(
+        matches!(tx[parity_index], 0x01 | 0x80),
+        "canonical y_parity"
+    );
+    tx[parity_index] = 0x02;
+    let mut witness = witness;
+    witness.signed_eip1559_tx = tx.into();
+
+    assert_eq!(
+        checker.check(&witness, &inputs).unwrap_err(),
+        StatementError::InvalidTransactionEncoding
+    );
+}
+
+#[test]
+fn non_minimal_rlp_list_header_rejected() {
+    // The canonical tx uses a single-byte-length long list header (0xf8 LL).
+    // Re-express the same length as a non-minimal two-byte length (0xf9 00 LL).
+    // alloy's strict decoder catches this at decode as InvalidTransactionEncoding
+    // rather than reaching the re-encode equality check; either encoding-boundary
+    // rejection is acceptable, the point is that the malleated form never admits.
+    let (checker, witness, inputs) = valid_case();
+    let original = witness.signed_eip1559_tx.to_vec();
+    assert_eq!(original[0], 0x02, "eip-2718 type byte");
+    assert_eq!(original[1], 0xf8, "single-byte-length long list header");
+    let payload_len = original[2];
+    let mut tx = Vec::with_capacity(original.len() + 1);
+    tx.push(0x02);
+    tx.extend_from_slice(&[0xf9, 0x00, payload_len]);
+    tx.extend_from_slice(&original[3..]);
+    let mut witness = witness;
+    witness.signed_eip1559_tx = tx.into();
+
+    assert!(matches!(
+        checker.check(&witness, &inputs).unwrap_err(),
+        StatementError::InvalidTransactionEncoding
+            | StatementError::NonCanonicalTransactionEncoding
+    ));
+}
