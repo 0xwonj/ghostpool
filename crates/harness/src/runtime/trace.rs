@@ -70,6 +70,26 @@ impl RuntimeTrace {
     }
 }
 
+/// Read back a `trace.jsonl` written by [`write_jsonl`] as a flat event list.
+///
+/// Events from multiple runs come back in file order; callers group by
+/// `run_id` when they need per-run views.
+pub fn read_jsonl(path: &Path) -> HarnessResult<Vec<RuntimeEvent>> {
+    let raw = std::fs::read_to_string(path).map_err(|source| crate::error::HarnessError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    raw.lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            serde_json::from_str(line).map_err(|source| crate::error::HarnessError::Json {
+                path: path.to_path_buf(),
+                source,
+            })
+        })
+        .collect()
+}
+
 pub fn write_jsonl(path: &Path, traces: &[RuntimeTrace]) -> HarnessResult<()> {
     let mut output = String::new();
     for trace in traces {

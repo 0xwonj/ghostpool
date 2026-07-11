@@ -8,6 +8,7 @@ use crate::csv;
 use crate::dataset;
 use crate::error::{HarnessError, HarnessResult, io_error};
 use crate::metrics::{self, MetricRow};
+use crate::runtime::trace;
 
 const BANDWIDTH_METRICS: &[(&str, &str)] = &[
     ("ciphertext_bytes", "ciphertext"),
@@ -188,6 +189,13 @@ pub fn write_figure_inputs(run_root: &Path, figure_root: &Path) -> HarnessResult
             ],
         )?;
         outputs.push("proof-cost.csv".to_owned());
+        // Per-sample prove times for the proving-cost CDF, sourced from the
+        // recorded trace rather than the aggregated metrics. Reading the trace
+        // here means existing run directories can produce the CDF without
+        // re-proving. Absence of a trace (metrics-only inputs) is not an error.
+        if write_proof_cost_samples(run_root, figure_root)? {
+            outputs.push("proof-cost-samples.csv".to_owned());
+        }
     }
 
     if has_family(&rows, "verifier-throughput") {
@@ -342,10 +350,62 @@ pub fn write_figure_inputs(run_root: &Path, figure_root: &Path) -> HarnessResult
     )
 }
 
+/// Export one row per proved sample from the recorded trace so the proving
+/// cost can be rendered as a CDF, not only as aggregate percentiles.
+///
+/// Returns `Ok(false)` when the run root has no `trace.jsonl` (metrics-only
+/// inputs), which is not an error. Samples are emitted in trace order, so the
+/// row index matches the runtime's sample order (index 0 is the warmup sample
+/// that `proof-cost` aggregates exclude).
+fn write_proof_cost_samples(run_root: &Path, figure_root: &Path) -> HarnessResult<bool> {
+    let trace_path = run_root.join("trace.jsonl");
+    if !trace_path.exists() {
+        return Ok(false);
+    }
+
+    let header = [
+        "run_id",
+        "sample_index",
+        "input_proof_mode",
+        "prove_elapsed_ms",
+        "proof_bytes",
+    ];
+    let mut output = csv::record(&header.map(str::to_owned));
+    output.push('\n');
+    let mut sample_index: BTreeMap<String, u64> = BTreeMap::new();
+    let mut wrote_any = false;
+    for event in trace::read_jsonl(&trace_path)? {
+        if event.kind != "input_prepared" {
+            continue;
+        }
+        let Some(prove_elapsed_ms) = event.fields.get("prove_elapsed_ms") else {
+            continue;
+        };
+        let index = sample_index.entry(event.run_id.clone()).or_insert(0);
+        let fields = [
+            event.run_id.clone(),
+            index.to_string(),
+            event.fields.get("proof_mode").cloned().unwrap_or_default(),
+            prove_elapsed_ms.clone(),
+            event.fields.get("proof_bytes").cloned().unwrap_or_default(),
+        ];
+        *index += 1;
+        output.push_str(&csv::record(&fields));
+        output.push('\n');
+        wrote_any = true;
+    }
+    if !wrote_any {
+        return Ok(false);
+    }
+    dataset::write_text(&figure_root.join("proof-cost-samples.csv"), &output)?;
+    Ok(true)
+}
+
 fn clear_known_outputs(figure_root: &Path) -> HarnessResult<()> {
     for file_name in [
         "bandwidth-overhead.csv",
         "proof-cost.csv",
+        "proof-cost-samples.csv",
         "verifier-throughput.csv",
         "mempool-verify-stress.csv",
         "admission-load.csv",

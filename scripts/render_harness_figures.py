@@ -27,6 +27,7 @@ CSV_FILES = [
     "admission-load.csv",
     "invalid-workload.csv",
     "proof-cost.csv",
+    "proof-cost-samples.csv",
     "verifier-throughput.csv",
     "mempool-verify-stress.csv",
     "bandwidth-overhead.csv",
@@ -136,6 +137,7 @@ def main() -> None:
         ("admission-load", render_admission_load),
         ("invalid-workload", render_invalid_workload),
         ("sp1-proof-cost", render_proof_cost),
+        ("sp1-proof-cost-cdf", render_proof_cost_cdf),
         ("verifier-throughput", render_verifier_throughput),
         ("mempool-verify-stress", render_mempool_verify_stress),
         ("size", render_bandwidth_overhead),
@@ -422,6 +424,39 @@ def render_proof_cost(
         bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.82, "pad": 1.5},
     )
     ax.legend(frameon=False, loc="upper center", bbox_to_anchor=(0.5, 1.2), ncol=4)
+    clean_axes([ax])
+    return save_figure(fig, out, stem, formats)
+
+
+def render_proof_cost_cdf(
+    tables: dict[str, pd.DataFrame], out: Path, stem: str, formats: list[str]
+) -> list[Path]:
+    df = tables["proof-cost-samples.csv"].copy()
+    if df.empty:
+        return []
+    df["prove_elapsed_ms"] = numeric(df["prove_elapsed_ms"])
+    df["sample_index"] = numeric(df["sample_index"])
+    # Sample 0 is the warmup sample that the aggregate proof-cost metrics
+    # exclude; exclude it here too so the CDF matches the reported statistics.
+    df = df[df["sample_index"] > 0].copy()
+    if df.empty:
+        return []
+
+    fig, ax = plt.subplots(figsize=(3.35, 2.35), constrained_layout=True)
+    modes = sorted(df["input_proof_mode"].dropna().unique())
+    colors = [PALETTE["blue"], PALETTE["orange"], PALETTE["green"], PALETTE["red"]]
+    for color, mode in zip(colors, modes):
+        samples = np.sort(
+            df[df["input_proof_mode"] == mode]["prove_elapsed_ms"].to_numpy() / 1000.0
+        )
+        if samples.size == 0:
+            continue
+        ecdf = np.arange(1, samples.size + 1) / samples.size
+        ax.step(samples, ecdf, where="post", color=color, label=f"{mode} (n={samples.size})")
+    ax.set_xlabel("proving time (s)")
+    ax.set_ylabel("fraction of samples")
+    ax.set_ylim(0, 1.02)
+    ax.legend(frameon=False, loc="lower right", fontsize=7)
     clean_axes([ax])
     return save_figure(fig, out, stem, formats)
 
