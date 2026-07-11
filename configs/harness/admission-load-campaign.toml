@@ -1,0 +1,37 @@
+name = "admission-load-campaign"
+seed = 0
+
+[environment]
+kind = "local-synthetic"
+# users must cover duration_blocks x max(arrival_rate) = 24 x 4096.
+users = 98304
+
+[workload]
+kind = "steady-arrivals"
+duration_blocks = 24
+# Below / near / above the builder drain rate (capacity 512 per block), so the
+# sweep shows uncongested admission, the saturation knee, and PoolFull
+# behavior. With the pre-proof capacity gate, saturated rows also demonstrate
+# that a full pool rejects new nullifiers without spending proof verification.
+arrival_rate = [256, 1024, 4096]
+pool_size = [1024, 10240, 102400]
+
+[input]
+kind = "generated-eip1559"
+
+[path]
+kind = "admission-runtime"
+
+[proof]
+kind = "insecure-native"
+
+[verifier]
+kind = "matching"
+workers = 1
+
+[builder]
+kind = "local-builder"
+capacity = 512
+
+[measure]
+metrics = ["admission-load"]
