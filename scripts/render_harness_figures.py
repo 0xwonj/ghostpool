@@ -605,6 +605,25 @@ def render_nullifier_table(
         ["conflict rejected", require_column(row, "nullifier_conflict_rejection_count")],
         ["shared namespace paths", require_column(row, "namespace_paths_observed")],
     ]
+    # DLEQ certificate costs exist only for runs exercising the plaintext path;
+    # they are optional columns, so append rather than require.
+    if "dleq_verify_p50_us" in row.index and pd.notna(row["dleq_verify_p50_us"]):
+        data.extend(
+            [
+                [
+                    "DLEQ certificates",
+                    f"{float(row['dleq_certificate_count']):g}",
+                ],
+                [
+                    "DLEQ prove p50",
+                    f"{float(row['dleq_prove_p50_us']) / 1000.0:.2f} ms",
+                ],
+                [
+                    "DLEQ verify p50",
+                    f"{float(row['dleq_verify_p50_us']) / 1000.0:.2f} ms",
+                ],
+            ]
+        )
     return render_table(out, stem, formats, "Nullifier conflict trace", data)
 
 

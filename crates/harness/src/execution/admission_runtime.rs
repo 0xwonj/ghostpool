@@ -223,6 +223,15 @@ fn expect_supported_kind(
     )))
 }
 
+/// One verified plaintext-DLEQ slot consumption, with the client-side
+/// certificate proving cost and the validator-side verification cost.
+struct PlaintextDleqObservation {
+    artifact: ConfirmedNullifierArtifact,
+    tx_signing_hash: B256,
+    prove_wall: Duration,
+    verify_wall: Duration,
+}
+
 struct AdmissionRuntime<'a> {
     run: &'a RunPlan,
     domain: DomainBinding,
@@ -1217,8 +1226,13 @@ impl<'a> AdmissionRuntime<'a> {
                 .map_err(|err| {
                     HarnessError::Runtime(format!("failed to sign plaintext tx: {err}"))
                 })?;
-        let (artifact, tx_signing_hash) =
-            self.verified_plaintext_artifact(&user, nonce, tx_index, &signed_tx)?;
+        let observation = self.verified_plaintext_artifact(&user, nonce, tx_index, &signed_tx)?;
+        let PlaintextDleqObservation {
+            artifact,
+            tx_signing_hash,
+            prove_wall,
+            verify_wall,
+        } = observation;
         // Namespace convergence: the plaintext-DLEQ path must derive the SAME
         // nullifier as the encrypted envelope for this slot.
         if artifact.nullifier_index != encrypted_nullifier {
@@ -1236,6 +1250,8 @@ impl<'a> AdmissionRuntime<'a> {
                 ("nullifier", artifact.nullifier_index.to_string()),
                 ("certificate_verified", "true".to_owned()),
                 ("tx_signing_hash", tx_signing_hash.to_string()),
+                ("dleq_prove_us", duration_us(prove_wall)),
+                ("dleq_verify_us", duration_us(verify_wall)),
             ]),
         );
         self.project_plaintext_confirmation_block(artifact, encrypted_nullifier)
@@ -1255,7 +1271,7 @@ impl<'a> AdmissionRuntime<'a> {
         nonce: u64,
         tx_index: u64,
         signed_tx: &Bytes,
-    ) -> HarnessResult<(ConfirmedNullifierArtifact, B256)> {
+    ) -> HarnessResult<PlaintextDleqObservation> {
         let mut raw: &[u8] = signed_tx.as_ref();
         let signed = map_runtime("decode signed plaintext tx", || {
             TxEip1559::eip2718_decode(&mut raw)
@@ -1274,6 +1290,7 @@ impl<'a> AdmissionRuntime<'a> {
             nonce,
         };
         let dleq_nonce = dleq_nonce_scalar(self.run.seed, tx_index);
+        let prove_started = Instant::now();
         let certificate = map_runtime("prove plaintext DLEQ certificate", || {
             prove_dleq_with_nonce(
                 &h2c_suite,
@@ -1284,6 +1301,7 @@ impl<'a> AdmissionRuntime<'a> {
                 &dleq_nonce,
             )
         })?;
+        let prove_wall = prove_started.elapsed();
         let certificate_artifact = map_runtime("assemble plaintext certificate artifact", || {
             PlaintextDleqCertificateArtifact::new(PlaintextDleqCertificateInput {
                 protocol_version: self.domain.version,
@@ -1308,10 +1326,20 @@ impl<'a> AdmissionRuntime<'a> {
             manifest.commitment_suite_id.clone(),
             manifest.nullifier_h2c_suite_id.clone(),
         );
+        // The verify side is the validator-facing cost of the shared plaintext
+        // namespace: canonical tx decode, signer recovery, certificate/tx
+        // agreement, and the Chaum-Pedersen DLEQ check.
+        let verify_started = Instant::now();
         let artifact = map_runtime("verify plaintext DLEQ inclusion", || {
             verify_plaintext_dleq_inclusion(&context, signed_tx, &certificate_artifact)
         })?;
-        Ok((artifact, tx_signing_hash))
+        let verify_wall = verify_started.elapsed();
+        Ok(PlaintextDleqObservation {
+            artifact,
+            tx_signing_hash,
+            prove_wall,
+            verify_wall,
+        })
     }
 
     /// Deliver one validated plaintext-DLEQ confirmation through the next

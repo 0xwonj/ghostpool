@@ -305,7 +305,7 @@ pub fn namespace_metrics(
         .filter(|event| field_is(event, "encrypted_pending_removed", "true"))
         .count() as f64;
 
-    let metric_values = [
+    let mut metric_values = vec![
         ("namespace_paths_observed", paths.len() as f64, "paths"),
         ("plaintext_confirmed_count", plaintext_confirmed, "tx"),
         (
@@ -314,6 +314,63 @@ pub fn namespace_metrics(
             "tx",
         ),
     ];
+
+    // DLEQ certificate costs, recorded per plaintext_certificate_observed
+    // event: the client-side certificate proving wall time and the
+    // validator-side verification wall time (canonical tx decode, signer
+    // recovery, certificate/tx agreement, Chaum-Pedersen check). Present only
+    // when the run consumed slots through the plaintext path, so encrypted-only
+    // duplicate-slot runs reduce exactly as before.
+    let prove_us = numeric_field_values(
+        trace,
+        events::PLAINTEXT_CERTIFICATE_OBSERVED,
+        "dleq_prove_us",
+    )?;
+    let verify_us = numeric_field_values(
+        trace,
+        events::PLAINTEXT_CERTIFICATE_OBSERVED,
+        "dleq_verify_us",
+    )?;
+    if !prove_us.is_empty() && !verify_us.is_empty() {
+        let run_id = ctx.run_id;
+        metric_values.extend([
+            (
+                "dleq_certificate_count",
+                prove_us.len() as f64,
+                "certificates",
+            ),
+            (
+                "dleq_prove_mean_us",
+                metrics::named_mean("dleq_prove_mean_us", run_id, &prove_us)?,
+                "us",
+            ),
+            (
+                "dleq_prove_p50_us",
+                metrics::named_percentile("dleq_prove_p50_us", run_id, &prove_us, 0.50)?,
+                "us",
+            ),
+            (
+                "dleq_prove_max_us",
+                metrics::named_max("dleq_prove_max_us", run_id, &prove_us)?,
+                "us",
+            ),
+            (
+                "dleq_verify_mean_us",
+                metrics::named_mean("dleq_verify_mean_us", run_id, &verify_us)?,
+                "us",
+            ),
+            (
+                "dleq_verify_p50_us",
+                metrics::named_percentile("dleq_verify_p50_us", run_id, &verify_us, 0.50)?,
+                "us",
+            ),
+            (
+                "dleq_verify_max_us",
+                metrics::named_max("dleq_verify_max_us", run_id, &verify_us)?,
+                "us",
+            ),
+        ]);
+    }
 
     rows(ctx, &dimensions, metric_values)
 }
@@ -929,6 +986,55 @@ mod tests {
         assert_eq!(value("plaintext_confirmed_count"), 1.0);
         assert_eq!(value("encrypted_pending_removed_by_plaintext_count"), 1.0);
         assert_eq!(rows[0].dimensions["metric_family"], "nullifier-conflict");
+        // No plaintext_certificate_observed events -> no DLEQ cost rows.
+        assert!(!rows.iter().any(|row| row.metric.starts_with("dleq_")));
+    }
+
+    #[test]
+    fn namespace_reduction_reduces_dleq_certificate_costs() {
+        let mut trace = RuntimeTrace::new("run-dleq", "test");
+        push(
+            &mut trace,
+            events::CONFIRMED_ARTIFACT,
+            None,
+            Some(1),
+            &[("path", "plaintext-dleq")],
+        );
+        push(
+            &mut trace,
+            events::PLAINTEXT_CERTIFICATE_OBSERVED,
+            None,
+            Some(1),
+            &[
+                ("path", "plaintext-dleq"),
+                ("dleq_prove_us", "800"),
+                ("dleq_verify_us", "400"),
+            ],
+        );
+        push(
+            &mut trace,
+            events::PLAINTEXT_CERTIFICATE_OBSERVED,
+            None,
+            Some(2),
+            &[
+                ("path", "plaintext-dleq"),
+                ("dleq_prove_us", "1200"),
+                ("dleq_verify_us", "600"),
+            ],
+        );
+
+        let dimensions = BTreeMap::new();
+        let ctx = context("run-dleq", &dimensions, &trace);
+        let rows = namespace_metrics(&trace, &ctx).unwrap();
+        let value = |metric: &str| rows.iter().find(|row| row.metric == metric).unwrap().value;
+
+        assert_eq!(value("dleq_certificate_count"), 2.0);
+        assert_eq!(value("dleq_prove_mean_us"), 1000.0);
+        assert_eq!(value("dleq_prove_p50_us"), 800.0);
+        assert_eq!(value("dleq_prove_max_us"), 1200.0);
+        assert_eq!(value("dleq_verify_mean_us"), 500.0);
+        assert_eq!(value("dleq_verify_p50_us"), 400.0);
+        assert_eq!(value("dleq_verify_max_us"), 600.0);
     }
 
     #[test]

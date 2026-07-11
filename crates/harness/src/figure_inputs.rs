@@ -106,6 +106,25 @@ const NULLIFIER_CONFLICT_METRICS: &[&str] = &[
     "namespace_paths_observed",
     "plaintext_confirmed_count",
     "encrypted_pending_removed_by_plaintext_count",
+    // DLEQ certificate costs exist only for runs that consume slots through
+    // the plaintext path, so they are exported but NOT required (see
+    // NULLIFIER_CONFLICT_REQUIRED_METRICS).
+    "dleq_certificate_count",
+    "dleq_prove_mean_us",
+    "dleq_prove_p50_us",
+    "dleq_prove_max_us",
+    "dleq_verify_mean_us",
+    "dleq_verify_p50_us",
+    "dleq_verify_max_us",
+];
+
+const NULLIFIER_CONFLICT_REQUIRED_METRICS: &[&str] = &[
+    "nullifier_attempt_count",
+    "nullifier_admitted_count",
+    "nullifier_conflict_rejection_count",
+    "namespace_paths_observed",
+    "plaintext_confirmed_count",
+    "encrypted_pending_removed_by_plaintext_count",
 ];
 
 const RETENTION_REORG_METRICS: &[&str] = &[
@@ -262,7 +281,7 @@ pub fn write_figure_inputs(run_root: &Path, figure_root: &Path) -> HarnessResult
             "nullifier-conflict.csv",
             "nullifier-conflict",
             NULLIFIER_CONFLICT_METRICS,
-            NULLIFIER_CONFLICT_METRICS,
+            NULLIFIER_CONFLICT_REQUIRED_METRICS,
             &[
                 "input_backend",
                 "input_proof_mode",
