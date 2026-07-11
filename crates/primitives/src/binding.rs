@@ -355,21 +355,6 @@ impl DomainBinding {
     pub fn local() -> Self {
         Self::new(31337)
     }
-
-    /// Compute binding prefix bytes.
-    ///
-    /// Format:
-    /// `protocol_id || version || chain_id || admission_domain_id || fork_ruleset_id`.
-    pub fn prefix_bytes(&self) -> Vec<u8> {
-        let mut prefix =
-            Vec::with_capacity(self.protocol_id.len() + 1 + 8 + 32 + self.fork_ruleset_id.len());
-        prefix.extend_from_slice(self.protocol_id.as_bytes());
-        prefix.push(self.version);
-        prefix.extend_from_slice(&self.chain_id.to_be_bytes());
-        prefix.extend_from_slice(self.admission_domain_id.as_slice());
-        prefix.extend_from_slice(&self.fork_ruleset_id);
-        prefix
-    }
 }
 
 /// Binding inputs for `protocol_hash`.
@@ -426,19 +411,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn domain_binding_prefix() {
-        let binding = DomainBinding::mainnet();
-        let prefix = binding.prefix_bytes();
-
-        assert_eq!(prefix.len(), 9 + 1 + 8 + 32 + DEFAULT_FORK_RULESET_ID.len());
-        assert!(prefix.starts_with(b"ghostpool"));
-    }
-
-    #[test]
-    fn different_chains_different_hashes() {
+    fn different_chains_are_domain_separated() {
+        // Domain separation across chains comes from the chain id that the slot
+        // encoding and tx-level chain-id check consume in production.
         let mainnet = DomainBinding::mainnet();
         let sepolia = DomainBinding::sepolia();
 
-        assert_ne!(mainnet.prefix_bytes(), sepolia.prefix_bytes());
+        assert_ne!(mainnet.chain_id, sepolia.chain_id);
+        assert_eq!(mainnet.protocol_id, "ghostpool");
     }
 }
